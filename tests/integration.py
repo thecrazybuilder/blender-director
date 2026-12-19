@@ -2,7 +2,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -50,7 +49,7 @@ def check():
                 raise RuntimeError(f"Motion missing from frames {a+1} to {b+1}")
         if report["totals"]["black_runs"]:
             raise RuntimeError("Unexpected black frame")
-        report.update(movie=movie.name, commit=os.environ.get("GITHUB_SHA"), reused_shots=1,
+        report.update(movie=movie.name, reused_shots=1,
                       blender=subprocess.check_output([d.require_blender(), "--version"], text=True).splitlines()[0])
         (out / "overview.jpg").write_bytes(review.sheet(movie, range(1, 13), width=256, columns=4))
         d.save(out / "review.json", report)

@@ -1,6 +1,6 @@
 # Production workflow
 
-Use Python 3.11+, Blender 5.2, FFmpeg and FFprobe. Blender Director checks BLENDER_BIN and PATH, then the standard app location on macOS. For Linux see [cloud production](cloud.md). Background Blender may need permission to use the GPU outside a sandbox. It uses --factory-startup and --disable-autoexec. Work with baked motion in saved files. Use Blender's Python to execute your own trusted stage code. Never run unreviewed scene scripts.
+Use Python 3.11+, Blender 5.2, FFmpeg and FFprobe installed on the computer. Blender Director checks BLENDER_BIN and PATH, then the standard app location on macOS. Background Blender may need permission to use the GPU outside a sandbox. It uses --factory-startup and --disable-autoexec. Work with baked motion in saved files. Use Blender's Python to execute your own trusted stage code. Never run unreviewed scene scripts.
 
 ## Quick start
 
@@ -45,6 +45,22 @@ The stage gets the film-wide keys except shots. Each shot has an id, frames, sty
 - Shot audio defaults to the scene mix. Set mute to true or supply audio as a full-scene replacement aligned to that scene's first frame. Global mix replaces all shot audio. Global score plays continuously above the selected audio, starting at time zero. Pre-balance the stems. End padding or trimming matches film duration. Use a full-length WAV or FLAC for continuous dialogue or music. A short score will leave silence after it ends.
 - Choose an unchanged resolution and mode when resuming. Keep the same IDs. Unchanged builds and verified movies are reused. Each change uses a new media cache path. A new offset can affect timing and invalidate later shots. Keep completed sources under versioned project paths. Back up the plan and generated takes before creative revisions. To preserve a hand-edited generated file, move it to source/ and set that shot's blend path. Avoid concurrent jobs on the same shot.
 - For long work, time one representative shot and estimate remaining frames × measured seconds per frame. Recheck free storage between sequences. Use --purge-frames on render to discard only the matching intermediate PNG files once that shot decodes successfully. Keep all movie, mix, .json and project files to permit resume. A one-hour 24 fps project at 1 second per frame needs roughly 24 hours of rendering. Use that calculation with measured times instead of promising a deadline.
+
+## Resuming long renders
+
+Use `job.py` for a local production that may span several sessions. Put all inputs inside the film folder and declare imported helpers, textures and linked files in `assets`. The runner requires project-relative paths and rejects symlinks. Start with one new draft shot, review it, then continue the draft. Use the final command once the edit is ready.
+
+```sh
+python3 "$D/job.py" work/film --width 640 --max-shots 1
+python3 "$D/job.py" work/film --width 640
+python3 "$D/job.py" work/film --final
+```
+
+Keep the computer awake during a render. To stop between shots, use `--max-shots 6` for up to six new shots or `--minutes 45` for a soft time limit. Each run checks free disk space before starting a new shot. Set `--reserve-mib` to change the 512 MiB reserve.
+
+- **Resume** by rerunning the command with the same project, mode and width. Keep the entire folder together, including scenes, assets, cache and hidden frame records. The runner rechecks completed shots and skips those it can reuse. Draft and final caches are separate.
+- **Check progress** in `progress/<mode>/status.json` under the project folder. It records the last phase, completed shots, free space and a time estimate based on newly rendered frames. The last recorded phase can remain visible after an interruption.
+- **Review the delivery** in `deliveries/<mode>-<revision>/`. Inspect `film.mp4`, `overview.jpg` and the flagged frames in `review.json`. The default `project.zip` includes editable sources and declared inputs. Keep the working folder for its render caches. Use `--no-archive` to skip the ZIP or `--keep-frames` to retain intermediate images.
 
 ## Commands
 

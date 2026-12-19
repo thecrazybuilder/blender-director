@@ -2,9 +2,9 @@
 
 For a film prompt, read `blender-director/SKILL.md` and handle the work from the user's description. For program changes or planning, follow the requested scope. Do not start production when the user asks for changes only.
 
-## Working from the cloud
+## Local production
 
-The repository includes the skill. Resolve the scripts from this checkout, even if there is no global installation. On a Linux cloud worker read `blender-director/references/cloud.md`. Keep each new brief, shot plan, original stage code, assets and progress together in a separate `productions/<film>` folder in the persistent workspace. No file on a sleeping Mac is available to the worker. Use the attached files or the connected private repository. Do not upload private work to other services or start paid resources without authorization.
+Use the scripts in this checkout and the local installation of Blender and FFmpeg. Work in a separate folder for each film, such as `productions/<film>`. Keep the brief, shot plan, original stage code, assets and progress together. Preserve any existing project and score unless the user asks to change them. Keep production files on the user's computer and out of Git.
 
 ## Divide the work
 
@@ -18,4 +18,4 @@ Give each person or agent exclusive ownership of the files they edit. Agree on f
 
 ## Delivery
 
-For authorized production retain the restartable project until the movie and editable scenes have been delivered. Give the user a direct link to the movie and editable source. If time, storage or cloud access interrupts a job, share the last saved shot and the path to the checkpoint. Report a remote run only after the cloud service accepts it. Do not publish source assets or rendered movies to GitHub by default.
+For long renders use the [local batch instructions](blender-director/references/production.md#resuming-long-renders). If production stops, report the last saved shot, the checkpoint path and the command to resume. Keep the working project intact and give the user direct links to the finished movie and editable source.

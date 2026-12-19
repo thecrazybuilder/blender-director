@@ -1,6 +1,6 @@
 ---
 name: blender-director
-description: Use for requests to make, animate, edit or render a 3D film or Blender animation on macOS or a Linux cloud worker, even if the user only describes the scene. Covers acting, dialogue, art direction, motion capture, continuity and long multi-shot films. Respect any different tool requested by the user. Includes a Python toolkit for Blender 5.2 and FFmpeg.
+description: Use for requests to make, animate, edit or render a 3D film or Blender animation locally, even if the user only describes the scene. Covers acting, dialogue, art direction, motion capture, continuity and long multi-shot films. Respect any different tool requested by the user. Includes a Python toolkit for Blender 5.2 and FFmpeg.
 ---
 
 # Blender Director
@@ -9,7 +9,7 @@ Work directly from the user's message. Choose reasonable defaults for omitted de
 
 ## Work from the brief
 
-- When cloud execution or shutting down the Mac matters, follow [cloud production](references/cloud.md). Identify where the chat is running. Confirm a remote task and its inputs before telling the user they may power off. A local process or a repository push alone cannot keep working after shutdown. For long productions use scripts/job.py to checkpoint progress and preserve editable sources.
+- Build, render and review on the user's computer. Keep source files, footage and audio in the local project. For long productions follow [the batch instructions](references/production.md#resuming-long-renders) to save progress and resume with the same settings. Rendering requires the computer to stay awake.
 - Respect the requested stage. For a finished film carry the project through planning, preview, critique, revisions and export without waiting at each milestone. For explicit preview-only or review-only requests stop at that stage.
 - Identify the intended emotion, action, runtime, visual language, aspect, sound and assets to preserve. Choose sensible defaults, usually 24 fps at 1920×1080 for new work. For existing films inspect the actual file, references, rate and audio first. Keep the source immutable. Save a new take with its own path.
 - For a new film, set the duration and break the story into motivated shots. Use [the production guide](references/production.md) to create a film.json, stage.py and any shared cast or set modules under the current project's work folder. The example is a smoke test only. Author an original scene for the actual request. Match shot length to the story. One take can span several render ranges.
