@@ -8,6 +8,8 @@ Use the scripts in this checkout and the local installation of Blender and FFmpe
 
 ## Divide the work
 
+For animation work, resolve the main movement and interactions early. Follow [reference discovery](blender-director/references/finding.md) to find relevant studies without asking the user to research them. Use YouTube as the first public source unless the brief directs otherwise. Keep public queries generic, store observations locally and keep raw studies out of deliverables. Apply the [timing and pose guidance](blender-director/references/reference-motion.md) for the actual subjects and style.
+
 The lead owns the timeline, creative decisions and delivery. For substantial films, divide production work among available agents while reserving capacity for independent review.
 
 - **Motion and performance** directs movement, weight, contact and recovery for people, creatures, machinery, objects and environments. For people, coordinate gaze, expression and speech with full-body motion. Use one continuous take for connected shots.
@@ -20,7 +22,7 @@ Give each person or agent exclusive ownership of the files they edit. Agree on f
 
 For every animation, including short clips, previews, revisions and review-only requests, the lead must use independent reviewers whenever agents are available. Follow the [review procedure](blender-director/references/review.md). Assign agents who did not create the footage to cover motion and performance, cinematography and continuity, and editing and sound. Combine roles if capacity is limited. Reviewers work read-only and report directly to the lead.
 
-Wait for the draft review before final rendering and the export review before delivery. Have reviewers verify fixes in the latest cut. If agents are unavailable, perform the three passes yourself and disclose the limitation. Report actual coverage and unresolved issues.
+Require a muted motion pass at the intended speed, then compare to the reference and review the soundtrack in context. Wait for the draft review before final rendering and the export review before delivery. Have reviewers verify fixes in the latest cut. If agents are unavailable, perform the three passes yourself and disclose the limitation. Report actual coverage and unresolved issues.
 
 ## Delivery
 

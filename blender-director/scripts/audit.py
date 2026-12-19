@@ -16,7 +16,7 @@ def inspect(blend, first=None, last=None, rules=None, step=1, timeout=None):
         return json.loads(report.read_text())
 
 def evaluate(blend, first,last,rules,step,report):
-    import bpy, motion, composition, performance
+    import bpy, motion, composition, performance, reference_motion
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
     from bpy_extras.object_utils import world_to_camera_view
@@ -43,16 +43,23 @@ def evaluate(blend, first,last,rules,step,report):
     checks=rules.get('checks',[])
     screen={}
     travel={}
+    guides={}
     endpoints=set()
     for i,c in enumerate(checks):
         if c['type'] in composition.TYPES:
             cuts=list(rules.get('cuts',[]))+[marker.frame for marker in sc.timeline_markers if marker.camera]
             screen[i]=composition.Check(c,cuts)
-        elif c['type']=='motion':
+        elif c['type'] in ('motion','reference'):
             if not isinstance(c.get('landmarks'),dict) or not c['landmarks']:
                 raise ValueError('A motion check needs named landmarks')
             travel[i]=[]
-            endpoints.update(c.get('range',[first,last]))
+            lo,hi=c.get('range',[first,last])
+            endpoints.update((lo,hi))
+            if c['type']=='reference':
+                opts={k:c[k] for k in ('speed','axes','mirror','stabilize') if k in c}
+                guides[i]=reference_motion.Guide(c['track'],fps=fps,start=lo,scale=c['scale'],**opts)
+                if lo>=hi or hi>guides[i].end+1e-6:
+                    raise ValueError('Choose at least two frames within the reference duration')
         elif c['type'] not in ('contact','plant','overlap','in_frame'):
             raise ValueError('Unknown test '+str(c['type']))
         lo,hi=c.get('range',[first,last])
@@ -160,6 +167,12 @@ def evaluate(blend, first,last,rules,step,report):
     for i,check in screen.items():out['checks'][i]=check.result()
     for i,samples in travel.items():
         rule=checks[i]
+        if i in guides:
+            result=guides[i].compare(samples,tolerance=rule['tolerance'],gains=rule.get('gains'))
+            worst=max(result['landmarks'].values(),key=lambda r:r['worst_m'])
+            out['checks'][i].update(sampled=len(samples),failed=len(result['failed']),
+                                     worst=worst['worst_m'],frame=worst['frame'],reference=result)
+            continue
         opts={k:rule[k] for k in ('direction','min_travel','measure') if k in rule}
         result=performance.review_motion(samples,**opts)
         # Count failed landmarks rather than frames. These rules compare a whole interval.

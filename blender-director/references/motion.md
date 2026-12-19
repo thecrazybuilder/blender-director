@@ -1,8 +1,10 @@
 # Retargeting and motion checks
 
+Use [reference motion](reference-motion.md) to adapt timing from YouTube or landmarks from a local study. The `reference` audit rule compares an evaluated take against an observed movement. For a compatible 3D motion clip, use the skeleton workflow below.
+
 ## Move a performance onto another FK skeleton
 
-Import a compatible user-owned BVH, FBX or other motion clip through Blender. Set the scene rate correctly and verify scale and orientation. Make a duplicate of the destination character with an unused, unconstrained forward-kinematics armature. On the source, evaluation includes the action and active constraints. Calibrate arm poses (A and T poses differ). A good reference frame shows the source standing in the same pose as the target's rest skeleton. Use that as the optional reference or omit it for matching rest poses.
+Import a compatible, permitted BVH, FBX or other motion clip through Blender. Set the scene rate correctly and verify scale and orientation. Make a duplicate of the destination character with an unused, unconstrained forward-kinematics armature. On the source, evaluation includes the action and active constraints. Calibrate arm poses (A and T poses differ). A good reference frame shows the source standing in the same pose as the target's rest skeleton. Use that as the optional reference or omit it for matching rest poses.
 
 ```python
 import motion

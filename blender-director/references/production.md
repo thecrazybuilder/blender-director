@@ -39,6 +39,8 @@ The stage gets the film-wide keys except shots. Each shot has an id, frames, sty
 
 When separate sound tracks are available, [check event levels and sync](balance.md) against the timeline. Keep protected music locked. If the chosen full-length `mix` includes music, omit the separate `score` field to avoid doubling it. Keep both the original stems and the mix plan.
 
+Keep motion studies in the local work area, separate from the delivery. List any derived control data required to rebuild the scene in the appropriate shot's `assets`. Reference paths are relative to the film root. Archive only the approved production inputs. See [directing from motion studies](reference-motion.md) for an example and [reference discovery](finding.md) for source notes.
+
 ## Plan and cache
 
 - Use distinct stable shot IDs, for example s010b. Order in the shots array is the edit. For a 60-minute plan use --seconds 3600 --shot 10 --fps 24. This creates 360 editable placeholders covering 86,400 frames in 60 groups. Only production of the planned scenes yields the film. Include a real story breakdown, cast sheets, continuity, blocking, sample shots and sequence reviews. A planning pass does not generate content.
@@ -89,4 +91,4 @@ Use actual cut frames in the review. Only use --force on build or run when rebui
 
 ## MCP companion
 
-The optional local companion provides read-only tools for a timing estimate, scene analysis, film plan inspection and frame-numbered video sheets. Only trusted local files under the configured workspace are eligible. Run authoring commands via the skill. No connection to a foreground Blender window is needed. Restarting a chat can refresh discovery. The CLI remains available from the skill folder. The original Blender MCP add-on is independent.
+The optional companion provides read-only tools for motion reference discovery, timing estimates, scene analysis, film plan inspection, video metadata and frame-numbered video sheets. Only trusted local files under the configured workspace are eligible. Public reference searches require `online=true`. Run authoring commands via the skill. No connection to a foreground Blender window is needed. Restarting a chat can refresh discovery. The CLI remains available from the skill folder. The original Blender MCP add-on is independent.

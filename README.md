@@ -16,6 +16,14 @@ The model can select the skill automatically. If it misses the skill, mention `$
 
 Keep your computer awake while Blender renders. For longer films, the local runner [saves progress between shots](blender-director/references/production.md#resuming-long-renders). You can pick up later in the same project folder and reuse completed shots.
 
+## How the model finds movement
+
+Describe the scene in the chat. For example, “Make a clay robot struggle to catch a heavy parcel, then regain its balance.” The model identifies what to study, searches YouTube for useful movement and checks playback when available. It can use a person's weight shift for the catch, a spring for the robot's suspension and an independent reference for the parcel. You can also supply your own clips or ask for an offline project.
+
+The chat can search the web and verify public YouTube links without an API key. The optional standalone search uses an existing `YOUTUBE_API_KEY` if configured. Without one, it returns a query for the model to run. YouTube studies stay in the player. The model maps observed events to the shot, adjusts poses to the subject and compares the muted draft with the reference. Metadata alone cannot establish movement. If playback is unavailable, the model should report what it could inspect.
+
+For permitted local video, the model can track selected landmarks, transfer their visible movement into Blender and align clips for comparison. It supplies the starting landmarks, depth, grip, orientation and physical constraints. A single view gives only a partial description of a 3D action. Public searches send generic action terms or video identifiers. Tracking, staging and rendering run locally.
+
 ## What it includes
 
 - **Performers.** A skinned, clothed stylized actor, two-bone IK, foot locking, motion transfer for compatible rigs, grasping, hand poses, eye direction and nine facial controls. The dialogue example includes a second character.
@@ -30,7 +38,7 @@ Keep your computer awake while Blender renders. For longer films, the local runn
 
 Whenever the chat supports agents, Blender Director requires independent review for every animation, including short previews and revisions. You can describe the film without asking for reviewers separately.
 
-The lead assigns three reviewers when possible. They check motion and performance, cinematography and continuity, and editing and sound. Fewer reviewers can cover the same three areas. They inspect the draft before final rendering, check the export and verify fixes in context. The lead reports what was reviewed and any remaining issues.
+The lead assigns three reviewers when possible. They check motion and performance, cinematography and continuity, and editing and sound. Fewer reviewers can cover the same three areas. Reviewers first judge movement muted, then compare it with the motion study and assess the intended soundtrack. They inspect the draft before final rendering, check the export and verify fixes in context. The lead reports what was reviewed and any remaining issues.
 
 If agents are unavailable, the lead performs the three checks and tells you it reviewed the footage alone. Running the Python scripts directly produces automated checks only. The chat coordinates reviewers.
 
@@ -41,6 +49,10 @@ If agents are unavailable, the lead performs the three checks and tells you it r
 | [SKILL.md](blender-director/SKILL.md) | Instructions Codex follows when selected |
 | [Production guide](blender-director/references/production.md) | Planning, staging, rendering and resume commands |
 | [Review procedure](blender-director/references/review.md) | Independent reviews, frame-specific findings and verification |
+| [Finding references](blender-director/references/finding.md) | YouTube discovery, local libraries and optional Wikimedia Commons studies |
+| [Directing from motion studies](blender-director/references/reference-motion.md) | Observed events, pose transfer and timing checks on saved scenes |
+| [Tracking](blender-director/references/tracking.md) | Follow visible landmarks in permitted local clips |
+| [Playback comparison](blender-director/references/compare-clips.md) | Align a draft and a local study at the same action |
 | [Acting](blender-director/references/acting.md) | Facial performance, shoulder motion and speech |
 | [Performance cues](blender-director/references/acting-detail.md) | Reactions, gestures and movement across cuts |
 | [Whole-body motion and impacts](blender-director/references/performance.md) | Acting beats, pinned hands, recoil and recovery |
@@ -61,7 +73,7 @@ mkdir -p "$HOME/.codex/skills"
 test ! -e "$HOME/.codex/skills/blender-director" && cp -R blender-director "$HOME/.codex/skills/"
 ```
 
-The optional local MCP companion exposes five read-only tools. These estimate film size, read plans, inspect saved animation, retrieve numbered frames and inspect video metadata. The following registers the companion and limits its file arguments to Documents/Codex. Only inspect trusted files. Change the last path if your Blender projects live elsewhere.
+The optional MCP companion exposes six read-only tools. These find motion references, estimate film size, read plans, inspect saved animation, retrieve numbered frames and inspect video metadata. Only the reference finder uses the network, when called with `online=true`. The following registers the companion and limits its file arguments to Documents/Codex. Only inspect trusted files. Change the last path if your Blender projects live elsewhere.
 
 ```sh
 codex mcp add blender_director -- "$(command -v python3)" -I "$HOME/.codex/skills/blender-director/scripts/companion.py" "$HOME/Documents/Codex"
@@ -73,11 +85,12 @@ Start a fresh chat after installation. Use `codex mcp remove blender_director` t
 
 Run the local unit checks from the repository root with `python3 -m unittest discover -s tests -v`. The separate, optional `python3 tests/integration.py` check renders a two-shot example with Blender and writes the movie and review files to a new `test-results/` directory. If that directory already exists, move it aside before running the check.
 
-These background checks use synthetic scenes and skip rendering. The first tests a 140-frame actor performance. The second saves and reopens temporary scenes with an unrigged object and a person alongside a mechanical hinge. It also checks camera framing and the five preset lighting rigs.
+These background checks use temporary scenes and skip rendering. The first tests a 140-frame actor performance. The second checks unrigged and mechanical objects, a person, framing and five lighting presets. The third checks an actor receiving a parcel and a retimed control against two motion studies.
 
 ```sh
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/test_performance.py
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_checks.py
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_references.py
 ```
 
 An hour-long export assembled and fully decoded 360 small, pre-encoded 10-second test segments with one continuous stereo track. Video and audio each lasted 3,600 seconds and the film contained 86,400 frames at 24 fps. That test covers assembly and timing. Rendering 86,400 unique 3D frames at delivery resolution takes substantially more compute.
