@@ -18,7 +18,15 @@ Keep your computer awake while Blender renders. For longer films, the local runn
 - **Acting.** Separate lower-spine, chest and shoulder channels. Time eye movements, reactions and mouth shapes against an isolated voice track. Voice energy drives jaw movement. Consonants and vowels benefit from hand-timed shapes.
 - **Art direction.** Cinematic, clay, cel, ink and neon presets, with support for custom sets, characters, shading and camera direction.
 - **Long productions.** Shared assets, frame-accurate plans, resumable image sequences, shot caches, an uninterrupted soundtrack and full export checks. Model context and machine time still matter. Long films can require multiple sessions.
-- **Review.** Check planted feet, hand contacts, frame visibility and selected mesh intersections. Inspect frame-numbered sheets for cuts, long holds and black frames. Visual judgment remains part of the work.
+- **Review.** Check planted feet, hand contacts, frame visibility and selected mesh intersections. Inspect frame-numbered sheets for cuts, long holds and black frames.
+
+## Independent review
+
+Whenever the chat supports agents, Blender Director requires independent review for every animation, including short previews and revisions. You can describe the film without asking for reviewers separately.
+
+The lead assigns three reviewers when possible. They check motion and performance, cinematography and continuity, and editing and sound. Fewer reviewers can cover the same three areas. They inspect the draft before final rendering, check the export and verify fixes in context. The lead reports what was reviewed and any remaining issues.
+
+If agents are unavailable, the lead performs the three checks and tells you it reviewed the footage alone. Running the Python scripts directly produces automated checks only. The chat coordinates reviewers.
 
 ## Files
 
@@ -26,6 +34,7 @@ Keep your computer awake while Blender renders. For longer films, the local runn
 |---|---|
 | [SKILL.md](blender-director/SKILL.md) | Instructions Codex follows when selected |
 | [Production guide](blender-director/references/production.md) | Planning, staging, rendering and resume commands |
+| [Review procedure](blender-director/references/review.md) | Independent reviews, frame-specific findings and verification |
 | [Acting](blender-director/references/acting.md) | Facial performance, shoulder motion and speech |
 | [Performance cues](blender-director/references/acting-detail.md) | Reactions, gestures and movement across cuts |
 | [Movement](blender-director/references/motion.md) | Motion capture, foot plants and checks |

@@ -48,7 +48,7 @@ The stage gets the film-wide keys except shots. Each shot has an id, frames, sty
 
 ## Resuming long renders
 
-Use `job.py` for a local production that may span several sessions. Put all inputs inside the film folder and declare imported helpers, textures and linked files in `assets`. The runner requires project-relative paths and rejects symlinks. Start with one new draft shot, review it, then continue the draft. Use the final command once the edit is ready.
+Use `job.py` for a local production that may span several sessions. Put all inputs inside the film folder and declare imported helpers, textures and linked files in `assets`. The runner requires project-relative paths and rejects symlinks. Start with one new draft shot, review it, then continue the draft. Complete the [required review](review.md) of the timed draft before starting the final render.
 
 ```sh
 python3 "$D/job.py" work/film --width 640 --max-shots 1
@@ -60,7 +60,7 @@ Keep the computer awake during a render. To stop between shots, use `--max-shots
 
 - **Resume** by rerunning the command with the same project, mode and width. Keep the entire folder together, including scenes, assets, cache and hidden frame records. The runner rechecks completed shots and skips those it can reuse. Draft and final caches are separate.
 - **Check progress** in `progress/<mode>/status.json` under the project folder. It records the last phase, completed shots, free space and a time estimate based on newly rendered frames. The last recorded phase can remain visible after an interruption.
-- **Review the delivery** in `deliveries/<mode>-<revision>/`. Inspect `film.mp4`, `overview.jpg` and the flagged frames in `review.json`. The default `project.zip` includes editable sources and declared inputs. Keep the working folder for its render caches. Use `--no-archive` to skip the ZIP or `--keep-frames` to retain intermediate images.
+- **Review the delivery** in `deliveries/<mode>-<revision>/`. The `exported` status records file creation. The lead must assign agents whenever available to inspect `film.mp4` before delivery. Use `overview.jpg` and the automated scan in `review.json` to guide inspection. The default `project.zip` includes editable sources and declared inputs. Keep the working folder for its render caches. Use `--no-archive` to skip the ZIP or `--keep-frames` to retain intermediate images.
 
 ## Commands
 

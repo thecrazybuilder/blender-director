@@ -1,7 +1,7 @@
 interface:
   display_name: "Blender Director"
   short_description: "Animate, review and render Blender films shot by shot"
-  default_prompt: "Use $blender-director to turn my idea into a finished Blender film, reviewing human motion and visual continuity before the final render."
+  default_prompt: "Use $blender-director to turn my idea into a finished Blender film and have independent agents review it whenever available."
 
 policy:
   allow_implicit_invocation: true

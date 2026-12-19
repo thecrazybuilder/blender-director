@@ -5,7 +5,7 @@ description: Use for requests to make, animate, edit or render a 3D film or Blen
 
 # Blender Director
 
-Work directly from the user's message. Choose reasonable defaults for omitted details. Begin production without requiring a form, a prompt builder or a specific command. Take responsibility for the creative decisions left open by the brief. Astra or another Codex model writes the specific staging, models, actions and camera plan. The scripts handle repeated Blender work. Resolve paths relative to this skill folder. The optional Blender Director MCP tools can inspect a saved scene and return review frames. All steps also work via the CLI.
+Work directly from the user's message. Choose reasonable defaults for omitted details. Begin production without requiring a form, a prompt builder or a specific command. Take responsibility for the creative decisions left open by the brief. The lead model directs the scene and assigns independent reviewers. Resolve script paths relative to this skill folder. The optional Blender Director MCP tools and local scripts can inspect saved scenes and return review frames.
 
 ## Work from the brief
 
@@ -29,9 +29,17 @@ When people appear, spend the first motion test on the most difficult human inte
 
 For the bundled actor, bake closed eyelids with `lids.close(actor.rig, actor.body, scene)` once after keying blinks. Inspect a close-up for white slits at full closure.
 
-## Review and finish
+## Required independent review
+
+Whenever agents are available, the lead must assign independent agents to review every animation, including short clips, previews, revisions and review-only requests. Reserve at least one agent slot for review. Every reviewer must be independent of the work they assess. Reviewers inspect footage and report back without editing, rendering or delegating further. Planning and tool changes alone require no animation review.
+
+1. Follow the [review procedure](references/review.md). Assign separate agents for **motion and performance**, **cinematography and continuity**, and **editing and sound** when capacity allows. With fewer agents, combine roles so all three areas are covered.
+2. Give reviewers the brief and actual footage. Wait for their findings before committing to a final render or delivering a preview, finished animation or review. For a finished film, have reviewers check the export as well. Automated scans and the lead's own inspection cannot substitute for independent review.
+3. Verify findings against the brief. When edits are in scope, correct confirmed issues and have an independent agent recheck changed passages and adjacent cuts. Wait for that recheck before delivery. Preserve an earlier take if a change makes the result worse. Stop iterating when the brief is met or further edits have no clear benefit.
+4. If agents are unavailable, perform the three passes yourself and explain why the review was solo. In the delivery, briefly state who reviewed what, what changed and any gaps or unresolved issues. Never describe incomplete or solo work as independently reviewed.
+
+## Finish
 
 - Preview the hardest passage at native timing with sound. Inspect a neutral fixed camera when the production angle hides movement. Compare key poses, in-betweens and transitions in the actual edit. Use [the video review tools](references/review.md) to see flagged frames and their neighbors. Assess movement at real speed and inspect stills for detail. Review overlapping action at half speed when necessary.
-- For nontrivial productions use independent review when available. Give one reviewer the rendered action and the brief, another the edit, continuity and sound. Ask for frame-specific evidence. For long films review each sequence and the joins. Resolve genuine issues, re-render the affected shots, and check the result before continuing. Keep an earlier take when a change regresses it. Stop when the brief is met or when further edits have no clear benefit. Disclose remaining issues.
 - Render verified shots incrementally. Assemble with continuous music and dialogue. Check the complete exported file, first and last frames, duration, audio, export rate and shot joins. Confirm that editable scenes reopen with dependencies available. Do not claim that unrendered footage, a generated schedule or a successful decode is a finished film.
 - Deliver a clearly named MP4 and editable .blend or organized project archive as appropriate. Keep intermediate variants in work. State relevant assumptions, actual coverage and any limitations. For unfinished long renders record exact progress and restart command in the project. Keep the master, source, cast and score safe.

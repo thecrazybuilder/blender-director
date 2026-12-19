@@ -8,13 +8,18 @@ Use the scripts in this checkout and the local installation of Blender and FFmpe
 
 ## Divide the work
 
-For substantial films use available subagents for separate jobs. The lead owns the film timeline, taste decisions and final review.
+The lead owns the timeline, creative decisions and delivery. For substantial films, divide production work among available agents while reserving capacity for independent review.
 
 - **Performance** directs gestures, intent, gaze, speech timing and physical contacts. Use one continuous take for connected shots.
 - **Art direction** owns shared sets, materials, lights, scale, camera placement and consistency between shots. Keep the cast and props identifiable across looks.
-- **Review** inspects the actual footage, edit, sound and motion. Report the shot ID, frame range, observed defect and smallest useful correction. Do not change another agent's source files.
 
-Give each person or agent exclusive ownership of the files they edit. Agree on frame rate, cut frames, character dimensions, colors and locations before splitting work. If there is no agent facility, perform those passes in sequence. Never make an agent launch a duplicate production job.
+Give each person or agent exclusive ownership of the files they edit. Agree on frame rate, cut frames, character dimensions, colors and locations before splitting work. Never make an agent launch a duplicate production job.
+
+## Required independent review
+
+For every animation, including short clips, previews, revisions and review-only requests, the lead must use independent reviewers whenever agents are available. Follow the [review procedure](blender-director/references/review.md). Assign agents who did not create the footage to cover motion and performance, cinematography and continuity, and editing and sound. Combine roles if capacity is limited. Reviewers work read-only and report directly to the lead.
+
+Wait for the draft review before final rendering and the export review before delivery. Have reviewers verify fixes in the latest cut. If agents are unavailable, perform the three passes yourself and disclose the limitation. Report actual coverage and unresolved issues.
 
 ## Delivery
 

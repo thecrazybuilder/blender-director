@@ -1,5 +1,27 @@
 # Reviewing a render
 
+## Assign independent reviewers
+
+The lead must use independent agents whenever available. Keep review separate from authorship. If production agents occupy all slots, finish their assignments and free capacity for a fresh reviewer. If a reviewer fails or cannot access the media, fix the handoff or reassign the work. A pending assignment does not count as a completed review.
+
+Give each reviewer the original brief, intended style, exact local cut or preview path, revision, frame rate, shot ranges and any protected assets. Have them form their own judgment before sharing other reviewers' conclusions. Use three parallel reviewers when possible, two with combined roles or one independent agent covering all three passes.
+
+| Pass | What to look for |
+|---|---|
+| Motion and performance | Weight, timing, arcs, contacts, slips and collisions. For characters, check eye leads, facial changes, balance, torso and shoulder follow-through, and reactions during silence. |
+| Cinematography and continuity | Framing, camera movement, lighting, silhouettes, screen direction and consistency of characters, props, positions and action across cuts. |
+| Editing and sound | Rhythm, cut timing, readability, unintended holds or flashes, dialogue sync, effects and score alignment. Respect intentional silence and any request to preserve the score. |
+
+Review at playback speed with sound where present. Inspect suspect frames and their neighbors. For each issue, return the shot, frame range or timecode, visible or audible evidence, impact and smallest useful correction. If a pass is clean, state which footage was inspected. Distinguish playback from sampled frames and flag missing media or audio access.
+
+## Resolve findings
+
+- For a new production, review a timed draft before the final render. Check the actual export for changes in motion, appearance, edit and sound before delivery. For preview-only or review-only requests, stay within that scope.
+- The lead checks each finding against the brief. Re-render only affected material when corrections are in scope. Send the updated cut to the relevant independent reviewers for verification, including adjacent shots and any downstream timing changes. Reuse prior findings only for unchanged footage and context.
+- For long films, review each sequence and the joins. Record the revision, reviewed ranges, reviewer roles, findings, decisions and rechecks in the existing project notes so another session can resume. Report any remaining gaps. If agents are unavailable, do the same passes yourself and disclose that limitation.
+
+## Inspect the footage
+
 Use the video delivered by the pipeline, including its edit and score. For a whole film, supply each planned shot's first frame so the scan can separate known cuts from unexpected jumps. For a clip, give its original start and just the cut markers in that range.
 
 ```sh
