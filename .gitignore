@@ -1,0 +1,15 @@
+.DS_Store
+*.blend
+*.blend[0-9]*
+*.mp4
+*.wav
+*.aiff
+*.log
+__pycache__/
+*.pyc
+cache/
+render/
+*.env
+.env*
+**/timing.json
+**/continuity.json

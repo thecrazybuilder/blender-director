@@ -1,0 +1,294 @@
+"""Shot planner, selective builds and restartable film assembly. Python 3.10+."""
+from pathlib import Path
+import argparse, subprocess, json, os, sys, tempfile, shutil, re, hashlib, math
+from functools import lru_cache
+
+HERE = Path(__file__).resolve().parent
+STYLES = ('cinematic','cel','clay','ink','neon','custom')
+BLENDER = os.getenv("BLENDER_BIN") or shutil.which("blender") or "/Applications/Blender.app/Contents/MacOS/Blender"
+
+def run(*args, **kw):
+    return subprocess.run([str(a) for a in args],check=True,**kw)
+
+def save(path, obj):
+    tmp=path.with_suffix('.writing')
+    tmp.write_text(json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False)+'\n')
+    tmp.replace(path)
+
+def load(path):
+    return json.loads(path.read_text())
+
+def hashobj(data):
+    return hashlib.sha256(json.dumps(data,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+@lru_cache(maxsize=1024)
+def _digest(path,size,changed):
+    h=hashlib.sha256()
+    with path.open('rb') as fp:
+        for buf in iter(lambda:fp.read(2**20),b''):h.update(buf)
+    return h.hexdigest()
+
+def digest(path):
+    st=path.stat()
+    return _digest(path,st.st_size,st.st_mtime_ns)
+
+def newfilm(seconds, shot, fps, size, style, title):
+    w,h=map(int,size.lower().split('x'))
+    total=round(seconds*fps)
+    length=round(shot*fps)
+    if not 1<=fps<=120 or min(length,total)<1 or total>fps*86400:raise ValueError('Use 1–120 fps and a positive length up to 24 hours')
+    film=dict(title=title, fps=fps,width=w,height=h, style=style, continuity={}, assets=[], shots=[])
+    for n,k in enumerate(range(0,total,length)):
+        film['shots'].append(dict(id=f's{n+1:04d}',sequence=f'seq{k//(fps*60)+1:03d}',frames=min(length,total-k),action=''))
+    validate(film)
+    return film
+
+def validate(f):
+    shots=f['shots']
+    if not shots or type(f['fps'])!=int or not 1<=f['fps']<=120:raise ValueError('Specify integer fps, 1–120, and at least one shot')
+    if any(type(f[k])!=int or f[k]%2 or f[k]<16 for k in ('width','height')):raise ValueError('Even pixel dimensions required')
+    seen=set()
+    for s in shots:
+        key=s['id']
+        if not re.fullmatch('[a-zA-Z][a-zA-Z0-9_-]{0,63}',key) or key.lower() in seen:raise ValueError('Invalid or duplicate shot id '+key)
+        seen.add(key.lower())
+        if type(s['frames'])!=int or s['frames']<1:raise ValueError('Invalid frame count for '+key)
+        if s.get('style',f['style']) not in STYLES:raise ValueError('Unknown style in '+key)
+        if type(s.get('start',1))!=int:raise ValueError('Invalid start frame')
+    return f
+
+def timeline(f):
+    offset=0
+    for s in f['shots']:
+        yield {**s,'start':s.get('start',1),'style':s.get('style',f['style']),'offset':offset}
+        offset+=s['frames']
+
+def select(f, ids=None, seq=None):
+    chosen=set(ids.split(',')) if ids else set()
+    if chosen-{s['id'] for s in f['shots']}:raise ValueError('Unknown shot ID')
+    result=[s for s in timeline(f) if (not chosen or s['id'] in chosen) and (not seq or s.get('sequence')==seq)]
+    if not result:raise ValueError('No shots match selection')
+    return result
+
+def project(path):
+    path=Path(path).resolve()
+    return path.parent if path.name=='film.json' else path
+
+def source(root,s):
+    return (root/s['blend']).resolve() if s.get('blend') else root/'scenes'/(s['id']+'.blend')
+
+def recipe(root,f,s):
+    deps=[root/x for x in f.get('assets',[])+s.get('assets',[])]
+    if not s.get('blend'):
+        deps += [root/s.get('script','stage.py'),HERE/'stage_runner.py'] + [HERE/x for x in ('actors.py','looks.py','motion.py','acting.py','sound.py','beats.py') if (HERE/x).exists()]
+    return hashobj([s,{k:v for k,v in f.items() if k not in ('shots','mix','score')},
+                    [(str(p),digest(p)) for p in deps]])
+
+def built(root,f,s):
+    src=source(root,s)
+    if not src.is_file():return False
+    if s.get('blend'):return True
+    path=src.with_suffix('.json')
+    return path.exists() and load(path)==dict(recipe=recipe(root,f,s),sha256=digest(src))
+
+def build(root,f,shots,force=False):
+    todo=[s for s in shots if not s.get('blend') and (force or not built(root,f,s))]
+    if not todo:return
+    out=root/'scenes'
+    out.mkdir(exist_ok=True)
+    for s in todo:
+        path=source(root,s)
+        if path.exists() and (not path.with_suffix('.json').exists() or digest(path)!=load(path.with_suffix('.json'))['sha256']):
+            raise ValueError(f'{path} edited outside Director. Keep your changes by setting this shot’s blend field to that file or move it before rebuilding.')
+    jobs=[dict(shot=s,recipe=recipe(root,f,s)) for s in todo]
+    with tempfile.TemporaryDirectory(dir=root) as td:
+        p=Path(td)/'jobs.json'
+        save(p,dict(film={k:v for k,v in f.items() if k!='shots'},jobs=jobs,root=str(root)))
+        run(BLENDER,'-b','--factory-startup','--disable-autoexec','--python-exit-code',1,'-P',HERE/'stage_runner.py','--',p)
+
+def cache(root,f,s,final,width):
+    src=source(root,s)
+    h=hashobj([recipe(root,f,s),digest(src),digest(HERE/'preview.py'),None if final else width,
+               digest(root/s['audio']) if s.get('audio') else None,s.get('mute',False)])
+    return root/'cache'/('final' if final else 'draft')/s['id']/h[:20]
+
+def probe(p):
+    return json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries',
+        'stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames,duration,channels,time_base,sample_rate','-of','json',str(p)]))['streams']
+
+def verify(p,n,fps,decode=False):
+    from fractions import Fraction
+    streams=probe(p)
+    v=next(t for t in streams if t['codec_type']=='video')
+    if int(v.get('nb_frames',0))!=n or abs(float(v['duration'])-n/fps)>.51/fps or abs(float(Fraction(v['avg_frame_rate']))-fps)>.01 or v['codec_name']!='h264':
+        raise ValueError(f'Unexpected video length, rate or codec in {p}: {v}')
+    if decode:run('ffmpeg','-v','error','-xerror','-i',p,'-f','null','-')
+    return v
+
+def ready(d):
+    seal=d/'verified.json'
+    if not seal.exists():return False
+    rec=load(seal)
+    for name in ('movie.mp4','mix.wav'):
+        fp=d/name
+        if rec.get(name)!=(digest(fp) if fp.is_file() else None):return False
+    return bool(rec.get('movie.mp4'))
+
+def status(root,f,final,width):
+    states={}
+    for s in timeline(f):
+        try:
+            state='unbuilt' if not built(root,f,s) else 'ready' if ready(cache(root,f,s,final,width)) else 'to_render'
+        except (OSError,ValueError):state='stale'
+        states.setdefault(state,[]).append(s['id'])
+    total=sum(s['frames'] for s in f['shots'])
+    return dict(shots=len(f['shots']),frames=total,seconds=total/f['fps'],fps=f['fps'],styling=f['style'],styles=sorted({s['style'] for s in timeline(f)}),draft_width=None if final else width,
+        mode='final' if final else 'draft',counts={k:len(v) for k,v in states.items()},next={k:v[:12] for k,v in states.items()})
+
+def render(root,f,shots,final,width,purge):
+    reused=0
+    for i,s in enumerate(shots,1):
+        if not built(root,f,s):raise ValueError(f"Build {s['id']} first or supply an existing blend")
+        src=source(root,s)
+        d=cache(root,f,s,final,width)
+        if ready(d):
+            reused+=1
+            continue
+        if (d/'verified.json').exists():
+            raise ValueError(f'Cached media changed. Move {d} out of cache and retry.')
+        a,b=s['start'],s['start']+s['frames']-1
+        print(f"{i}/{len(shots)} {s['id']} {d}",flush=True)
+        flags=['--final'] if final else ['--width',width]
+        if s.get('mute'):flags+=['--mute']
+        elif s.get('audio'):flags+=['--audio',root/s['audio']]
+        if purge:flags+=['--purge-frames']
+        run(sys.executable,HERE/'preview.py',src,'--out',d,'--range',a,b,*flags)
+        v=verify(d/'movie.mp4',s['frames'],f['fps'])
+        if final and (v['width'],v['height'])!=(f['width'],f['height']):raise ValueError('Final render dimensions differ from film.json')
+        if d!=cache(root,f,s,final,width):raise ValueError('Shot changed during render. Retry.')
+        save(d/'verified.json',{name:digest(d/name) for name in ('movie.mp4','mix.wav') if (d/name).is_file()})
+    print(f"Shot summary — {reused} already verified, {len(shots)-reused} rendered or resumed, {len(shots)} total.",flush=True)
+
+def assemble(root,f,final,width,dest):
+    import wave
+    fps=f['fps']
+    frames=0
+    dims=None
+    with_audio=set()
+    if dest.exists():raise FileExistsError(f'Choose a new export name. {dest} already exists.')
+    if dest.suffix.lower()!='.mp4':raise ValueError('Expected MP4 destination')
+    paths=[]
+    for s in timeline(f):
+        if not built(root,f,s):raise ValueError('Unbuilt shot '+s['id'])
+        d=cache(root,f,s,final,width)
+        if not ready(d):raise ValueError(f"{s['id']} missing or modified. Run render first.")
+        p=d/'movie.mp4'
+        v=verify(p,s['frames'],fps)
+        info=(v['width'],v['height'],v['time_base'])
+        dims=dims or info
+        if info!=dims:raise ValueError(f"Incompatible dimensions or video timebase for {p}")
+        if (p.parent/'mix.wav').is_file():with_audio.add(s['id'])
+        paths.append((s,p))
+        frames+=s['frames']
+    dest.parent.mkdir(exist_ok=True,parents=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as td:
+        td=Path(td)
+        listing=td/'concat.txt'
+        audio=[]
+        with listing.open('w') as out:
+            for s,p in paths:
+                if '\n' in str(p) or '\r' in str(p):raise ValueError('Cannot use newline in media path')
+                # Keep the streams homogeneous when some clips have dialogue and others are silent.
+                if len(with_audio)!=len(paths) and s['id'] in with_audio:
+                    pure=td/(s['id']+'.video.mp4')
+                    run('ffmpeg','-v','error','-xerror','-i',p,'-map','0:v:0','-an','-c:v','copy',pure)
+                    p=pure
+                # Local, generated cache paths only. Force exact shot length, ignoring audio padding.
+                escaped=str(p).replace("'","'\\''")
+                out.write(f"file '{escaped}'\nduration {s['frames']/fps:.9f}\n")
+        if f.get('mix'):audio.append(root/f['mix'])
+        elif any((p.parent/'mix.wav').is_file() for s,p in paths):
+            # One PCM timeline avoids introducing an AAC delay at every cut.
+            path=td/'sound.wav'
+            if frames/fps*48000*6>=2**32-128:raise ValueError('Use an external mix for PCM sources over 4 GB')
+            with wave.open(str(path),'wb') as w:
+                w.setparams((2,3,48000,0,'NONE',''))
+                for s,p in paths:
+                    n=round((s['offset']+s['frames'])*48000/fps)-round(s['offset']*48000/fps)
+                    wav=p.parent/'mix.wav'
+                    if wav.exists():
+                        data=subprocess.check_output(['ffmpeg','-v','error','-i',str(wav),'-ar','48000','-ac','2','-f','s24le','-'])
+                        if abs(len(data)//6-n)>2:raise ValueError(f'Audio duration mismatch in {wav}')
+                        w.writeframesraw(data[:n*6].ljust(n*6,b'\0'))
+                    else:
+                        while n>0:
+                            size=min(n,48000)
+                            w.writeframesraw(bytes(size*6))
+                            n-=size
+            audio.append(path)
+        if f.get('score'):audio.append(root/f['score'])
+        args=['ffmpeg','-v','error','-xerror','-f','concat','-safe','0','-i',listing]
+        for p in audio:args+=['-i',p]
+        args+=['-map','0:v:0','-c:v','copy','-video_track_timescale',fps*1000]
+        if audio:
+            count=round(frames*48000/fps)
+            chain=''.join(f'[{i}:a:0]aresample=48000,asetpts=N/SR/TB,apad,atrim=end_sample={count}[a{i}];' for i in range(1,len(audio)+1))
+            chain+=('[a1][a2]amix=inputs=2:normalize=0,alimiter=limit=0.95:level=0:latency=1[a]' if len(audio)==2 else '[a1]anull[a]')
+            args+=['-filter_complex',chain,'-map','[a]','-c:a','aac','-b:a','256k','-ar','48000','-ac','2']
+        else:args+=['-an']
+        export=td/'master.mp4'
+        run(*args,'-movflags','+faststart',export)
+        verify(export,frames,fps,decode=True)
+        if audio:
+            track=next(t for t in probe(export) if t['codec_type']=='audio')
+            if abs(float(track['duration'])-frames/fps)>.035:raise ValueError('Master audio length mismatch')
+        if dest.exists():raise FileExistsError(dest)
+        export.rename(dest)
+    print(json.dumps(dict(output=str(dest),frames=frames,seconds=frames/fps,audio=bool(audio))))
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    subs=ap.add_subparsers(dest='op',required=True)
+    for op in ['init','status','build','render','assemble','run']:
+        p=subs.add_parser(op)
+        p.add_argument('project',type=project)
+        if op=='init':
+            p.add_argument('--seconds',type=float,default=10)
+            p.add_argument('--shot',type=float,default=10)
+            p.add_argument('--fps',type=int,default=24)
+            p.add_argument('--size',default='1920x1080')
+            p.add_argument('--style',choices=STYLES,default='cinematic')
+            p.add_argument('--title',default='Untitled')
+            p.add_argument('--example',action='store_true',help='5-second human demonstration')
+        if op in ('build','render'):
+            p.add_argument('--ids')
+            p.add_argument('--sequence')
+        if op in ('run','build'):p.add_argument('--force',action='store_true')
+        if op in ('run','render'):p.add_argument('--purge-frames',action='store_true')
+        if op in ('run','assemble'):p.add_argument('--output',type=Path,required=True)
+        if op in ('run','render','status','assemble'):
+            p.add_argument('--final',action='store_true')
+            p.add_argument('--width',type=int,default=640)
+    a=ap.parse_args()
+    root=a.project
+    file=root/'film.json'
+    if a.op=='init':
+        root.mkdir(parents=True,exist_ok=True)
+        if file.exists() or (a.example and (root/'stage.py').exists()):raise ValueError('Choose an unused project folder')
+        if a.example:
+            a.fps,a.seconds,a.shot=24,5,5
+        f=newfilm(a.seconds,a.shot,a.fps,a.size,a.style,a.title)
+        if a.example:
+            f['shots'][0]['action']='Walk into the light, turn and wave'
+            shutil.copyfile(HERE/'example.py',root/'stage.py')
+        save(file,f)
+        print(file,len(f['shots']),'shots',sum(s['frames'] for s in f['shots']),'frames')
+        return
+    f=validate(load(file))
+    shots=select(f,getattr(a,'ids',None),getattr(a,'sequence',None))
+    if a.op=='status':print(json.dumps(status(root,f,a.final,a.width),indent=2))
+    if a.op in ('build','run'):build(root,f,shots,a.force)
+    if a.op in ('render','run'):render(root,f,shots,a.final,a.width,a.purge_frames)
+    if a.op in ('assemble','run'):assemble(root,f,a.final,a.width,a.output.resolve())
+
+if __name__=='__main__':main()

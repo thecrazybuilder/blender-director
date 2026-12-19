@@ -1,0 +1,316 @@
+"""Blender 5.2 Eevee look presets. Import inside Blender. All colors are scene-linear."""
+from math import cos, radians, sin
+import bpy
+from mathutils import Vector
+
+STYLES = ('cinematic', 'cel', 'clay', 'ink', 'neon')
+# Sky horizon, high sky, and area lights (position, watts, color, diameter).
+_RIGS = {
+    'cinematic': ((.105,.154,.22), (.018,.038,.083), (
+        ((-3,-3.5,4), 560, (1,.73,.49), 3.2),
+        ((3,-2,.8), 135, (.36,.64,1), 3),
+        ((1.5,2.8,2.3), 670, (1,.78,.52), 2))),
+    'cel': ((.42,.73,.94), (.095,.36,.78), (
+        ((-3,-3,4.7), 555, (1,.97,.86), 1),
+        ((3,-2,1.4), 83, (.62,.78,1), 3),
+        ((2.7,2.3,2.8), 380, (1,.9,.72), 1.5))),
+    'clay': ((.62,.46,.37), (.35,.25,.26), (
+        ((-3,-3,4.5), 465, (1,.84,.67), 4.7),
+        ((3,-2,1.7), 170, (.77,.88,1), 3.8),
+        ((.5,2,3.4), 490, (1,.86,.63), 2.4))),
+    'ink': ((.91,.84,.69), (.62,.55,.45), (
+        ((-4,-2.4,3.8), 630, (1,1,1), 1.9),
+        ((2,-1,2), 35, (1,1,1), 3),
+        ((1,3,1), 135, (1,1,1), 2))),
+    'neon': ((.037,.009,.081), (.002,.003,.021), (
+        ((-2,-1,1.5), 290, (.045,.61,1), 2.4),
+        ((1.2,-3,1.9), 95, (.82,.61,1), 2.5),
+        ((2,1.7,1.1), 560, (1,.012,.29), 2),
+        ((-1.5,2,2.4), 390, (.04,.32,1), 1.6))),
+}
+_TAG = '_anim_look_'
+
+def _node(tree, typ, x, y, label=''):
+    n = tree.nodes.new('ShaderNode'+typ)
+    n.location = (x, y)
+    n.label = label
+    return n
+
+def _ramp(tree, x, y, source, entries, interp='CONSTANT'):
+    n = _node(tree, 'ValToRGB', x, y)
+    ramp = n.color_ramp
+    ramp.interpolation = interp
+    ramp.elements.remove(ramp.elements[-1])
+    for i, (stop, color) in enumerate(entries):
+        e = ramp.elements.new(stop) if i else ramp.elements[0]
+        e.position, e.color = stop, (*color, 1)
+    tree.links.new(source, n.inputs[0])
+    return n.outputs[0]
+
+def _world(scene, style):
+    w = bpy.data.worlds.new(style.title()+' • Sky')
+    w[_TAG+'sky'] = True
+    if not w.node_tree:
+        w.use_nodes = True
+    tree = w.node_tree
+    tree.nodes.clear()
+    coord = _node(tree,'TexCoord',-950,0)
+    split = _node(tree,'SeparateXYZ',-745,0)
+    remap = _node(tree,'MapRange',-545,0)
+    remap.inputs[1].default_value = -.55
+    remap.inputs[2].default_value = .35
+    tree.links.new(coord.outputs['Generated'],split.inputs[0])
+    tree.links.new(split.outputs['Z'],remap.inputs[0])
+    horizon, sky = _RIGS[style][:2]
+    col = _ramp(tree,-310,0,remap.outputs[0],[(0,sky),(.72,horizon)],'EASE')
+    bg = _node(tree,'Background',0,0)
+    out = _node(tree,'OutputWorld',235,0)
+    tree.links.new(col,bg.inputs['Color'])
+    tree.links.new(bg.outputs[0],out.inputs['Surface'])
+    scene.world = w
+
+def _light(scene, name, target, scale, spec):
+    pos, energy, color, size = spec
+    data = bpy.data.lights.new(name, 'AREA')
+    data.shape, data.size = 'DISK', size*scale
+    data.energy, data.color = energy*scale**2, color
+    if hasattr(data, 'use_shadow_jitter'):
+        data.use_shadow_jitter = True
+    light = bpy.data.objects.new(name, data)
+    scene.collection.objects.link(light)
+    light[_TAG+'light'] = True
+    light.location = target + Vector(pos)*scale
+    light.rotation_euler = (-Vector(pos)).to_track_quat('-Z','Y').to_euler()
+    return light
+
+def _graphic(tree, shader, out, ink):
+    # Keep the source shader intact in the copied material.
+    base = tuple(shader.inputs['Base Color'].default_value)
+    x,y = shader.location
+    y -= 1050
+    diffuse = _node(tree,'BsdfDiffuse', x-1200,y)
+    diffuse.inputs[0].default_value = (1,1,1,1)
+    rgb = _node(tree,'ShaderToRGB',x-980,y)
+    value = _node(tree,'RGBToBW',x-780,y)
+    tree.links.new(diffuse.outputs[0],rgb.inputs[0])
+    tree.links.new(rgb.outputs[0],value.inputs[0])
+    if ink:
+        # Let the palette determine how dark the ink prints.
+        tone = max(0, .2126*base[0]+.7152*base[1]+.0722*base[2])**.5
+        light = _node(tree,'Math',x-580,y)
+        light.operation = 'MULTIPLY_ADD'
+        light.inputs[1].default_value = .49
+        light.inputs[2].default_value = .23
+        light.use_clamp = True
+        tree.links.new(value.outputs[0],light.inputs[0])
+        mul = _node(tree,'Math',x-411,y)
+        mul.operation = 'MULTIPLY'
+        mul.inputs[1].default_value = .095 + 1.10*tone
+        tree.links.new(light.outputs[0],mul.inputs[0])
+        wash = _ramp(tree,x-265,y-40,mul.outputs[0],[
+            (0,(.008,.011,.019)),(.215,(.035,.038,.049)),(.305,(.135,.125,.118)),
+            (.415,(.52,.485,.42)),(.64,(.86,.79,.66)),(.90,(.96,.9,.76))])
+    else:
+        levels = _ramp(tree,x-580,y,value.outputs[0],[
+            (0,(.18,.16,.34)),(.48,(.48,.55,.76)),(.73,(1.06,.99,.92)),(1.1,(1.42,1.34,1.23))])
+        mul = _node(tree,'MixRGB',x-285,y)
+        mul.blend_type = 'MULTIPLY'
+        mul.inputs[0].default_value = 1
+        mul.inputs[1].default_value = base
+        tree.links.new(levels, mul.inputs[2])
+        wash = mul.outputs[0]
+    geom = _node(tree,'NewGeometry',x-940,y-390)
+    dot = _node(tree,'VectorMath',x-710,y-390)
+    dot.operation = 'DOT_PRODUCT'
+    tree.links.new(geom.outputs['Normal'],dot.inputs[0])
+    tree.links.new(geom.outputs['Incoming'],dot.inputs[1])
+    edge = _ramp(tree,x-445,y-390,dot.outputs['Value'],[
+        (.14,(1,1,1)),(.29 if ink else .23,(0,0,0))],'EASE')
+    color = _node(tree,'MixRGB',x+5,y)
+    color.inputs[2].default_value = (.004,.006,.013,1) if ink else (.012,.009,.028,1)
+    tree.links.new(edge,color.inputs[0])
+    tree.links.new(wash,color.inputs[1])
+    emit = _node(tree,'Emission',x+210,y)
+    tree.links.new(color.outputs[0],emit.inputs[0])
+    tree.links.new(emit.outputs[0],out.inputs['Surface'])
+    out.location = (x+450,y)
+
+def _variant(original, style, scale):
+    if style in ('cinematic','neon') or original.get('keep_look') or not original.node_tree:
+        return original
+    tree = original.node_tree
+    out = next((n for n in tree.nodes if n.type=='OUTPUT_MATERIAL' and n.is_active_output),None)
+    if not out or not out.inputs['Surface'].is_linked or tree.animation_data:
+        return original
+    p = out.inputs['Surface'].links[0].from_node
+    if p.type != 'BSDF_PRINCIPLED' or any(s.is_linked for s in p.inputs):
+        return original
+    if (p.inputs['Alpha'].default_value < .999 or p.inputs['Transmission Weight'].default_value
+            or (p.inputs['Emission Strength'].default_value and any(p.inputs['Emission Color'].default_value[:3]))):
+        return original
+    m = original.copy()
+    m.name = style.title()+' • '+original.name
+    m[_TAG+'copy'] = True
+    tree = m.node_tree
+    p, out = tree.nodes[p.name],tree.nodes[out.name]
+    if style == 'clay':
+        p.inputs['Metallic'].default_value = 0
+        p.inputs['Roughness'].default_value = .67
+        p.inputs['Coat Weight'].default_value = .06
+        p.inputs['Coat Roughness'].default_value = .62
+        x,y = p.location
+        noise = _node(tree,'TexNoise',x-505,y-130,'Fine clay grain')
+        noise.inputs['Scale'].default_value = 63
+        noise.inputs['Detail'].default_value = 2
+        bump = _node(tree,'Bump',x-260,y-120)
+        bump.inputs['Strength'].default_value = .28
+        bump.inputs['Distance'].default_value = .006*scale
+        tree.links.new(noise.outputs['Fac'],bump.inputs['Height'])
+        tree.links.new(bump.outputs[0],p.inputs['Normal'])
+    else:
+        _graphic(tree,p,out,style=='ink')
+    return m
+
+def restore(scene):
+    """Release this scene's preset and reinstate source lights, materials, world and view."""
+    if _TAG+'engine' not in scene:
+        return
+    discarded = set()
+    for ob in list(scene.objects):
+        if not ob.is_editable:
+            continue
+        if ob.type == 'LIGHT' and ob.get(_TAG+'light') and ob.name in scene.collection.objects:
+            data = ob.data
+            scene.collection.objects.unlink(ob)
+            if not ob.users:
+                bpy.data.objects.remove(ob)
+                if not data.users:
+                    bpy.data.lights.remove(data)
+            continue
+        if _TAG+'hidden' in ob:
+            ob.hide_render = bool(ob[_TAG+'hidden'])
+            del ob[_TAG+'hidden']
+        for i, slot in enumerate(ob.material_slots):
+            key = _TAG+'slot'+str(i)
+            if key in ob:
+                if slot.material and slot.material.get(_TAG+'copy'):
+                    discarded.add(slot.material)
+                    slot.material = ob[key]
+                    slot.link = ob[key+'link']
+                del ob[key],ob[key+'link']
+    for m in discarded:
+        if not m.users:
+            bpy.data.materials.remove(m)
+    old = scene.world
+    scene.world = scene[_TAG+'world'] or None
+    del scene[_TAG+'world']
+    if old and old.get(_TAG+'sky') and old.users == 0:
+        bpy.data.worlds.remove(old)
+    scene.render.engine = scene[_TAG+'engine']
+    del scene[_TAG+'engine']
+    for k in ('view_transform','look','exposure','gamma'):
+        setattr(scene.view_settings,k,scene[_TAG+k])
+        del scene[_TAG+k]
+    if _TAG+'rays' in scene:
+        scene.eevee.shadow_ray_count = scene[_TAG+'rays']
+        del scene[_TAG+'rays']
+
+def apply(scene, style, target=(0,0,1), scale=1.0):
+    """Install a look on a new or working scene. Reapply to switch. Returns area lights."""
+    if style not in STYLES or scale <= 0:
+        raise ValueError(f'Expected one of {STYLES} and positive scale')
+    target = Vector(target)
+    restore(scene)
+    view = scene.view_settings
+    for k in ('view_transform','look','exposure','gamma'):
+        scene[_TAG+k] = getattr(view,k)
+    scene[_TAG+'world'] = scene.world if scene.world else False
+    scene[_TAG+'engine'] = scene.render.engine
+    scene.render.engine = 'BLENDER_EEVEE'
+    graphic = style in ('cel','ink')
+    view.view_transform = 'Standard' if graphic else 'AgX'
+    view.look = 'None' if graphic or style=='clay' else 'AgX - Medium High Contrast'
+    view.exposure, view.gamma = (0 if graphic else -.18), 1
+    if hasattr(scene.eevee,'shadow_ray_count'):
+        scene[_TAG+'rays'] = scene.eevee.shadow_ray_count
+        scene.eevee.shadow_ray_count = 2
+    _world(scene,style)
+    variants = {}
+    for ob in list(scene.objects):
+        if not ob.is_editable or ob.get('keep_look'):
+            continue
+        if ob.type == 'LIGHT':
+            ob[_TAG+'hidden'] = ob.hide_render
+            ob.hide_render = True
+            continue
+        for i,slot in enumerate(ob.material_slots):
+            key = _TAG+'slot'+str(i)
+            src = slot.material
+            if not src:
+                continue
+            if src not in variants:
+                variants[src] = _variant(src,style,scale)
+            if variants[src] != src:
+                ob[key], ob[key+'link'] = src, slot.link
+                slot.link = 'OBJECT'
+                slot.material = variants[src]
+    return [_light(scene,style.title()+' • '+name,target,scale,spec)
+            for name,spec in zip(('Key','Fill','Rim','Edge'),_RIGS[style][2])]
+
+def _pose(cam,target,scale,azimuth,elevation,lens,height,scene):
+    if min(scale,lens,height)<=0 or not -90<elevation<90:
+        raise ValueError('Use positive scale, lens, height and elevation between -90 and 90 degrees.')
+    r = scene.render
+    aspect = (r.resolution_x*r.pixel_aspect_x)/(r.resolution_y*r.pixel_aspect_y)
+    cam.data.sensor_fit = 'HORIZONTAL'
+    cam.data.sensor_width = 36
+    cam.data.lens = lens
+    a,e = radians(azimuth),radians(elevation)
+    offset = Vector((sin(a)*cos(e),-cos(a)*cos(e),sin(e)))
+    distance = height*scale*aspect*lens/36
+    cam.location = Vector(target) + offset*distance
+    cam.rotation_euler = (-offset).to_track_quat('-Z','Y').to_euler('XYZ',cam.rotation_euler)
+    cam.data.dof.focus_distance = distance
+    cam.data.clip_start,cam.data.clip_end = scale*.01,max(200*scale,distance*3)
+
+def camera(scene,target=(0,0,1),scale=1.0,azimuth=15,elevation=8,lens=50,height=2.5):
+    """Create and activate an unparented shot camera. Height is the vertical span at target."""
+    cam = bpy.data.objects.new('Shot', bpy.data.cameras.new('Shot'))
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    _pose(cam,target,scale,azimuth,elevation,lens,height,scene)
+    return cam
+
+def shot(camera,frame,target=(0,0,1),scale=1.0,azimuth=15,elevation=8,lens=50,height=2.5):
+    """Key a camera pose at frame. Key another pose for a move."""
+    scene = next((s for s in camera.users_scene if s.camera==camera), camera.users_scene[0])
+    _pose(camera,target,scale,azimuth,elevation,lens,height,scene)
+    for data, paths in ((camera,('location','rotation_euler')), (camera.data,('lens','dof.focus_distance'))):
+        for path in paths:
+            data.keyframe_insert(data_path=path,frame=frame)
+    return camera
+
+def track(camera, subject, first, last, offset=(0,0,0), smooth=4, bone=None, **framing):
+    """Bake a follow shot from an object or pose-bone origin. Smooth in frames. Offset is world space."""
+    if last < first or smooth < 0:
+        raise ValueError('Expected first <= last and smooth >= 0')
+    scene = next((s for s in camera.users_scene if s.camera==camera), camera.users_scene[0])
+    frame, subframe = scene.frame_current, scene.frame_subframe
+    path = []
+    try:
+        for f in range(first,last+1):
+            scene.frame_set(f)
+            matrix = subject.matrix_world
+            if bone:
+                matrix = matrix @ subject.pose.bones[bone].matrix
+            path.append(matrix.translation + Vector(offset))
+        for i,point in enumerate(path):
+            total, weight = Vector((0,0,0)), 0
+            for j in range(max(0,i-smooth),min(len(path),i+smooth+1)):
+                w = smooth + 1 - abs(i-j)
+                total += w * path[j]
+                weight += w
+            shot(camera,i+first,target=total/weight,**framing)
+    finally:
+        scene.frame_set(frame,subframe=subframe)
+    return camera

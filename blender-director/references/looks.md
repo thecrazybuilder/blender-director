@@ -1,0 +1,31 @@
+# Art direction and camera moves
+
+Load `looks.py` from the skill's scripts directory inside Blender. Set the final output aspect ratio before framing. Build the cast, set and materials first. Use a new scene or a working copy with independent objects. Objects shared across scenes carry the same material overrides and light visibility.
+
+```python
+import bpy, looks
+scene = bpy.context.scene
+lights = looks.apply(scene, 'cinematic', target=(0, 0, 1), scale=1)
+cam = looks.camera(scene, target=(0, 0, 1), height=2.5)
+looks.shot(cam, 1,  target=(0, 0, 1), height=2.5, azimuth=15)
+looks.shot(cam, 72, target=(0, 0, 1.35), height=1.55, azimuth=10)
+scene.frame_set(1)
+```
+
+| Style | Treatment | Direction |
+|---|---|---|
+| `cinematic` | Original shaders, warm key, cool fill, champagne rim, AgX | Use for materials with subtle texture or metallic detail. |
+| `cel` | Blue sky, stepped color bands, dark grazing edges | Favor strong silhouettes and broad light shapes. |
+| `clay` | Warm studio, rough grain, softened highlights | For a handmade feel, hold character poses for two frames at 24 fps while keeping the camera smooth. |
+| `ink` | Sepia paper, graded charcoal shadows, dark contours | Separate silhouettes by brightness. Check that eyes and dark clothes remain legible. |
+| `neon` | Indigo world, cyan key, rose and blue rims | Use for night scenes. Keep skin readable and use luminous accents sparingly. |
+
+`apply(scene, style, target=(0,0,1), scale=1.0)` sets Eevee, view transform, world and area lights. Aim at the center of the action. One unit of scale suits a 2 m performer. Doubling scale doubles light distances and sizes and quadruples power. Adjust the returned lights in key, fill, rim, optional edge order. It creates no camera, geometry, or floor. Stage contact shadows with a real receiving surface.
+
+Cel, clay and ink use object-level copies of simple, opaque Principled materials. Connected textures, custom graphs, transmissive, emissive and node-animated shaders generally retain their original shading. Cel and ink accents use surface normals, so flat faces may lack a drawn outer line. Set `obj['keep_look'] = True` or `mat['keep_look'] = True` before applying to exempt an object, light or material. Existing editable lights are hidden for rendering unless exempted. Invoke `looks.restore(scene)` to remove the preset or reapply to switch looks. Restore before reordering slots or authoring permanent material edits. Keep a source file.
+
+## Framing
+
+- `camera(scene, target=(0,0,1), scale=1, azimuth=15, elevation=8, lens=50, height=2.5)` creates and activates a camera. Azimuth 0° views from −Y. Positive angles orbit toward +X. Elevation is measured above the target. Set `height` to the visible vertical span at the target in scale units. At scale 1, try 2.5 for full body, 1.3 for a medium and 0.8 for a face with shoulders. Keep room for props and near feet. Use 35–50 mm for action or 60–85 mm for faces.
+- `shot(camera, frame, ...)` accepts the same framing options. Specify changed defaults on every key. For a dolly, vary height at fixed lens. A lens change at fixed height moves the camera to preserve subject size. Add intermediate keys for arcs. Use separate cameras bound to timeline markers for hard cuts.
+- `track(camera, subject, first, last, offset=(0,0,0), smooth=4, bone=None, **framing)` bakes a follow move after animation. Use an object origin or name an armature pose bone. Add a world-space offset for headroom or lead room. The smoothing radius is in frames. Use zero for exact tracking. For example, `looks.track(cam, rig, 1, 96, bone='head', offset=(0,0,.08), smooth=6, lens=70, height=.95)`. Check that the camera does not mirror every bob and that the first and last frames have enough lead-in.

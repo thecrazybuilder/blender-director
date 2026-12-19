@@ -1,0 +1,68 @@
+# Production workflow
+
+Use Python 3.11+, Blender 5.2, FFmpeg and FFprobe on this Mac. The default Blender path is /Applications/Blender.app/Contents/MacOS/Blender. Override with BLENDER_BIN. Background Blender may need permission to use the GPU outside the sandbox. It uses --factory-startup and --disable-autoexec. Work with baked motion in saved files. Use Blender's Python to execute your own trusted stage code. Never run unreviewed scene scripts.
+
+## Quick start
+
+Run these from the project directory. Point D at this skill's scripts folder. For a local installation use the path shown.
+
+```sh
+D="$HOME/.codex/skills/blender-director/scripts"
+python3 "$D/director.py" init work/film --title "Title" --seconds 36 --shot 9 --fps 24 --style cel
+```
+
+This writes a timing plan. Edit film.json and supply work/film/stage.py. Replace default shot lengths with motivated cuts. Use existing .blend files through the blend field instead when appropriate. For the included five-second walk, turn and wave demonstration, these two commands are complete on their own.
+
+```sh
+python3 "$D/director.py" init work/wave --example --style clay
+python3 "$D/director.py" run work/wave --width 640 --output work/wave.mp4
+```
+
+A stage module defines `build(scene, shot, film)`. The runner provides an empty scene, local frame range starting at 1 by default, resolution, timing and shot marker. Create the cast, props, environment and action in that scene. The following is a minimal executable blocking example. See scripts/example.py for a complete set.
+
+```python
+import actors, looks, bpy
+def build(scene, shot, film):
+    lead=actors.Human('Mae',scene,palette=film['continuity'].get('palette'))
+    for f in range(scene.frame_start,scene.frame_end+1):
+        t=(shot['offset'] + f - scene.frame_start)/film['fps']
+        pose=actors.walk((-1,.4,0),(.15,-.1,0),min(1,t/2.6),steps=5,end_yaw=0)
+        pose['look']=(.3,-4,1.65)
+        lead.pose(f,**pose)
+    lead.finish()
+    bpy.ops.mesh.primitive_plane_add(size=50)
+    looks.camera(scene,azimuth=0,height=2.65)
+    looks.apply(scene,shot['style'])
+```
+
+The stage gets the film-wide keys except shots. Each shot has an id, frames, style, start, zero-based global frame offset, plus any authored fields. For a continuous action use the global time shown above. Default styles require an explicit call to looks.apply. With style custom, create lighting, materials and world directly. For sound, `sound.cue(scene, path, frame, channel=1, gain=1, pack=True)` adds audio to the sequencer. `sound.phrase(path, seconds, notes)` synthesizes short stereo cues from tuples of start seconds, MIDI key, decay seconds, strength and pan from −1 to 1. Use separate audio tracks for recurring dialogue, effects and score.
+
+## Plan and cache
+
+- Use distinct stable shot IDs, for example s010b. Order in the shots array is the edit. For a 60-minute plan use --seconds 3600 --shot 10 --fps 24. This creates 360 editable placeholders covering 86,400 frames in 60 groups. Only production of the planned scenes yields the film. Include a real story breakdown, cast sheets, continuity, blocking, sample shots and sequence reviews. A planning pass does not generate content.
+- Global fields include title, width, height, integer fps (1–120), style, continuity, assets and shots. Set the dimensions to even numbers. Paths are relative to film.json. List imported helpers, linked models and dependencies in assets at film or shot level. Changes to declared dependencies invalidate cached renders. Keep simulation caches baked and include their files as dependencies. Undeclared external changes can leave stale results.
+- Each shot can have its own script filename (default stage.py), sequence, action, style, assets, local start, and arbitrary stage-specific data. For pre-authored shots use e.g. `{"id":"s040","blend":"source/take.blend","start":49,"frames":72}`. The saved scene supplies the actual style and fps. This mode does not call stage.py. Match resolution and frame rate across inputs. For stills with deliberate holds maintain exact frame counts.
+- Shot audio defaults to the scene mix. Set mute to true or supply audio as a full-scene replacement aligned to that scene's first frame. Global mix replaces all shot audio. Global score plays continuously above the selected audio, starting at time zero. Pre-balance the stems. End padding or trimming matches film duration. Use a full-length WAV or FLAC for continuous dialogue or music. A short score will leave silence after it ends.
+- Choose an unchanged resolution and mode when resuming. Keep the same IDs. Unchanged builds and verified movies are reused. Each change uses a new media cache path. A new offset can affect timing and invalidate later shots. Keep completed sources under versioned project paths. Back up the plan and generated takes before creative revisions. To preserve a hand-edited generated file, move it to source/ and set that shot's blend path. Avoid concurrent jobs on the same shot.
+- For long work, time one representative shot and estimate remaining frames × measured seconds per frame. Recheck free storage between sequences. Use --purge-frames on render to discard only the matching intermediate PNG files once that shot decodes successfully. Keep all movie, mix, .json and project files to permit resume. A one-hour 24 fps project at 1 second per frame needs roughly 24 hours of rendering. Use that calculation with measured times instead of promising a deadline.
+
+## Commands
+
+```sh
+python3 "$D/director.py" build work/film --ids s0001
+python3 "$D/audit.py" work/film/scenes/s0001.blend --out work/test-01.json
+python3 "$D/director.py" render work/film --ids s0001 --width 640
+python3 "$D/director.py" status work/film --width 640
+python3 "$D/director.py" run work/film --width 640 --output work/edit01.mp4
+python3 "$D/review.py" work/edit01.mp4 --out work/notes01 --cuts 1,217,433,649
+python3 "$D/director.py" status work/film --final
+python3 "$D/director.py" build work/film --sequence seq001
+python3 "$D/director.py" render work/film --sequence seq001 --final --purge-frames
+python3 "$D/director.py" run work/film --final --purge-frames --output outputs/Film.mp4
+```
+
+Use actual cut frames in the review. Only use --force on build or run when rebuilding all selected generated scenes is intentional. After all shots render, assemble can join them without building or rendering. It rejects missing or altered shots, validates frame counts and dimensions and decodes the entire MP4. Give each export a new filename. For an arbitrary scene excerpt outside a plan use `python3 "$D/preview.py" scene.blend --out work/test --range 15 70 --width 640`. Drafts reduce samples and disable motion blur. --final preserves scene sampling. Both modes use opaque 8-bit PNG intermediates and H.264, with stereo AAC when there is sound. Export EXR, alpha or HDR separately when requested.
+
+## MCP companion
+
+The optional local companion provides read-only tools for a timing estimate, scene analysis, film plan inspection and frame-numbered video sheets. Only trusted local files under the configured workspace are eligible. Run authoring commands via the skill. No connection to a foreground Blender window is needed. Restarting a chat can refresh discovery. The CLI remains available from the skill folder. The original Blender MCP add-on is independent.

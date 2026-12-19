@@ -1,0 +1,26 @@
+{
+  "title": "Cobalt spin",
+  "fps": 12,
+  "width": 256,
+  "height": 144,
+  "style": "cel",
+  "continuity": {},
+  "assets": [],
+  "shots": [
+    {
+      "id": "s0001",
+      "sequence": "seq001",
+      "frames": 6,
+      "action": "Spin at two revolutions per second",
+      "elevation": 19
+    },
+    {
+      "id": "s0002",
+      "sequence": "seq001",
+      "frames": 6,
+      "action": "Continue gyration overhead",
+      "style": "clay",
+      "elevation": 68
+    }
+  ]
+}

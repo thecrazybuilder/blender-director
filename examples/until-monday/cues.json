@@ -1,0 +1,188 @@
+{
+  "fps": 24,
+  "frames": 240,
+  "sample_rate": 48000,
+  "notes": "Frame numbers are inclusive and start at 1. Mouth cues are approximate visual accents, not phoneme alignment. Use the separate voice stems for jaw amplitude.",
+  "lines": [
+    {
+      "speaker": "mira",
+      "voice": "Samantha",
+      "start": 17,
+      "end": 44,
+      "text": "You missed your train.",
+      "mouth": [
+        [
+          17,
+          "U"
+        ],
+        [
+          20,
+          "M"
+        ],
+        [
+          22,
+          "E"
+        ],
+        [
+          28,
+          "U"
+        ],
+        [
+          32,
+          "REST"
+        ],
+        [
+          37,
+          "E"
+        ],
+        [
+          44,
+          "REST"
+        ]
+      ]
+    },
+    {
+      "speaker": "rowan",
+      "voice": "Daniel",
+      "start": 67,
+      "end": 84,
+      "text": "I know.",
+      "mouth": [
+        [
+          68,
+          "A"
+        ],
+        [
+          71,
+          "E"
+        ],
+        [
+          74,
+          "REST"
+        ],
+        [
+          77,
+          "O"
+        ],
+        [
+          81,
+          "U"
+        ],
+        [
+          84,
+          "REST"
+        ]
+      ]
+    },
+    {
+      "speaker": "mira",
+      "voice": "Samantha",
+      "start": 101,
+      "end": 149,
+      "text": "There isn't another one till Monday.",
+      "mouth": [
+        [
+          101,
+          "E"
+        ],
+        [
+          106,
+          "E"
+        ],
+        [
+          109,
+          "REST"
+        ],
+        [
+          113,
+          "A"
+        ],
+        [
+          117,
+          "E"
+        ],
+        [
+          121,
+          "U"
+        ],
+        [
+          124,
+          "A"
+        ],
+        [
+          128,
+          "E"
+        ],
+        [
+          132,
+          "M"
+        ],
+        [
+          135,
+          "A"
+        ],
+        [
+          142,
+          "E"
+        ],
+        [
+          149,
+          "REST"
+        ]
+      ]
+    },
+    {
+      "speaker": "rowan",
+      "voice": "Daniel",
+      "start": 174,
+      "end": 211,
+      "text": "I was counting on that.",
+      "mouth": [
+        [
+          175,
+          "A"
+        ],
+        [
+          178,
+          "U"
+        ],
+        [
+          181,
+          "A"
+        ],
+        [
+          184,
+          "REST"
+        ],
+        [
+          187,
+          "A"
+        ],
+        [
+          190,
+          "U"
+        ],
+        [
+          193,
+          "E"
+        ],
+        [
+          196,
+          "O"
+        ],
+        [
+          200,
+          "REST"
+        ],
+        [
+          204,
+          "A"
+        ],
+        [
+          211,
+          "REST"
+        ]
+      ]
+    }
+  ]
+}

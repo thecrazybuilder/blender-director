@@ -1,0 +1,32 @@
+---
+name: blender-director
+description: Use for ordinary requests to make, animate, edit or render a 3D film or Blender animation on this Mac, even if the user only describes the scene and never names this skill. Covers character acting, dialogue, art direction, motion capture, continuity and short or long multi-shot films. Respect any different tool requested by the user. Includes a local Python toolkit for Blender 5.2 and FFmpeg on macOS.
+---
+
+# Blender Director
+
+Work directly from the user's message. Choose reasonable defaults for omitted details. Begin production without requiring a form, a prompt builder or a specific command. Take responsibility for the creative decisions left open by the brief. Astra or another Codex model writes the specific staging, models, actions and camera plan. The scripts handle repeated Blender work. Resolve paths relative to this skill folder. The optional Blender Director MCP tools can inspect a saved scene and return review frames. All steps also work via the CLI.
+
+## Work from the brief
+
+- Respect the requested stage. For a finished film carry the project through planning, preview, critique, revisions and export without waiting at each milestone. For explicit preview-only or review-only requests stop at that stage.
+- Identify the intended emotion, action, runtime, visual language, aspect, sound and assets to preserve. Choose sensible defaults, usually 24 fps at 1920×1080 for new work. For existing films inspect the actual file, references, rate and audio first. Keep the source immutable. Save a new take with its own path.
+- For a new film, set the duration and break the story into motivated shots. Use [the production guide](references/production.md) to create a film.json, stage.py and any shared cast or set modules under the current project's work folder. The example is a smoke test only. Author an original scene for the actual request. Match shot length to the story. One take can span several render ranges.
+- Put repeatable models, silhouettes, color values, scale, character relationships and shared sets in common modules. Record story state at cuts in the film plan. Preserve the same prop hand, gaze, position, motion phase, weather and time of day across adjoining shots unless the edit calls for change. Use a continuous scene or overlapping animation handles for action spanning a cut. For extended productions use sequence IDs, locked references and a per-sequence progress file so the work can resume in another turn.
+- Choose a visual language early. Test a representative light and material frame. Design silhouettes, textures, motion spacing and camera movement for that look. [Lighting and camera tools](references/looks.md) offer cinematic, cel, clay, ink, neon and the ability to author custom styles. Style changes should preserve identity. Adapt complex shaders deliberately.
+
+## Human performance
+
+When people appear, spend the first motion test on the most difficult human interaction. Use a matching rig or make a custom one. The included stylized actor is useful for blocking and compatible briefs. For a different appearance create the appropriate character and preserve its anatomy. See [actor and IK API](references/actors.md), [face and speech controls](references/acting.md) and [motion transfer and physical checks](references/motion.md).
+
+1. Decide what each person wants and what changes their mind. Block the poses in a full-body view. Animate gaze, weight shift, the action, reaction and settling. Vary effort, rhythm and timing independently. Plan planted feet, contacts and releases before interpolating. Respect reach and joint limits. Drive props from one controlling transform during each hold.
+2. For dialogue, give the listener a visible change of thought. Decide at which word the line lands. Lead a turn with the eyes, transfer weight, offset lower spine and chest timing, and allow independent shoulders and hands to catch up. Animate facial channels throughout, including silences. Rehearse the reaction in close-up. Watch for frozen smiles, synchronized blinks, overdone shrugs and a rigid torso. The beats module can combine a voice stem and timed mouth shapes. Verify the listener's mouth stays quiet.
+3. For demanding movement use suitable performance references or motion data provided for the task. Retarget and refine on a duplicate. Check limb lengths, stride, center of support, shoulders, elbow poles, wrists, hand shape, foot roll, and secondary motion. Use breathing, asymmetric expressions, listening and eye leads for quieter dialogue. Verify vocabulary-specific mouth shapes by hand for hero dialogue.
+4. Evaluate the saved shot with audit.py. Declare contact rules for actual interactions. Fix the source cause, such as a late weight shift or unreachable wrist, before tuning curves. Recheck after saving. Numerical checks cannot judge a performance.
+
+## Review and finish
+
+- Preview the hardest passage at native timing with sound. Inspect a neutral fixed camera when the production angle hides movement. Compare key poses, in-betweens and transitions in the actual edit. Use [the video review tools](references/review.md) to see flagged frames and their neighbors. Assess movement at real speed and inspect stills for detail. Review overlapping action at half speed when necessary.
+- For nontrivial productions use independent review when available. Give one reviewer the rendered action and the brief, another the edit, continuity and sound. Ask for frame-specific evidence. For long films review each sequence and the joins. Resolve genuine issues, re-render the affected shots, and check the result before continuing. Keep an earlier take when a change regresses it. Stop when the brief is met or when further edits have no clear benefit. Disclose remaining issues.
+- Render verified shots incrementally. Assemble with continuous music and dialogue. Check the complete exported file, first and last frames, duration, audio, export rate and shot joins. Confirm that editable scenes reopen with dependencies available. Do not claim that unrendered footage, a generated schedule or a successful decode is a finished film.
+- Deliver a clearly named MP4 and editable .blend or organized project archive as appropriate. Keep intermediate variants in work. State relevant assumptions, actual coverage and any limitations. For unfinished long renders record exact progress and restart command in the project. Keep the master, source, cast and score safe.
