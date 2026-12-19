@@ -1,14 +1,20 @@
 # Blender Director
 
-A local Codex skill that turns a film brief into an editable Blender production. The model writes the scene, directs the performance and reviews the result. Blender builds and renders the 3D shots. FFmpeg assembles and checks the movie.
+A Codex skill for turning a film brief into an editable Blender production on macOS or a Linux cloud worker. The model writes the scene, directs the performance and reviews the result. Blender builds and renders the 3D shots. FFmpeg assembles and checks the movie.
+
+## Work with the Mac off
+
+Start a **Codex Cloud** task with this private repository or attach the source ZIP to a cloud chat. Ask it to read AGENTS.md and describe the film. The cloud computer needs Blender and FFmpeg, and the [setup guide](blender-director/references/cloud.md) includes the installer. Wait until the remote task is running with all inputs available before turning off the Mac.
+
+The production runner saves completed shots and progress, resumes interrupted batches, and packages an editable project and review sheet with the movie. Long renders can span multiple sessions. Retain the project in persistent storage between sessions. The optional GitHub Actions workflow runs a development check only when manually requested.
 
 ## Just describe the film
 
-In a local Codex conversation with access to Blender, try this prompt.
+In a Codex conversation with access to Blender, try this prompt.
 
 > Make a 15-second clay animation in Blender. A lighthouse keeper hears a knock, opens the door and finds a soaked seabird carrying a letter. Let the surprise show on the keeper's face. Add rain and footsteps, review the animation and deliver the film and editable project.
 
-The skill allows automatic selection. No form, app window or special prefix is required. If selection is ambiguous, mention `$blender-director`. A chat that cannot access the Mac cannot use this local installation. The skill and CLI do not require a cloud rendering account.
+The installed skill allows automatic selection. No form, app window or special prefix is required. If selection is ambiguous, mention `$blender-director`. A cloud chat uses its own copy of the toolkit.
 
 ## What it includes
 
@@ -25,6 +31,8 @@ The skill allows automatic selection. No form, app window or special prefix is r
 | [SKILL.md](blender-director/SKILL.md) | Instructions Codex follows when selected |
 | [Production guide](blender-director/references/production.md) | Planning, staging, rendering and resume commands |
 | [Acting](blender-director/references/acting.md) | Facial performance, shoulder motion and speech |
+| [Performance cues](blender-director/references/acting-detail.md) | Reactions, gestures and movement across cuts |
+| [Cloud workflow](blender-director/references/cloud.md) | Linux setup, checkpoints, review and delivery |
 | [Movement](blender-director/references/motion.md) | Motion capture, foot plants and checks |
 | [Looks](blender-director/references/looks.md) | Lighting, shading, cameras and tracking |
 | [Until Monday](examples/until-monday) | Five shots, two actors, four lines and a reaction |

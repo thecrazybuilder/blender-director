@@ -1,11 +1,23 @@
 """Shot planner, selective builds and restartable film assembly. Python 3.10+."""
 from pathlib import Path
-import argparse, subprocess, json, os, sys, tempfile, shutil, re, hashlib, math
+import argparse, subprocess, json, os, sys, tempfile, shutil, re, hashlib, math, platform
 from functools import lru_cache
 
 HERE = Path(__file__).resolve().parent
 STYLES = ('cinematic','cel','clay','ink','neon','custom')
-BLENDER = os.getenv("BLENDER_BIN") or shutil.which("blender") or "/Applications/Blender.app/Contents/MacOS/Blender"
+def blender_binary():
+    custom=os.getenv('BLENDER_BIN')
+    if custom:return os.path.expanduser(custom)
+    return shutil.which('blender') or (
+        '/Applications/Blender.app/Contents/MacOS/Blender' if sys.platform=='darwin' else 'blender')
+
+BLENDER=blender_binary()
+
+def require_blender():
+    binary=shutil.which(BLENDER)
+    if not binary:
+        raise FileNotFoundError(f'Blender 5.2+ unavailable at {BLENDER!r}. Install Blender on PATH or set BLENDER_BIN to the executable.')
+    return binary
 
 def run(*args, **kw):
     return subprocess.run([str(a) for a in args],check=True,**kw)
@@ -22,7 +34,7 @@ def hashobj(data):
     return hashlib.sha256(json.dumps(data,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
 @lru_cache(maxsize=1024)
-def _digest(path,size,changed):
+def _digest(path,size,mtime,ctime,inode,device):
     h=hashlib.sha256()
     with path.open('rb') as fp:
         for buf in iter(lambda:fp.read(2**20),b''):h.update(buf)
@@ -30,7 +42,22 @@ def _digest(path,size,changed):
 
 def digest(path):
     st=path.stat()
-    return _digest(path,st.st_size,st.st_mtime_ns)
+    return _digest(path,st.st_size,st.st_mtime_ns,st.st_ctime_ns,st.st_ino,st.st_dev)
+
+def blender_digest():
+    """Stamp the executable, once per process. Assembly hosts can omit Blender."""
+    binary=shutil.which(BLENDER)
+    return digest(Path(binary)) if binary else None
+
+def render_profile():
+    """Only non-secret values that can change pixels. Keep paths out of worker identities."""
+    keys=('BLENDER_DIRECTOR_RENDER_ID','LIBGL_ALWAYS_SOFTWARE','GALLIUM_DRIVER',
+          'MESA_LOADER_DRIVER_OVERRIDE','MESA_GL_VERSION_OVERRIDE','MESA_GLSL_VERSION_OVERRIDE')
+    return [sys.platform, platform.machine(), {k:os.environ[k] for k in keys if k in os.environ}]
+
+def renderer_stamp():
+    binary=blender_digest()
+    return hashobj([binary,render_profile()]) if binary else None
 
 def newfilm(seconds, shot, fps, size, style, title):
     w,h=map(int,size.lower().split('x'))
@@ -43,12 +70,21 @@ def newfilm(seconds, shot, fps, size, style, title):
     validate(film)
     return film
 
+def _project_paths(row,keys):
+    """Film paths use slashes even when the source was authored on Windows."""
+    for key in keys:
+        if row.get(key):row[key]=row[key].replace('\\','/')
+    if 'assets' in row:
+        row['assets']=[p.replace('\\','/') for p in row['assets']]
+
 def validate(f):
     shots=f['shots']
+    _project_paths(f,('mix','score'))
     if not shots or type(f['fps'])!=int or not 1<=f['fps']<=120:raise ValueError('Specify integer fps, 1–120, and at least one shot')
     if any(type(f[k])!=int or f[k]%2 or f[k]<16 for k in ('width','height')):raise ValueError('Even pixel dimensions required')
     seen=set()
     for s in shots:
+        _project_paths(s,('script','blend','audio'))
         key=s['id']
         if not re.fullmatch('[a-zA-Z][a-zA-Z0-9_-]{0,63}',key) or key.lower() in seen:raise ValueError('Invalid or duplicate shot id '+key)
         seen.add(key.lower())
@@ -78,21 +114,30 @@ def source(root,s):
     return (root/s['blend']).resolve() if s.get('blend') else root/'scenes'/(s['id']+'.blend')
 
 def recipe(root,f,s):
-    deps=[root/x for x in f.get('assets',[])+s.get('assets',[])]
+    # Absolute checkout paths and filesystem timestamps differ across fresh workers.
+    # Keep each declared name in the recipe, and hash the bytes that name resolves to.
+    deps=[('asset/'+x,digest(root/x)) for x in f.get('assets',[])+s.get('assets',[])]
     if not s.get('blend'):
-        deps += [root/s.get('script','stage.py'),HERE/'stage_runner.py'] + [HERE/x for x in ('actors.py','looks.py','motion.py','acting.py','sound.py','beats.py','lids.py') if (HERE/x).exists()]
-    return hashobj([s,{k:v for k,v in f.items() if k not in ('shots','mix','score')},
-                    [(str(p),digest(p)) for p in deps]])
+        stage=s.get('script','stage.py')
+        deps.append(('stage/'+stage,digest(root/stage)))
+        modules=('stage_runner.py','actors.py','looks.py','motion.py','acting.py','sound.py',
+                 'beats.py','lids.py','acting_detail.py')
+        deps.extend(('tool/'+x,digest(HERE/x)) for x in modules if (HERE/x).exists())
+    return hashobj([s,{k:v for k,v in f.items() if k not in ('shots','mix','score')},deps])
 
-def built(root,f,s):
+def built(root,f,s,builder=None):
     src=source(root,s)
     if not src.is_file():return False
     if s.get('blend'):return True
     path=src.with_suffix('.json')
-    return path.exists() and load(path)==dict(recipe=recipe(root,f,s),sha256=digest(src))
+    if not path.exists():return False
+    record=load(path)
+    return (record.get('recipe')==recipe(root,f,s) and record.get('sha256')==digest(src)
+            and (builder is None or record.get('builder')==builder))
 
 def build(root,f,shots,force=False):
-    todo=[s for s in shots if not s.get('blend') and (force or not built(root,f,s))]
+    builder=blender_digest()
+    todo=[s for s in shots if not s.get('blend') and (force or not built(root,f,s,builder))]
     if not todo:return
     out=root/'scenes'
     out.mkdir(exist_ok=True)
@@ -103,12 +148,12 @@ def build(root,f,shots,force=False):
     jobs=[dict(shot=s,recipe=recipe(root,f,s)) for s in todo]
     with tempfile.TemporaryDirectory(dir=root) as td:
         p=Path(td)/'jobs.json'
-        save(p,dict(film={k:v for k,v in f.items() if k!='shots'},jobs=jobs,root=str(root)))
-        run(BLENDER,'-b','--factory-startup','--disable-autoexec','--python-exit-code',1,'-P',HERE/'stage_runner.py','--',p)
+        save(p,dict(film={k:v for k,v in f.items() if k!='shots'},jobs=jobs,root=str(root),builder=builder))
+        run(require_blender(),'-b','--factory-startup','--disable-autoexec','--python-exit-code',1,'-P',HERE/'stage_runner.py','--',p)
 
 def cache(root,f,s,final,width):
     src=source(root,s)
-    h=hashobj([recipe(root,f,s),digest(src),digest(HERE/'preview.py'),None if final else width,
+    h=hashobj([recipe(root,f,s),digest(src),digest(HERE/'preview.py'),None if final else width,os.getenv('BLENDER_DIRECTOR_RENDER_ID'),
                digest(root/s['audio']) if s.get('audio') else None,s.get('mute',False)])
     return root/'cache'/('final' if final else 'draft')/s['id']/h[:20]
 
@@ -125,10 +170,11 @@ def verify(p,n,fps,decode=False):
     if decode:run('ffmpeg','-v','error','-xerror','-i',p,'-f','null','-')
     return v
 
-def ready(d):
+def ready(d,renderer=None):
     seal=d/'verified.json'
     if not seal.exists():return False
     rec=load(seal)
+    if renderer is not None and rec.get('renderer')!=renderer:return False
     for name in ('movie.mp4','mix.wav'):
         fp=d/name
         if rec.get(name)!=(digest(fp) if fp.is_file() else None):return False
@@ -136,9 +182,11 @@ def ready(d):
 
 def status(root,f,final,width):
     states={}
+    builder=blender_digest()
+    renderer=renderer_stamp()
     for s in timeline(f):
         try:
-            state='unbuilt' if not built(root,f,s) else 'ready' if ready(cache(root,f,s,final,width)) else 'to_render'
+            state='unbuilt' if not built(root,f,s,builder) else 'ready' if ready(cache(root,f,s,final,width),renderer) else 'to_render'
         except (OSError,ValueError):state='stale'
         states.setdefault(state,[]).append(s['id'])
     total=sum(s['frames'] for s in f['shots'])
@@ -147,14 +195,15 @@ def status(root,f,final,width):
 
 def render(root,f,shots,final,width,purge):
     reused=0
+    renderer=renderer_stamp()
     for i,s in enumerate(shots,1):
         if not built(root,f,s):raise ValueError(f"Build {s['id']} first or supply an existing blend")
         src=source(root,s)
         d=cache(root,f,s,final,width)
-        if ready(d):
+        if ready(d,renderer):
             reused+=1
             continue
-        if (d/'verified.json').exists():
+        if (d/'verified.json').exists() and not ready(d):
             raise ValueError(f'Cached media changed. Move {d} out of cache and retry.')
         a,b=s['start'],s['start']+s['frames']-1
         print(f"{i}/{len(shots)} {s['id']} {d}",flush=True)
@@ -166,7 +215,8 @@ def render(root,f,shots,final,width,purge):
         v=verify(d/'movie.mp4',s['frames'],f['fps'])
         if final and (v['width'],v['height'])!=(f['width'],f['height']):raise ValueError('Final render dimensions differ from film.json')
         if d!=cache(root,f,s,final,width):raise ValueError('Shot changed during render. Retry.')
-        save(d/'verified.json',{name:digest(d/name) for name in ('movie.mp4','mix.wav') if (d/name).is_file()})
+        record={name:digest(d/name) for name in ('movie.mp4','mix.wav') if (d/name).is_file()}
+        save(d/'verified.json',dict(record,renderer=renderer))
     print(f"Shot summary — {reused} already verified, {len(shots)-reused} rendered or resumed, {len(shots)} total.",flush=True)
 
 def assemble(root,f,final,width,dest):
@@ -204,7 +254,7 @@ def assemble(root,f,final,width,dest):
                     run('ffmpeg','-v','error','-xerror','-i',p,'-map','0:v:0','-an','-c:v','copy',pure)
                     p=pure
                 # Local, generated cache paths only. Force exact shot length, ignoring audio padding.
-                escaped=str(p).replace("'","'\\''")
+                escaped=p.as_posix().replace("'","'\\''")
                 out.write(f"file '{escaped}'\nduration {s['frames']/fps:.9f}\n")
         if f.get('mix'):audio.append(root/f['mix'])
         elif any((p.parent/'mix.wav').is_file() for s,p in paths):

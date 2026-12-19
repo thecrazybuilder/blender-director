@@ -137,6 +137,10 @@ class Face:
         if not shape:
             body.shape_key_add(name='Basis',from_mix=False)
         self.keys = {k:body.shape_key_add(name=_PREFIX+k,from_mix=False) for k in CONTROLS}
+        # Blender may create new relative shape keys at full weight. Leave
+        # existing performances untouched by initializing only this new set.
+        for key in self.keys.values():
+            key.value = 0.0
         for k in ('left','right','gaze_x','gaze_z'):
             self.keys[k].slider_min = -1
         _sculpt(self.keys,model)

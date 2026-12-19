@@ -46,5 +46,5 @@ for job in cfg['jobs']:
     # Save into same depth to preserve // relative paths when moving to scenes.
     if 'FINISHED' not in bpy.ops.wm.save_as_mainfile(filepath=str(tmp),compress=True):raise RuntimeError('Blender save failed')
     tmp.replace(out)
-    save(out.with_suffix('.json'),dict(recipe=job['recipe'],sha256=digest(out)))
+    save(out.with_suffix('.json'),dict(recipe=job['recipe'],sha256=digest(out),builder=cfg['builder']))
     print('BUILT',out,flush=True)

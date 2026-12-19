@@ -3,7 +3,7 @@ from pathlib import Path
 import sys, json, argparse, subprocess, tempfile, math, os
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from director import BLENDER
+from director import require_blender
 
 def inspect(blend, first=None, last=None, rules=None, step=1, timeout=None):
     with tempfile.TemporaryDirectory() as tmp:
@@ -11,7 +11,7 @@ def inspect(blend, first=None, last=None, rules=None, step=1, timeout=None):
         params=dict(blend=str(Path(blend).resolve()),first=first,last=last,rules=rules or {},step=step,report=str(report))
         p=Path(tmp)/'params.json'
         p.write_text(json.dumps(params))
-        res=subprocess.run([BLENDER,'-b','--factory-startup','--disable-autoexec','--python-exit-code','1','-P',str(Path(__file__).resolve()),'--',str(p)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=timeout)
+        res=subprocess.run([require_blender(),'-b','--factory-startup','--disable-autoexec','--python-exit-code','1','-P',str(Path(__file__).resolve()),'--',str(p)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=timeout)
         if res.returncode or not report.exists():raise RuntimeError('Blender inspection failed\n'+res.stdout[-2500:])
         return json.loads(report.read_text())
 

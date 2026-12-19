@@ -1,6 +1,6 @@
 # Production workflow
 
-Use Python 3.11+, Blender 5.2, FFmpeg and FFprobe on this Mac. The default Blender path is /Applications/Blender.app/Contents/MacOS/Blender. Override with BLENDER_BIN. Background Blender may need permission to use the GPU outside the sandbox. It uses --factory-startup and --disable-autoexec. Work with baked motion in saved files. Use Blender's Python to execute your own trusted stage code. Never run unreviewed scene scripts.
+Use Python 3.11+, Blender 5.2, FFmpeg and FFprobe. Blender Director checks BLENDER_BIN and PATH, then the standard app location on macOS. For Linux see [cloud production](cloud.md). Background Blender may need permission to use the GPU outside a sandbox. It uses --factory-startup and --disable-autoexec. Work with baked motion in saved files. Use Blender's Python to execute your own trusted stage code. Never run unreviewed scene scripts.
 
 ## Quick start
 

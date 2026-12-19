@@ -13,3 +13,11 @@ render/
 .env*
 **/timing.json
 **/continuity.json
+
+.runtime/
+test-results/
+productions/
+*.job.zip
+progress/
+deliveries/
+.director.lock

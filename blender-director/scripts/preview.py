@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Render a Blender movie or inclusive frame range. Requires Blender 5.2+, ffmpeg and ffprobe."""
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -12,6 +11,8 @@ import tempfile
 import time
 from fractions import Fraction
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from director import require_blender, render_profile
 
 RATE = 48000
 ID = "blender-director-preview-v1"
@@ -46,7 +47,38 @@ def parse(argv):
 
 def digest(path):
     with path.open("rb") as fd:
-        return hashlib.file_digest(fd, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else hashlib.sha256(fd.read()).hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(fd, "sha256").hexdigest()
+        h = hashlib.sha256()
+        for block in iter(lambda: fd.read(2**20), b""):
+            h.update(block)
+        return h.hexdigest()
+
+
+def dependency_fingerprints(source, filenames):
+    """Relocating a whole shot preserves progress. Replacing linked content must not."""
+    deps = []
+    for filename in set(filenames):
+        p = Path(filename)
+        if not p.is_file():
+            continue
+        try:
+            name = Path(os.path.relpath(p, source.parent))
+        except ValueError:  # External file lives on another Windows volume.
+            name = p
+        deps.append([name.as_posix(), digest(p)])
+    return sorted(deps)
+
+
+def lock_output(lock):
+    # Both locks are released on close, including when the process terminates.
+    if os.name == "nt":
+        import msvcrt
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def frame_path(cache, f):
@@ -145,13 +177,8 @@ def render(args, temp):
         # A sound-only sequence has already been mixed. Render directly from the camera.
         r.use_sequencer = False
     # Include visual dependencies exposed by Blender, without reading unrelated directories.
-    deps = []
-    for filename in sorted(set(bpy.utils.blend_paths(absolute=True, packed=False))):
-        p = Path(filename)
-        if p.is_file():
-            stat = p.stat()
-            deps.append([str(p), stat.st_size, stat.st_mtime_ns])
-    key = [digest(args.blend), str(args.blend), digest(Path(__file__)), bpy.app.version_string,
+    deps = dependency_fingerprints(args.blend, bpy.utils.blend_paths(absolute=True, packed=False))
+    key = [digest(args.blend), digest(Path(__file__)), bpy.app.version_string, str(bpy.app.build_hash), render_profile(),
            s.name, first, last, w, h, args.final, r.engine, deps]
     token = hashlib.sha256(json.dumps(key).encode()).hexdigest()[:24]
     cache = args.out / (".frames-" + token)
@@ -161,7 +188,8 @@ def render(args, temp):
     settings = dict(generator=ID, source=str(args.blend), source_sha256=key[0], cache=cache.name, scene=s.name,
                     start=first, end=last, scene_start=start, scene_end=end, frames=last-first+1, fps=float(fps),
                     rate=str(fps), width=w, height=h, pixel_aspect=r.pixel_aspect_x / r.pixel_aspect_y,
-                    final=args.final, engine=r.engine, audio=sound, audio_offset=offset, audio_samples=samples)
+                    final=args.final, engine=r.engine, blender=bpy.app.version_string,
+                    audio=sound, audio_offset=offset, audio_samples=samples)
     print("Preview settings", json.dumps(settings), flush=True)
     r.image_settings.media_type = "IMAGE"
     r.use_persistent_data = True
@@ -256,13 +284,13 @@ def export(args, temp):
 
 
 def main(args):
-    blender = os.environ.get("BLENDER_BIN") or shutil.which("blender") or "/Applications/Blender.app/Contents/MacOS/Blender"
-    for tool in (blender, "ffmpeg", "ffprobe"):
+    blender = require_blender()
+    for tool in ("ffmpeg", "ffprobe"):
         if not shutil.which(tool):
-            raise FileNotFoundError(f"Missing {tool}. Install ffmpeg or set BLENDER_BIN as needed.")
+            raise FileNotFoundError(f"Missing {tool}. Install FFmpeg with FFprobe on PATH.")
     args.out.mkdir(parents=True, exist_ok=True)
     with (args.out / ".preview.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        lock_output(lock)
         previous = args.out / "preview.json"
         state = json.loads(previous.read_text()) if previous.exists() else {}
         if previous.is_symlink() or (previous.exists() and state.get("generator") != ID):

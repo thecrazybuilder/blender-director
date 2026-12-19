@@ -3,9 +3,11 @@ import base64, json, math, sys, os
 from pathlib import Path
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+if sys.platform=='darwin':
+    # Desktop launches sometimes omit Homebrew. Prefer explicitly configured tools.
+    os.environ['PATH']=os.pathsep.join([os.environ.get('PATH',os.defpath),'/opt/homebrew/bin','/usr/local/bin'])
 import director, audit, review
 ROOT=(Path(sys.argv[1]) if len(sys.argv)>1 else Path.home()/'Documents'/'Codex').resolve()
-os.environ['PATH']=os.pathsep.join(['/opt/homebrew/bin','/usr/local/bin',os.environ.get('PATH','')])
 integer={'type':'integer'}
 number={'type':'number'}
 path_arg={'type':'string','description':'Absolute path under '+str(ROOT)}
