@@ -121,7 +121,7 @@ def recipe(root,f,s):
         stage=s.get('script','stage.py')
         deps.append(('stage/'+stage,digest(root/stage)))
         modules=('stage_runner.py','actors.py','looks.py','motion.py','acting.py','sound.py',
-                 'beats.py','lids.py','acting_detail.py')
+                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py')
         deps.extend(('tool/'+x,digest(HERE/x)) for x in modules if (HERE/x).exists())
     return hashobj([s,{k:v for k,v in f.items() if k not in ('shots','mix','score')},deps])
 

@@ -16,7 +16,7 @@ def inspect(blend, first=None, last=None, rules=None, step=1, timeout=None):
         return json.loads(report.read_text())
 
 def evaluate(blend, first,last,rules,step,report):
-    import bpy, motion
+    import bpy, motion, composition, performance
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
     from bpy_extras.object_utils import world_to_camera_view
@@ -41,19 +41,30 @@ def evaluate(blend, first,last,rules,step,report):
             rec=alerts.setdefault(key,dict(measure=key,limit=limit,count=0,first=fr,last=fr))
             rec.update(last=fr,count=rec['count']+1)
     checks=rules.get('checks',[])
-    for c in checks:
-        if c['type'] not in ('contact','plant','overlap','in_frame'):raise ValueError('Unknown test '+str(c['type']))
+    screen={}
+    travel={}
+    endpoints=set()
+    for i,c in enumerate(checks):
+        if c['type'] in composition.TYPES:
+            cuts=list(rules.get('cuts',[]))+[marker.frame for marker in sc.timeline_markers if marker.camera]
+            screen[i]=composition.Check(c,cuts)
+        elif c['type']=='motion':
+            if not isinstance(c.get('landmarks'),dict) or not c['landmarks']:
+                raise ValueError('A motion check needs named landmarks')
+            travel[i]=[]
+            endpoints.update(c.get('range',[first,last]))
+        elif c['type'] not in ('contact','plant','overlap','in_frame'):
+            raise ValueError('Unknown test '+str(c['type']))
         lo,hi=c.get('range',[first,last])
         if lo>hi or lo<first or hi>last:raise ValueError('Rule range must be inside the inspected interval')
         out['checks'].append(dict(type=c['type'],sampled=0,worst=None,frame=None,failed=0))
     old={};alerts={};pins={}
     m=sc.unit_settings.scale_length or 1
-    frames=list(range(first,last+1,step))
-    if frames[-1]!=last:frames.append(last)
+    frames=sorted(set(range(first,last+1,step)) | endpoints | {last})
     for fr in frames:
         sc.frame_set(fr)
         dg=bpy.context.evaluated_depsgraph_get()
-        memo={};meshes={}
+        memo={};meshes={};views={}
         def obj(n):
             if n not in memo:memo[n]=sc.objects[n].evaluated_get(dg)
             return memo[n]
@@ -67,6 +78,21 @@ def evaluate(blend, first,last,rules,step,report):
                 v=Vector((0,b.length if d.get('tip') else 0,0))
             else:v=Vector((0,0,0))
             return M@(v+Vector(d.get('offset',(0,0,0))))
+        def points(spec):
+            if isinstance(spec,dict) and spec.get('bounds'):
+                if set(spec)!={'object','bounds'}:
+                    raise ValueError('Use bounds with an object name alone')
+                ob=obj(spec['object'])
+                corners=ob.bound_box
+                if corners is None or all(tuple(p)==(-1,-1,-1) for p in corners):
+                    raise ValueError('No usable bounds on '+ob.name)
+                return [ob.matrix_world@Vector(p) for p in corners]
+            if isinstance(spec,dict) and 'offsets' in spec:
+                if 'offset' in spec:raise ValueError('Choose offset or offsets')
+                return [point(dict(spec,offset=p)) for p in spec['offsets']]
+            if isinstance(spec,list) and spec and isinstance(spec[0],(list,dict)):
+                return [point(p) for p in spec]
+            return [point(spec)]
         def bvh(name):
             if name not in meshes:
                 ob=obj(name)
@@ -105,6 +131,19 @@ def evaluate(blend, first,last,rules,step,report):
             lo,hi=c.get('range',[first,last])
             if fr<lo or fr>hi:continue
             typ=c['type']
+            if i in travel:
+                travel[i].append((fr, {name:tuple(point(spec)*m)
+                                       for name,spec in c['landmarks'].items()}))
+                continue
+            if i in screen:
+                name=c.get('camera') or (sc.camera.name if sc.camera else None)
+                if not name:raise ValueError('Camera required for '+typ)
+                if name not in views:
+                    views[name]=composition.blender_view(sc,obj(name))
+                a=points(c['a'])
+                b=points(c['b']) if typ!='framing' else None
+                screen[i].sample(fr,name,views[name],a,b)
+                continue
             if typ=='overlap':v=len(bvh(c['a']).overlap(bvh(c['b'])))
             elif typ=='contact':v=(point(c['a'])-point(c['b'])).length*m
             elif typ=='plant':
@@ -118,6 +157,13 @@ def evaluate(blend, first,last,rules,step,report):
             rec['sampled']+=1
             if rec['worst'] is None or v>rec['worst']:rec.update(worst=round(v,6),frame=fr)
             if v>c.get('limit',.015 if typ in ('contact','plant') else 0):rec['failed']+=1
+    for i,check in screen.items():out['checks'][i]=check.result()
+    for i,samples in travel.items():
+        rule=checks[i]
+        opts={k:rule[k] for k in ('direction','min_travel','measure') if k in rule}
+        result=performance.review_motion(samples,**opts)
+        # Count failed landmarks rather than frames. These rules compare a whole interval.
+        out['checks'][i].update(sampled=len(samples), failed=len(result['failed']), motion=result)
     if any(c['sampled']==0 for c in out['checks']):raise ValueError('No samples inside a requested rule interval. Reduce step.')
     out['warnings']=list(alerts.values())
     out['samples']=len(frames)

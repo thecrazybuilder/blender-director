@@ -1,0 +1,138 @@
+"""Check saved scenes in a separate factory-startup Blender process without rendering."""
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+import bpy
+from bpy_extras.object_utils import world_to_camera_view
+from mathutils import Vector
+
+if not bpy.app.background:
+    raise RuntimeError("Only run this in a separate background process")
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender-director" / "scripts"))
+import audit
+import looks
+from actors import Human
+from acting_detail import Cue, Take
+from performance import Beat, Impact, Performance
+
+
+def fresh(end):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene
+    sc.frame_start, sc.frame_end = 1, end
+    sc.render.fps, sc.render.fps_base = 24, 1
+    return sc
+
+
+def reopen(path, rules, step=1):
+    report = path.with_suffix(".json")
+    bpy.ops.wm.save_as_mainfile(filepath=str(path))
+    audit.evaluate(str(path), None, None, rules, step, str(report))
+    return json.loads(report.read_text())
+
+
+def mechanical(path):
+    sc = fresh(6)
+    bpy.ops.mesh.primitive_cube_add(size=1)
+    load = bpy.context.object
+    load.name = "Load"
+    impulse = Impact(1, (0, 0, -2), 1)
+    for fr in range(1, 7):
+        load.location = impulse.sample(fr, 24)
+        load.keyframe_insert(data_path="location", frame=fr)
+    sc.frame_set(1)
+    for style in looks.STYLES:
+        key, fill, *_ = looks.apply(sc, style, target=(0, 0, 0))
+        power, base, pos = key.data.energy, fill.data.energy, key.location.copy()
+        key, fill, *_ = looks.apply(sc, style, target=(0, 0, 0),
+                                   light_stops={"key": 1, "fill": -1}, light_angle=90)
+        assert abs(key.data.energy - power*2) < .001 and abs(fill.data.energy - base*.5) < .001
+        assert (key.location - Vector((-pos.y, pos.x, pos.z))).length < .001
+    try:
+        looks.apply(sc, "ink", target=(0, float("nan"), 0))
+    except ValueError:
+        assert key.name in sc.objects
+    else:
+        raise AssertionError("Invalid target accepted")
+    looks.restore(sc)
+    load.scale.x = 2
+    assert abs(max(p.x for p in looks.framing_points(load)) - 1) < .001
+    load.scale.x = 1
+    subjects = [load, (-1, -2, 1), (3, 4, -2)]
+    points = looks.framing_points(*subjects)
+    center = Vector([(min(a)+max(a))*.5 for a in zip(*points)])
+    for w, h in ((1280, 640), (720, 1280)):
+        sc.render.resolution_x, sc.render.resolution_y = w, h
+        cam = looks.compose(sc, subjects, anchor=(.35, .63), margin=.12,
+                            focus=load, fstop=4, activate=False)
+        bpy.context.view_layer.update()
+        assert sc.camera is None
+        x, y, _ = world_to_camera_view(sc, cam, center)
+        assert abs(x-.35) < .0001 and abs(y-.63) < .0001
+        assert abs(cam.data.dof.focus_distance - world_to_camera_view(sc, cam, load.location).z) < .001
+        for point in points:
+            x, y, z = world_to_camera_view(sc, cam, point)
+            assert min(x, y, 1-x, 1-y) >= .1199 and cam.data.clip_start < z < cam.data.clip_end
+    sc.render.resolution_x = sc.render.resolution_y = 640
+    data = bpy.data.cameras.new("Overhead")
+    data.type, data.ortho_scale = "ORTHO", 4
+    cam = bpy.data.objects.new("Overhead", data)
+    sc.collection.objects.link(cam)
+    cam.location = (0, 0, 5)
+    sc.camera = cam
+    report = reopen(path, {"cuts": [4], "checks": [
+        {"type": "screen_contact", "a": [[-1,0,0],[1,0,0]], "b": [[0,-1,1],[0,1,1]],
+         "gap_m": .05, "clearance": .01, "allow": [[2,2]], "min_samples": 2},
+        {"type": "framing", "a": {"object": "Load", "bounds": True}, "margin": .02, "min_height": .1},
+        {"type": "tangency", "a": [0,0,0], "b": [0,0,-2], "clearance": .04},
+        {"type": "motion", "landmarks": {"load": {"object": "Load"}},
+         "direction": [0,0,-1], "measure": "peak", "min_travel": .01}
+    ]})
+    assert report["rig_count"] == 0
+    contact, framing, tangent, recoil = report["checks"]
+    assert contact["failed"] == 3 and contact["run_count"] == 1, contact
+    assert framing["failed"] == 0 and tangent["run_count"] == 2
+    assert recoil["failed"] == 0 and recoil["sampled"] == 6, recoil
+
+
+def person(path):
+    sc = fresh(36)
+    actor = Human("Listener", sc)
+    Take([Cue(1)], performance=Performance([Beat(5, "yield", hold=.8)]), fps=24).bake(actor)
+    assert not actor.clamps
+    # A separate mechanical hinge in the same shot has no humanoid bone mapping.
+    bpy.ops.object.armature_add(location=(.75, 0, .5))
+    rig = bpy.context.object
+    rig.name = "Signal"
+    arm = rig.pose.bones[0]
+    arm.name = "Lever"
+    arm.rotation_mode = "XYZ"
+    for fr, angle in [(5, 0), (24, .6)]:
+        arm.rotation_euler.z = angle
+        arm.keyframe_insert(data_path="rotation_euler", frame=fr)
+    looks.compose(sc, [(-1, 0, 0), (1.5, 0, 2)])
+    features = {b: {"object": actor.rig.name, "bone": b}
+                for b in ("head", "pelvis", "upper_arm.L", "upper_arm.R")}
+    rule = {"type": "motion", "landmarks": features, "range": [5, 24], "min_travel": .01}
+    report = reopen(path, {"checks": [
+        dict(rule, direction=[0,0,-1]), dict(rule, direction=[0,0,1]),
+        {"type": "plant", "a": {"object": actor.rig.name, "bone": "foot.L"}, "limit": .001},
+        {"type": "motion", "landmarks": {"lever": {"object": "Signal", "bone": "Lever", "tip": True}},
+         "range": [5, 24], "direction": [0,0,-1], "min_travel": .12},
+        {"type": "framing", "a": [features["head"], {"object": "Signal", "bone": "Lever", "tip": True}]}
+    ]}, step=3)
+    assert report["rig_count"] == 2 and report["rigs"]["Signal"] == {}
+    down, up, plant, lever, framing = report["checks"]
+    assert down["motion"]["range"] == [5, 24]
+    assert down["failed"] == 0 and up["failed"] == 4, (down, up)
+    assert plant["failed"] == 0, plant
+    assert lever["failed"] == 0 and framing["failed"] == 0, (lever, framing)
+
+
+with tempfile.TemporaryDirectory() as folder:
+    mechanical(Path(folder) / "machine.blend")
+    person(Path(folder) / "actor.blend")
+print("Passed saved-scene checks for an unrigged load, a human actor and a mechanical hinge.")

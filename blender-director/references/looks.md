@@ -24,6 +24,28 @@ scene.frame_set(1)
 
 Cel, clay and ink use object-level copies of simple, opaque Principled materials. Connected textures, custom graphs, transmissive, emissive and node-animated shaders generally retain their original shading. Cel and ink accents use surface normals, so flat faces may lack a drawn outer line. Set `obj['keep_look'] = True` or `mat['keep_look'] = True` before applying to exempt an object, light or material. Existing editable lights are hidden for rendering unless exempted. Invoke `looks.restore(scene)` to remove the preset or reapply to switch looks. Restore before reordering slots or authoring permanent material edits. Keep a source file.
 
+## Compose around the action
+
+Keep the camera still when movement within the frame tells the story. For example, allow space in front of a courier moving right. Include the vehicle and a landmark at the destination. Try another angle without changing the active camera.
+
+```python
+van = scene.objects['Van']
+sign = scene.objects['Stop']
+bpy.context.view_layer.update()
+features = looks.framing_points(van, sign)
+main = looks.compose(scene, features, anchor=(.40,.5), margin=.08,
+                     azimuth=25, lens=45, focus=van, fstop=5.6, name='Arrival')
+other = looks.compose(scene, features, azimuth=-20, activate=False, name='Across street')
+lights = looks.apply(scene, 'clay', target=van.matrix_world.translation,
+                     light_stops={'key': .5, 'fill': -1}, light_angle=20)
+```
+
+`compose` creates a perspective camera from a list of world points or objects with bounds in the active scene. It places the center of the combined world bounds at `anchor` in normalized image coordinates, measured from the bottom left. `margin` reserves a fraction of each image dimension on both sides. Use at least two distinct points. Supply `focus` as a point or object and set `fstop` to enable depth of field. Focus distance is fixed at setup. Use a tracking setup for a moving focus target.
+
+For a moving subject call `scene.frame_set(f)` at the start, extremes and end. Extend one list with `looks.framing_points(*subjects)` at each sample. Restore the original frame before composing. For a face or fine mechanism, use landmarks on the feature itself. Compare the candidate views using [camera checks](composition.md) and inspect the footage for clutter, occlusion and unintended crops.
+
+`light_angle` rotates the preset lights around the target in degrees about world Z. `light_stops` changes individual powers relative to the preset. A stop of +1 doubles power and −1 halves it. Set key, fill and rim independently, with edge also available for neon. Check whether the dominant light draws attention to the right detail across the entire shot. Adjust the light, background brightness or camera as needed.
+
 ## Framing
 
 - `camera(scene, target=(0,0,1), scale=1, azimuth=15, elevation=8, lens=50, height=2.5)` creates and activates a camera. Azimuth 0° views from −Y. Positive angles orbit toward +X. Elevation is measured above the target. Set `height` to the visible vertical span at the target in scale units. At scale 1, try 2.5 for full body, 1.3 for a medium and 0.8 for a face with shoulders. Keep room for props and near feet. Use 35–50 mm for action or 60–85 mm for faces.

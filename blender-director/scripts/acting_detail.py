@@ -66,7 +66,8 @@ def _add(a, b):
 class Take:
     """Play cues on a continuous timeline. First cue defines the resting state."""
 
-    def __init__(self, cues, *, fps=24, yaw=0., seed=0, side='right', blinks=None):
+    def __init__(self, cues, *, fps=24, yaw=0., seed=0, side='right', blinks=None,
+                 performance=None):
         self.cues = tuple(cues)
         if not self.cues or not all(isinstance(c, Cue) for c in self.cues):
             raise ValueError('Supply at least one Cue')
@@ -78,6 +79,7 @@ class Take:
         if side not in ('left', 'right') or type(seed) is not int:
             raise ValueError('Choose left or right and an integer seed')
         self.fps, self.yaw, self.seed = fps, yaw, seed
+        self.performance = performance
         self.lead = 1 if side == 'left' else -1
         self.states = [(c.turn, c.pitch, *MOODS[c.mood]) for c in self.cues]
         self.blinks = None if blinks is None else tuple(blinks)
@@ -208,6 +210,8 @@ class Take:
                                  yaw+twist, lean, tilt))
             curls.append(max(0., .54-.40*reach-.17*shrug+.018*breath))
         pose.update(shoulders=tuple(shoulders), curl=tuple(curls), elbow_poles=tuple(poles))
+        if self.performance is not None:
+            pose = self.performance.apply(pose, frame, self.fps)
         return pose, face
 
     def bake(self, actor, face=None, *, offset=0):

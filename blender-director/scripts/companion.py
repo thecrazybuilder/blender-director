@@ -21,7 +21,7 @@ tool('estimate_film','Estimate shot count, frames, hours of rendering and storag
     {'seconds':number,'fps':integer,'shot_seconds':number,'seconds_per_frame':number,'bytes_per_frame':integer},['seconds'])
 tool('film_timeline','Read a Blender Director film.json. Return sequence names, shot positions, lengths and art direction, up to 50 shots per request.',
     {'path':path_arg,'offset':integer,'limit':integer},['path'])
-tool('inspect_animation','Evaluate a trusted saved Blender shot in background Blender. Returns rig mappings, motion peaks, missing paths and warnings. Optional rules include plant, contact, in_frame and mesh overlap tests.',
+tool('inspect_animation','Inspect a trusted saved Blender shot. Optional checks include motion of named landmarks, plant, contact, overlap, in_frame, screen_contact, framing and tangency for characters or objects.',
     {'path':path_arg,'first':integer,'last':integer,'step':integer,'rules':{'type':'object'}},['path'])
 tool('review_frames','View numbered frames from a local rendered animation as a single contact sheet. Use a frame list in playback order. Default first label 1.',
     {'path':path_arg,'frames':array,'start':integer,'columns':integer,'width':integer},['path','frames'])

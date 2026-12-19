@@ -37,6 +37,8 @@ def build(scene, shot, film):
 
 The stage gets the film-wide keys except shots. Each shot has an id, frames, style, start, zero-based global frame offset, plus any authored fields. For a continuous action use the global time shown above. Default styles require an explicit call to looks.apply. With style custom, create lighting, materials and world directly. For sound, `sound.cue(scene, path, frame, channel=1, gain=1, pack=True)` adds audio to the sequencer. `sound.phrase(path, seconds, notes)` synthesizes short stereo cues from tuples of start seconds, MIDI key, decay seconds, strength and pan from −1 to 1. Use separate audio tracks for recurring dialogue, effects and score.
 
+When separate sound tracks are available, [check event levels and sync](balance.md) against the timeline. Keep protected music locked. If the chosen full-length `mix` includes music, omit the separate `score` field to avoid doubling it. Keep both the original stems and the mix plan.
+
 ## Plan and cache
 
 - Use distinct stable shot IDs, for example s010b. Order in the shots array is the edit. For a 60-minute plan use --seconds 3600 --shot 10 --fps 24. This creates 360 editable placeholders covering 86,400 frames in 60 groups. Only production of the planned scenes yields the film. Include a real story breakdown, cast sheets, continuity, blocking, sample shots and sequence reviews. A planning pass does not generate content.
@@ -61,6 +63,12 @@ Keep the computer awake during a render. To stop between shots, use `--max-shots
 - **Resume** by rerunning the command with the same project, mode and width. Keep the entire folder together, including scenes, assets, cache and hidden frame records. The runner rechecks completed shots and skips those it can reuse. Draft and final caches are separate.
 - **Check progress** in `progress/<mode>/status.json` under the project folder. It records the last phase, completed shots, free space and a time estimate based on newly rendered frames. The last recorded phase can remain visible after an interruption.
 - **Review the delivery** in `deliveries/<mode>-<revision>/`. The `exported` status records file creation. The lead must assign agents whenever available to inspect `film.mp4` before delivery. Use `overview.jpg` and the automated scan in `review.json` to guide inspection. The default `project.zip` includes editable sources and declared inputs. Keep the working folder for its render caches. Use `--no-archive` to skip the ZIP or `--keep-frames` to retain intermediate images.
+
+## Frame recovery
+
+The preview, shot and batch runners check the full requested PNG sequence before encoding and again before publishing the movie. They check the expected size, PNG header and end marker, and compare the file hash to the frame journal. Missing, truncated, replaced or unverified files get regenerated. Verified frames are reused. A repair pass opens the same scene in background Blender. Each attempt encodes in a fresh temporary directory.
+
+The runner allows two additional passes for frame damage. On success, `preview.json` lists any extra passes in `frame_repairs`, with their phase and frame numbers. For persistent damage check the reported frame numbers and storage, keep the cache and rerun the original command. A changed source, a Blender crash or an unrelated encoder error requires separate attention. No repair guesses missing images by duplicating neighboring frames.
 
 ## Commands
 

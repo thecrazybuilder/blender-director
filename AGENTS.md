@@ -10,8 +10,9 @@ Use the scripts in this checkout and the local installation of Blender and FFmpe
 
 The lead owns the timeline, creative decisions and delivery. For substantial films, divide production work among available agents while reserving capacity for independent review.
 
-- **Performance** directs gestures, intent, gaze, speech timing and physical contacts. Use one continuous take for connected shots.
-- **Art direction** owns shared sets, materials, lights, scale, camera placement and consistency between shots. Keep the cast and props identifiable across looks.
+- **Motion and performance** directs movement, weight, contact and recovery for people, creatures, machinery, objects and environments. For people, coordinate gaze, expression and speech with full-body motion. Use one continuous take for connected shots.
+- **Art direction** owns shared sets, materials, lights, scale, camera placement and consistency between shots. Check silhouettes and apparent contact from the production camera. Keep subjects identifiable across looks.
+- **Sound** checks cue timing, levels and transitions against the picture. Keep protected tracks locked and preserve intentional silence.
 
 Give each person or agent exclusive ownership of the files they edit. Agree on frame rate, cut frames, character dimensions, colors and locations before splitting work. Never make an agent launch a duplicate production job.
 

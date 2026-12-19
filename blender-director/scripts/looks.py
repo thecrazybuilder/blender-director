@@ -1,7 +1,7 @@
 """Blender 5.2 Eevee look presets. Import inside Blender. All colors are scene-linear."""
-from math import cos, radians, sin
+from math import cos, radians, sin, isfinite
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 STYLES = ('cinematic', 'cel', 'clay', 'ink', 'neon')
 # Sky horizon, high sky, and area lights (position, watts, color, diameter).
@@ -215,11 +215,20 @@ def restore(scene):
         scene.eevee.shadow_ray_count = scene[_TAG+'rays']
         del scene[_TAG+'rays']
 
-def apply(scene, style, target=(0,0,1), scale=1.0):
+def apply(scene, style, target=(0,0,1), scale=1.0, *, light_stops=None, light_angle=0.):
     """Install a look on a new or working scene. Reapply to switch. Returns area lights."""
-    if style not in STYLES or scale <= 0:
+    if style not in STYLES or not isfinite(scale) or scale <= 0:
         raise ValueError(f'Expected one of {STYLES} and positive scale')
+    roles = ('key','fill','rim','edge')[:len(_RIGS[style][2])]
+    stops = dict(light_stops or {})
+    if set(stops).difference(roles) or any(not -12 <= x <= 12 for x in stops.values()):
+        raise ValueError(f'Use {roles} with exposure changes between -12 and 12 stops')
+    if not isfinite(light_angle):
+        raise ValueError('Expected a finite lighting angle in degrees')
+    orbit = Matrix.Rotation(radians(light_angle), 3, 'Z')
     target = Vector(target)
+    if len(target) != 3 or not all(map(isfinite, target)):
+        raise ValueError('Expected a finite 3D light target')
     restore(scene)
     view = scene.view_settings
     for k in ('view_transform','look','exposure','gamma'):
@@ -254,8 +263,85 @@ def apply(scene, style, target=(0,0,1), scale=1.0):
                 ob[key], ob[key+'link'] = src, slot.link
                 slot.link = 'OBJECT'
                 slot.material = variants[src]
-    return [_light(scene,style.title()+' • '+name,target,scale,spec)
-            for name,spec in zip(('Key','Fill','Rim','Edge'),_RIGS[style][2])]
+    lights = []
+    for role, (pos, watts, color, size) in zip(roles,_RIGS[style][2]):
+        spec = (orbit @ Vector(pos), watts * 2**stops.get(role, 0), color, size)
+        lights.append(_light(scene, style.title()+' • '+role.title(), target, scale, spec))
+    return lights
+
+
+def framing_points(*subjects):
+    """Collect world coordinates or evaluated Blender object bounds at the current frame."""
+    points = []
+    graph = None
+    for item in subjects:
+        if hasattr(item, 'bound_box'):
+            if not item.is_evaluated:
+                if graph is None:
+                    graph = bpy.context.evaluated_depsgraph_get()
+                item = item.evaluated_get(graph)
+            if item.bound_box is None or all(tuple(v)==(-1,-1,-1) for v in item.bound_box):
+                raise ValueError('Supply explicit world points for '+item.name)
+            points.extend(item.matrix_world @ Vector(v) for v in item.bound_box)
+        else:
+            points.append(Vector(item))
+    if not points or any(len(p)!=3 or not all(map(isfinite,p)) for p in points):
+        raise ValueError('Expected finite 3D points or objects with bounds')
+    return points
+
+
+def compose(scene, subjects, *, azimuth=15., elevation=8., lens=50., margin=.08,
+            anchor=(.5,.5), focus=None, fstop=None, activate=True, name='Composition'):
+    """Frame a set of world points across arbitrary depths in a new perspective camera.
+
+    The center of the world bounds projects at anchor (bottom left is zero).
+    Include anticipated motion extremes to hold the same camera over the action.
+    """
+    points = framing_points(*subjects)
+    x,y = anchor
+    if (not 0 <= margin < min(x,y,1-x,1-y) or not -90 < elevation < 90 or
+            not 1 <= lens <= 5000 or not isfinite(azimuth) or
+            (fstop is not None and (not isfinite(fstop) or fstop <= 0))):
+        raise ValueError('Check framing margin, anchor, angle, focal length and aperture')
+    center = Vector(tuple((min(axis)+max(axis))*.5 for axis in zip(*points)))
+    if focus is None:
+        subject = center
+    else:
+        targets = framing_points(focus)
+        subject = sum(targets, Vector((0,0,0))) / len(targets)
+    r = scene.render
+    aspect = (r.resolution_x*r.pixel_aspect_x)/(r.resolution_y*r.pixel_aspect_y)
+    a,e = radians(azimuth),radians(elevation)
+    forward = Vector((-sin(a)*cos(e),cos(a)*cos(e),-sin(e)))
+    rotation = forward.to_track_quat('-Z','Y')
+    local = [rotation.inverted() @ (p-center) for p in points]
+    extent = max(p.length for p in local)
+    if extent < 1e-6:
+        raise ValueError('Include at least two distinct landmarks to define the shot size')
+    # Each point constrains camera distance by both edges of the frame.
+    distance = max(p.z + max(
+        abs(p.x)*lens/36 / ((1-x if p.x>=0 else x)-margin),
+        abs(p.y)*lens/36*aspect / ((1-y if p.y>=0 else y)-margin),
+        extent*.01) for p in local)
+    position = center - forward * distance
+    depth = (subject-position).dot(forward)
+    if depth <= 0:
+        raise ValueError('Focus point is behind the camera')
+    data = bpy.data.cameras.new(name)
+    cam = bpy.data.objects.new(name, data)
+    scene.collection.objects.link(cam)
+    cam.location, cam.rotation_euler = position, rotation.to_euler()
+    data.sensor_fit, data.sensor_width, data.lens = 'HORIZONTAL', 36., lens
+    data.shift_x, data.shift_y = .5-x, (.5-y)/aspect
+    data.clip_start = max(1e-6, min(distance-p.z for p in local)*.05)
+    data.clip_end = max(100., distance+extent*20)
+    data.dof.focus_distance = depth
+    if fstop is not None:
+        data.dof.use_dof = True
+        data.dof.aperture_fstop = fstop
+    if activate:
+        scene.camera = cam
+    return cam
 
 def _pose(cam,target,scale,azimuth,elevation,lens,height,scene):
     if min(scale,lens,height)<=0 or not -90<elevation<90:

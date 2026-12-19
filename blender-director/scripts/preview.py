@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import shutil
+import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -16,6 +18,7 @@ from director import require_blender, render_profile
 
 RATE = 48000
 ID = "blender-director-preview-v1"
+MAX_REPAIRS = 2
 
 
 def parse(argv):
@@ -91,9 +94,44 @@ def read_log(cache):
     if journal.is_file():
         for line in journal.read_text().splitlines():
             parts = line.split()
-            if len(parts) == 2 and parts[0].isdecimal() and len(parts[1]) == 64:
+            if len(parts) == 2 and parts[0].removeprefix("-").isdecimal() and len(parts[1]) == 64:
                 checksums[int(parts[0])] = parts[1]
     return checksums
+
+
+def frame_digest(path, width, height):
+    """Check Blender's PNG header and end marker before trusting even a logged digest."""
+    if path.is_symlink():
+        raise ValueError(f"Refusing a symlinked frame: {path}")
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise ValueError(f"Expected a regular frame file: {path}")
+        with path.open("rb") as src:
+            header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", width, height)
+            if src.read(24) != header:
+                return None
+            src.seek(-12, os.SEEK_END)
+            if src.read(12) != b"\x00\x00\x00\x00IEND\xaeB`\x82":
+                return None
+            src.seek(0)
+            if hasattr(hashlib, "file_digest"):
+                return hashlib.file_digest(src, "sha256").hexdigest()
+            return digest(path)
+    except FileNotFoundError:
+        return None
+
+
+def failed_frames(cache, cfg):
+    """Check the full inclusive range, including holes at either end of the sequence."""
+    if cache.is_symlink() or (cache / "frames.log").is_symlink():
+        raise ValueError("Refusing a symlinked cache")
+    known = read_log(cache)
+    bad = []
+    for frame in range(cfg["start"], cfg["end"] + 1):
+        actual = frame_digest(frame_path(cache, frame), cfg["width"], cfg["height"])
+        if not actual or actual != known.get(frame):
+            bad.append(frame)
+    return bad
 
 
 def mix_scene(bpy, s, first, last, samples, target):
@@ -118,6 +156,12 @@ def mix_scene(bpy, s, first, last, samples, target):
                 return
         time.sleep(.1)
     raise RuntimeError("Blender did not finish mixing audio. Check linked files or supply --audio with a full-scene WAV.")
+
+
+def check_repair_cache(temp, cache):
+    expected = temp / "expected-cache"
+    if expected.exists() and expected.read_text() != cache.name:
+        raise RuntimeError("Render inputs changed during recovery. Start a new run.")
 
 
 def render(args, temp):
@@ -182,6 +226,7 @@ def render(args, temp):
            s.name, first, last, w, h, args.final, r.engine, deps]
     token = hashlib.sha256(json.dumps(key).encode()).hexdigest()[:24]
     cache = args.out / (".frames-" + token)
+    check_repair_cache(temp, cache)
     if cache.is_symlink() or (cache / "frames.log").is_symlink():
         raise ValueError("Refusing a symlinked cache")
     cache.mkdir(exist_ok=True)
@@ -197,25 +242,31 @@ def render(args, temp):
     r.image_settings.color_depth = "8"
     r.image_settings.color_mode = "RGB"
     r.image_settings.compression = 15
-    r.filepath = str(temp / "current.png")
     checksums = read_log(cache)
     reused = 0
     with (cache / "frames.log").open("a", buffering=1) as log:
         log.write("\n")
         for frame in range(first, last + 1):
             target = frame_path(cache, frame)
-            if target.is_symlink():
-                raise ValueError("Refusing a symlinked frame")
-            if target.is_file() and checksums.get(frame) == digest(target):
+            actual = frame_digest(target, w, h)
+            if actual and actual == checksums.get(frame):
                 reused += 1
                 continue
             s.frame_set(frame)
+            tmp = frame_path(temp, frame)
+            r.filepath = str(tmp)
             result = bpy.ops.render.render(write_still=True, scene=s.name)
-            if "FINISHED" not in result or not Path(r.filepath).is_file():
+            if "FINISHED" not in result:
                 raise RuntimeError(f"Render failed at {frame}")
-            tmp = Path(r.filepath)
-            log.write(f"{frame} {digest(tmp)}\n")
-            tmp.replace(target)
+            checksum = frame_digest(tmp, w, h)
+            if checksum:
+                # Publish the file before journaling it. A crash between these two
+                # writes leaves an unverified frame that can safely be regenerated.
+                try:
+                    tmp.replace(target)
+                except FileNotFoundError:
+                    continue
+                log.write(f"{frame} {checksum}\n")
             if frame == first or frame == last or frame % 48 == 0:
                 print(f"Rendered frame {frame} of {last}", flush=True)
     settings["reused_frames"] = reused
@@ -230,13 +281,13 @@ def probe(path):
     return json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)]))["streams"]
 
 
-def export(args, temp):
-    cfg = json.loads((temp / "settings.json").read_text())
+def export(args, temp, cfg):
     cache = args.out / cfg["cache"]
     if digest(args.blend) != cfg["source_sha256"]:
         raise RuntimeError("Source changed during rendering. Run the command again.")
     mix, movie = temp / "mix.wav", temp / "movie.mp4"
-    video_args = ["-framerate", cfg["rate"], "-start_number", cfg["start"], "-i", str(cache / "%08d.png")]
+    video_args = ["-framerate", cfg["rate"], "-start_number", cfg["start"], "-start_number_range", 1,
+                  "-i", str(cache / "%08d.png")]
     if cfg["audio"] in ("scene", "external"):
         start = cfg["audio_offset"] if args.audio else 0
         samples = cfg["audio_samples"]
@@ -264,6 +315,10 @@ def export(args, temp):
         if a["channels"] != 2 or int(a["sample_rate"]) != RATE or abs(float(a["duration"]) - cfg["audio_samples"] / RATE) > .002:
             raise RuntimeError("Encoded audio format or duration differs from the mix")
     ffmpeg("-i", movie, "-f", "null", "-")
+    if failed_frames(cache, cfg):
+        raise RuntimeError("The image sequence changed during encoding.")
+    if digest(args.blend) != cfg["source_sha256"]:
+        raise RuntimeError("Source changed during encoding. Run the command again.")
     cfg["movie_sha256"] = digest(movie)
     cfg["mix_sha256"] = digest(mix) if mix.exists() else None
     if mix.exists():
@@ -283,6 +338,43 @@ def export(args, temp):
     print(f"Verified {cfg['frames']} frames, {cfg['reused_frames']} reused. {args.out / 'movie.mp4'}")
 
 
+def produce(args, render_pass):
+    """Repair only verifiably bad frames. Never retry unrelated Blender or encoder errors."""
+    repairs = []
+    expected_cache = None
+    while True:
+        # A fresh pass reuses verified PNGs but never an unfinished movie or mix.
+        with tempfile.TemporaryDirectory(prefix=".render-", dir=args.out) as scratch:
+            temp = Path(scratch)
+            if expected_cache is not None:
+                (temp / "expected-cache").write_text(expected_cache)
+            render_pass(temp)
+            cfg = json.loads((temp / "settings.json").read_text())
+            check_repair_cache(temp, args.out / cfg["cache"])
+            expected_cache = cfg["cache"]
+            cache = args.out / expected_cache
+            bad = failed_frames(cache, cfg)
+            phase = "preflight"
+            if not bad:
+                cfg["frame_repairs"] = repairs
+                try:
+                    return export(args, temp, cfg)
+                except (subprocess.CalledProcessError, RuntimeError):
+                    # A frame may disappear after preflight, even during encoding.
+                    bad = failed_frames(cache, cfg)
+                    if not bad:
+                        raise
+                    phase = "encoding"
+            if digest(args.blend) != cfg["source_sha256"]:
+                raise RuntimeError("Scene changed. Refusing to repair with different inputs.")
+            summary = f"{len(bad)} missing or damaged frames in {cache}: {bad[:20]}"
+            if len(repairs) >= MAX_REPAIRS:
+                raise RuntimeError(f"Stopped after {MAX_REPAIRS} repair passes. {summary}. "
+                                   "Check local storage and rerun to resume.")
+            repairs.append({"phase": phase, "frames": bad})
+            print(f"Repair {len(repairs)}/{MAX_REPAIRS} • {summary}", flush=True)
+
+
 def main(args):
     blender = require_blender()
     for tool in ("ffmpeg", "ffprobe"):
@@ -299,11 +391,11 @@ def main(args):
             path = args.out / file
             if path.is_symlink() or path == args.audio or (path.exists() and digest(path) != state.get(key)):
                 raise FileExistsError(f"Choose a different --out directory to preserve {path}")
-        with tempfile.TemporaryDirectory(prefix=".render-", dir=args.out) as scratch:
+        def render_pass(scratch):
             subprocess.run([blender, "--background", "--factory-startup", "--disable-autoexec",
                             "--python-exit-code", "1", "--python", str(Path(__file__).resolve()),
                             "--", scratch, *sys.argv[1:]], check=True)
-            export(args, Path(scratch))
+        produce(args, render_pass)
 
 
 if __name__ == "__main__":

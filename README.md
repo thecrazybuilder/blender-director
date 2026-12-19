@@ -8,6 +8,10 @@ Open a chat with access to the installed skill and Blender on your computer. Des
 
 > Make a 15-second clay animation in Blender. A lighthouse keeper hears a knock, opens the door and finds a soaked seabird carrying a letter. Let the surprise show on the keeper's face. Add rain and footsteps, review the animation and deliver the film and editable project.
 
+Entirely nonhuman scenes work the same way.
+
+> Animate a tiny delivery robot rolling across a neon greenhouse. Its wheels catch on a hose, the parcel wobbles, then the suspension settles. Cut to a close-up of the parcel. Keep the music unchanged.
+
 The model can select the skill automatically. If it misses the skill, mention `$blender-director` in your prompt. You can give feedback in the same chat.
 
 Keep your computer awake while Blender renders. For longer films, the local runner [saves progress between shots](blender-director/references/production.md#resuming-long-renders). You can pick up later in the same project folder and reuse completed shots.
@@ -15,10 +19,12 @@ Keep your computer awake while Blender renders. For longer films, the local runn
 ## What it includes
 
 - **Performers.** A skinned, clothed stylized actor, two-bone IK, foot locking, motion transfer for compatible rigs, grasping, hand poses, eye direction and nine facial controls. The dialogue example includes a second character.
-- **Acting.** Separate lower-spine, chest and shoulder channels. Time eye movements, reactions and mouth shapes against an isolated voice track. Voice energy drives jaw movement. Consonants and vowels benefit from hand-timed shapes.
-- **Art direction.** Cinematic, clay, cel, ink and neon presets, with support for custom sets, characters, shading and camera direction.
-- **Long productions.** Shared assets, frame-accurate plans, resumable image sequences, shot caches, an uninterrupted soundtrack and full export checks. Model context and machine time still matter. Long films can require multiple sessions.
-- **Review.** Check planted feet, hand contacts, frame visibility and selected mesh intersections. Inspect frame-numbered sheets for cuts, long holds and black frames.
+- **Acting.** Coordinate gaze, expressions and speech with the head, shoulders, spine and hips. Layer seven body reactions into a take. Check that the intended parts move in the intended direction while contact points stay planted.
+- **Impacts and recovery.** Use an impulse, mass, frequency and damping to animate a sprung part. Measure movement on any named point, object or bone. Direct creatures and machines with their own controls.
+- **Art direction.** Compose around multiple subjects and their motion extremes. Set focus, adjust light direction and balance key, fill and rim lights. Choose cinematic, clay, cel, ink, neon or custom styling.
+- **Camera checks.** Compare what appears to touch on screen with measured 3D separation. Check subject size, crops and distracting alignments across cameras and cuts. Inspect actual footage for occlusion and readability.
+- **Sound.** Check levels and event timing on aligned audio tracks. Make selective changes to unlocked tracks in a new mix while preserving protected music.
+- **Long productions.** Share assets, plan by frame and resume between shots. The runner checks for missing or damaged frames and automatically retries just those frames up to twice. Model context and machine time still matter. Long films can require multiple sessions.
 
 ## Independent review
 
@@ -37,8 +43,11 @@ If agents are unavailable, the lead performs the three checks and tells you it r
 | [Review procedure](blender-director/references/review.md) | Independent reviews, frame-specific findings and verification |
 | [Acting](blender-director/references/acting.md) | Facial performance, shoulder motion and speech |
 | [Performance cues](blender-director/references/acting-detail.md) | Reactions, gestures and movement across cuts |
+| [Whole-body motion and impacts](blender-director/references/performance.md) | Acting beats, pinned hands, recoil and recovery |
 | [Movement](blender-director/references/motion.md) | Motion capture, foot plants and checks |
 | [Looks](blender-director/references/looks.md) | Lighting, shading, cameras and tracking |
+| [Composition](blender-director/references/composition.md) | Camera spacing, apparent contact and subject prominence |
+| [Sound balance](blender-director/references/balance.md) | Cue timing, levels, protected tracks and mixing |
 | [Until Monday](examples/until-monday) | Five shots, two actors, four lines and a reaction |
 | [Spinning top](examples/spinning-top) | Two independent shots with different looks |
 | [Tests](tests) | Local timing, performance and cache checks |
@@ -63,6 +72,13 @@ Start a fresh chat after installation. Use `codex mcp remove blender_director` t
 ## Scope of the tests
 
 Run the local unit checks from the repository root with `python3 -m unittest discover -s tests -v`. The separate, optional `python3 tests/integration.py` check renders a two-shot example with Blender and writes the movie and review files to a new `test-results/` directory. If that directory already exists, move it aside before running the check.
+
+These background checks use synthetic scenes and skip rendering. The first tests a 140-frame actor performance. The second saves and reopens temporary scenes with an unrigged object and a person alongside a mechanical hinge. It also checks camera framing and the five preset lighting rigs.
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/test_performance.py
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_checks.py
+```
 
 An hour-long export assembled and fully decoded 360 small, pre-encoded 10-second test segments with one continuous stereo track. Video and audio each lasted 3,600 seconds and the film contained 86,400 frames at 24 fps. That test covers assembly and timing. Rendering 86,400 unique 3D frames at delivery resolution takes substantially more compute.
 

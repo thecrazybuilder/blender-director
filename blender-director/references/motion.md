@@ -39,3 +39,22 @@ Default analysis samples every frame, maps humanoid roles, reports peak speeds a
 ```
 
 Point specifications accept object origins, pose bones, optional tip and local offset arrays, or a constant world position [x,y,z]. Plant measures world displacement from the first sample. Contact takes two point specifications a and b and measures distance. Distances and limits use meters. For contact with a gripped prop, place a marker on the prop at the intended palm center and compare it to a hand-local offset. In_frame tests a projected point against a fractional margin. It cannot detect occlusion. Overlap takes a and b as mesh name strings and counts intersecting face pairs on evaluated surfaces. It can flag intended touching and miss complete containment. Use short ranges and representative mesh pairs. Pair tests with visual review of intervals between sampled frames. For fast collisions, inspect subframes and swept paths separately.
+
+## Direction and travel
+
+Use a `motion` rule to verify that multiple features actually travel as planned. A cargo platform and the object on it should rise together. A spring may compress and recover during the same shot.
+
+```json
+{
+  "checks": [
+    {"type":"motion", "range":[12,28], "direction":[0,0,1], "min_travel":0.1,
+     "landmarks":{"platform":{"object":"Lift"}, "load":{"object":"Crate"}}},
+    {"type":"motion", "range":[28,40], "direction":[0,0,-1], "min_travel":0.015, "measure":"peak",
+     "landmarks":{"spring":{"object":"Suspension", "bone":"Piston", "tip":true}}}
+  ]
+}
+```
+
+Each landmark uses one point specification. No automatic bone mapping is needed. Use the actual names from a custom character, vehicle or creature. Choose a nonzero world direction and a positive `min_travel` in metres. The defaults are downward and 0.01 m. For a person giving way, follow the pelvis, head and both shoulders through the downward portion. Split out limbs meant to move in a different direction. See [whole-body examples](performance.md).
+
+The default `measure` is `end`, comparing the first and last frames. Use `peak` for a temporary movement. Both endpoints are included even with a coarse step. Use step 1 to catch fast peaks. Each rule's `failed` count is the number of failing landmarks. Read `motion.landmarks` for signed travel, peak and direction errors. Also check [framing and apparent contact](composition.md) from the intended camera. Two physically separated objects can appear to touch.

@@ -8,9 +8,9 @@ Give each reviewer the original brief, intended style, exact local cut or previe
 
 | Pass | What to look for |
 |---|---|
-| Motion and performance | Weight, timing, arcs, contacts, slips and collisions. For characters, check eye leads, facial changes, balance, torso and shoulder follow-through, and reactions during silence. |
-| Cinematography and continuity | Framing, camera movement, lighting, silhouettes, screen direction and consistency of characters, props, positions and action across cuts. |
-| Editing and sound | Rhythm, cut timing, readability, unintended holds or flashes, dialogue sync, effects and score alignment. Respect intentional silence and any request to preserve the score. |
+| Motion and performance | Check the path, weight, contact, lag and recovery of moving parts. For people check gaze, expression, hips, shoulders, balance and reactions during silence. For creatures, vehicles and props judge movement by anatomy, support, material and intended style. |
+| Cinematography and continuity | Identify what draws attention first. Check lighting, camera motion, silhouettes, screen direction, false contacts and consistency of identity, position and action across cuts. Look for distracting background edges at thumbnail size. |
+| Editing and sound | Check cut timing, readability, unintended holds or flashes, dialogue sync, effects and music levels around each event. Respect intentional silence and protected tracks. |
 
 Review at playback speed with sound where present. Inspect suspect frames and their neighbors. For each issue, return the shot, frame range or timecode, visible or audible evidence, impact and smallest useful correction. If a pass is clean, state which footage was inspected. Distinguish playback from sampled frames and flag missing media or audio access.
 
@@ -43,4 +43,6 @@ Path("impact.jpg").write_bytes(jpeg)
 
 The scanner streams every image at 40 × 24 luminance samples. It counts near-black frames, including single-frame flashes, and nearly still runs of about 0.75 seconds or longer. It compares each frame with its predecessor and a rolling baseline to find sharp changes. Reports retain up to 120 strongest events per type. Sheets accept 1–60 frames per call and tile widths of 96–1280 pixels within a 28-megapixel total.
 
-Treat these flags as review cues. Intentional fades, fast pans, sparks and held poses can trigger them. Low-contrast cuts and small movements may pass unnoticed. Inspect important contacts, endpoints and transitions separately at normal speed with sound, then at half speed. Check limb trajectories, screen direction, weapon visibility, and whether each cut supports the musical phrase. If something jumps, compare adjacent frames in a fixed wide view before changing the animation. Recheck the corrected scene in the full edit.
+Treat these flags as review cues. Intentional fades, fast pans, sparks and held poses can trigger them. Low-contrast cuts and small movements may pass unnoticed. Inspect important contacts, endpoints and transitions separately at normal speed with sound, then at half speed. Try the action muted to judge visual timing. If something jumps, compare adjacent frames in a fixed wide view before changing the animation.
+
+Use [landmark travel](motion.md#direction-and-travel) and [camera spacing](composition.md) to investigate whether an issue comes from movement or projection. Listen to individual tracks and the full mix when reviewing [sound timing and balance](balance.md). Recheck each correction in the full edit.
