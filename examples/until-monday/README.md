@@ -29,3 +29,11 @@ The audio script creates local scratch performances and synthesizes train noise,
 The cut uses five cameras in a single continuous scene. The four lines and two listening performances are animated on one timeline. Timing is measured on the final render including launch, source loading, scene mixdown, rendering, encoding and decode verification. Build time and review time are separate. An interrupted run can resume with timed.py. Measure cold renders in a new folder.
 
 The continuity script evaluates all frames, checks the active camera and sight lines, measures change across cuts, verifies foot placement and silent jaws, and records the ranges of expression and shoulder channels. Check the movie by eye and ear as well. The stylized mouth has broad vowel shapes and the temporary voices use local speech synthesis.
+
+## Test results on the development Mac
+
+The first full Eevee pass used Blender 5.2.2 LTS at 1024 × 576, 24 fps and 10 samples. Scene construction took 22.4 seconds. Rendering from an empty image cache through export and full decode took 299.3 seconds. A close-up review revealed a white line during blinks. Baking curved eyelids and rendering just the 24 affected frames took 24.9 seconds, with another 4.9 seconds for encoding and decoding the corrected movie. These measurements exclude creative work and manual review. The build script now includes the eyelid fix.
+
+The corrected file contained 240 distinct source images and four planned cuts. The scan flagged no extra jumps, black frames or freezes. The final audio matched the timing of each source line. Reopening the scene and checking every frame showed less than 0.001 mm of foot drift and less than 1.2 degrees of head rotation between frames at each cut. The largest lift of an individual shoulder relative to the chest was 38 mm for Mira and 37 mm for Rowan.
+
+The clearest reaction is the last shot. Mira listens through Rowan’s final word, drops her gaze, then looks back with a smile. The dialogue still uses scratch voices and broad mouth shapes. These checks establish continuity and timing for this scene. Believable acting still needs human judgment.

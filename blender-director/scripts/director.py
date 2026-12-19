@@ -80,7 +80,7 @@ def source(root,s):
 def recipe(root,f,s):
     deps=[root/x for x in f.get('assets',[])+s.get('assets',[])]
     if not s.get('blend'):
-        deps += [root/s.get('script','stage.py'),HERE/'stage_runner.py'] + [HERE/x for x in ('actors.py','looks.py','motion.py','acting.py','sound.py','beats.py') if (HERE/x).exists()]
+        deps += [root/s.get('script','stage.py'),HERE/'stage_runner.py'] + [HERE/x for x in ('actors.py','looks.py','motion.py','acting.py','sound.py','beats.py','lids.py') if (HERE/x).exists()]
     return hashobj([s,{k:v for k,v in f.items() if k not in ('shots','mix','score')},
                     [(str(p),digest(p)) for p in deps]])
 

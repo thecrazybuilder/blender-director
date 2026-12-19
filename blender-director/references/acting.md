@@ -32,7 +32,7 @@ Use independent timings for the gaze, head, lower spine, chest and arms. Begin a
 For actors.Human, shoulders contains two chest-local translation vectors in meters, in left and right order. Use about .01 to .03 m of lift with different offsets on each side. Recheck the sleeves and reach at larger values. Set spine_twist and spine_lean in radians to separate the lower spine from the chest. If omitted, both follow a fraction of the torso rotation.
 
 ```python
-import beats
+import beats, lids
 # Time one considered response. Merge these channels into the larger pose.
 for f in range(1, 97):
     lift = beats.pulse(f, 34, 5)
@@ -46,6 +46,9 @@ face.key(1, left=0, right=0, frown=.55)
 face.key(31, left=.67, right=.26, frown=.46)
 face.key(54, left=.08, right=.19, frown=.03)
 beats.speak(face, voice_path, [(1,'REST'),(32,'REST'),(35,'A'),(40,'M'),(44,'O'),(49,'REST'),(96,'REST')], 1, 96)
+closed_frames = lids.close(actor.rig, actor.body, scene)
 ```
+
+For a bundled actor with keyed blinks, call `lids.close` once after finalizing poses and before applying a look. Pass the active Blender scene with its final frame range. This bakes curved eyelids on fully closed frames and returns their frame numbers for review. If blink timing changes, regenerate from the unbaked actor. Inspect the transition into and out of each close-up blink.
 
 Supply an isolated voice WAV precisely aligned with the entire frame range, including leading and trailing silence. Use increasing cues, including REST in pauses. The optional third number per cue scales its intensity. The M cue closes the lips. The blink helper uses a short close and longer open timed for 24 fps. A pulse width is in frames. The curve helper interpolates ordered frame and value pairs with smooth stops at reversals. Use separate audio strips or mix speech and ambience continuously across the edits.

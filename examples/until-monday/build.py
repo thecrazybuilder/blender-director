@@ -5,7 +5,7 @@ from mathutils import Vector as V
 here=Path(__file__).resolve().parent
 sys.dont_write_bytecode=True
 sys.path[:0]=[str(here),str(here.parent.parent/'blender-director'/'scripts'),str(Path.home()/'.codex/skills/blender-director/scripts')]
-import actors,acting,performance,station,sound
+import actors,acting,performance,station,sound,lids
 if (here/'Until Monday.blend').exists():raise FileExistsError('Move your existing take to a safe location before building a fresh one.')
 start=time.monotonic()
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -27,6 +27,8 @@ s.world=bpy.data.worlds.new('After the train')
 s.world.color=(.085,.134,.245)
 station.build(s)
 a,b=performance.perform(s)
+for actor in (a,b):
+    lids.close(actor.rig,actor.body,s)
 def area(name,pos,target,power,tint,size):
     lamp=bpy.data.lights.new(name,'AREA')
     lamp.energy=power*.83

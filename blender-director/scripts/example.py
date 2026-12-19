@@ -1,6 +1,6 @@
 """Editable five-second acting test at a mountain overlook."""
 from math import sin,cos,pi
-import bpy, actors, looks, random, acting
+import bpy, actors, looks, random, acting, lids
 from mathutils import Vector
 
 def build(scene, shot, film):
@@ -10,6 +10,7 @@ def build(scene, shot, film):
     face=acting.Face(performer)
     for frame,eyebrow,gaze,frown in [(1,.08,.0,.47),(31,.08,0,.47),(36,.38,-.54,.26),(45,.61,-.05,.16),(54,.51,0,.07),(62,.84,0,0),(84,.32,0,0),(120,.18,0,.05)]:
         face.key(frame,left=eyebrow,right=eyebrow*.78,gaze_x=gaze,frown=frown)
+    lids.close(performer.rig,performer.body,scene)
     # Merge the set to keep the dependency graph small.
     vertices=[]; faces=[]; colors=[]
     def surface(rings,tint):

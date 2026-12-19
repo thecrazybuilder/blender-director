@@ -28,6 +28,10 @@ for f in range(1,241):
         pose=rig.pose.bones
         W=rig.matrix_world
         face=st['shape']
+        closed=float(pose['eyes'].scale.y<.22)
+        contours=s.objects[rig.name+' • eyelids'].data.shape_keys.key_blocks
+        assert abs(face['Act • Close lids'].value-closed)<.001,(name,f)
+        assert abs(contours['Eyes open'].value-(1-closed))<.001,(name,f)
         for side in ('L','R'):
             anchor=W@pose['foot.'+side].head
             initial=st['foot'].setdefault(side,anchor)

@@ -24,6 +24,8 @@ When people appear, spend the first motion test on the most difficult human inte
 3. For demanding movement use suitable performance references or motion data provided for the task. Retarget and refine on a duplicate. Check limb lengths, stride, center of support, shoulders, elbow poles, wrists, hand shape, foot roll, and secondary motion. Use breathing, asymmetric expressions, listening and eye leads for quieter dialogue. Verify vocabulary-specific mouth shapes by hand for hero dialogue.
 4. Evaluate the saved shot with audit.py. Declare contact rules for actual interactions. Fix the source cause, such as a late weight shift or unreachable wrist, before tuning curves. Recheck after saving. Numerical checks cannot judge a performance.
 
+For the bundled actor, bake closed eyelids with `lids.close(actor.rig, actor.body, scene)` once after keying blinks. Inspect a close-up for white slits at full closure.
+
 ## Review and finish
 
 - Preview the hardest passage at native timing with sound. Inspect a neutral fixed camera when the production angle hides movement. Compare key poses, in-betweens and transitions in the actual edit. Use [the video review tools](references/review.md) to see flagged frames and their neighbors. Assess movement at real speed and inspect stills for detail. Review overlapping action at half speed when necessary.
