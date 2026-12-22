@@ -24,7 +24,7 @@ for job in cfg['jobs']:
     scene.eevee.taa_render_samples=16
     r.filepath='//'+shot['id']+'-'
     scene['Shot']=shot['id']
-    scene['Cut in']=shot['offset']/r.fps
+    if 'offset' in shot:scene['Cut in']=shot['offset']/r.fps
     scene['Direction']=shot.get('action','')
     scene['Art direction']=shot['style']
     scene.timeline_markers.new('Cut '+shot['id'],frame=scene.frame_start)

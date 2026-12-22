@@ -108,6 +108,8 @@ Run the local unit checks from the repository root with `python3 -m unittest dis
 
 The optional `python3 tests/mcp_integration.py` check plans, fixes, renders and exports a small film with real Blender using only MCP messages.
 
+The optional `python3 tests/blender_batch.py` check builds several shots that share a helper.
+
 These background checks use temporary scenes and skip rendering. The first tests a 140-frame actor performance. The second checks unrigged and mechanical objects, a person, framing and five lighting presets. The third checks an actor receiving a parcel and a retimed control against two motion studies.
 
 ```sh

@@ -46,11 +46,11 @@ def build(scene, shot, film):
     looks.apply(scene, shot["style"], target=(0, 0, 1))
 ```
 
-The scene starts empty at frame 1 with the right length, size and frame rate. The stage must set a camera. `actors`, `looks`, `acting`, `beats`, `sound`, `motion` and `performance` can be imported directly. Put shared models in a helper such as `cast.py` and list it in `assets`, so changes to it rebuild the shots. Create materials inside `build`, not at the top of a helper.
+The scene starts empty at frame 1 with the right length, size and frame rate. The stage must set a camera. `actors`, `looks`, `acting`, `beats`, `sound`, `motion` and `performance` can be imported directly. Put shared models in a helper such as `cast.py` and list it in `assets`, so changes to it rebuild the shots.
 
 ## Limits
 
 - Finished shots are kept when a render stops or the chat closes. Call `start_render` with the same mode to resume. The computer must stay awake.
-- Editing one shot's own fields rebuilds that shot. Changing its length, the title or `stage.py` rebuilds others too. For long films give shots separate `script` files.
+- Editing one shot's fields or length rebuilds only that shot, unless other shots' code uses `shot["offset"]`. Changing `stage.py` rebuilds every shot that uses it. For long films give shots separate `script` files.
 - Text files only. Ask the user to copy textures, voices and music into the film folder, then list them in `assets`, `audio`, `mix` or `score`.
 - Landmark tracking, side-by-side comparison and sound balancing are command-line tools. They need an AI with shell access.

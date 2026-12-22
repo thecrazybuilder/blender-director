@@ -17,7 +17,7 @@ from preview import lock_output
 
 HERE = Path(__file__).resolve().parent
 TEXT = {".py", ".json", ".md", ".txt"}
-GENERATED = {"scenes", "cache", "progress", "deliveries"}
+GENERATED = director.GENERATED
 MAX_TEXT = 1024**2
 _started = {}
 
@@ -92,7 +92,7 @@ def write(film, name, content, replace=False):
     if len(content.encode()) > MAX_TEXT:
         raise ValueError("Keep each file under 1 MiB")
     # The runner's own modules come first on the import path, so a same-named helper would never load.
-    if path.suffix == ".py" and path.parent == film and ((HERE/path.name).exists() or path.stem in ("bpy", "mathutils")):
+    if path.suffix == ".py" and path.parent == film and director.reserved(path.stem):
         raise ValueError(f"{path.name} would clash with a built-in module. Choose another name, such as film_{path.name}")
     if path.exists() and not replace:
         raise ValueError(f"{name} exists. Read it first, then pass replace=true to overwrite it.")
