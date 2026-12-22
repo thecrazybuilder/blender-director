@@ -67,40 +67,58 @@ If agents are unavailable, the lead performs the three checks and tells you it r
 
 ## Setup
 
-Install Blender 5.2, Python 3.11 or newer, and FFmpeg with FFprobe, H.264 and AAC support. Then download this repository and connect your AI in one of two ways.
+Install [Blender 5.2](https://www.blender.org/download/), [FFmpeg](https://ffmpeg.org/download.html) with FFprobe, H.264 and AAC support, and [uv](https://docs.astral.sh/uv/getting-started/installation/). uv downloads and runs the server for you, with a suitable Python.
 
-### Any AI app that supports MCP
+### Ask your AI to do it
 
-This works with desktop apps and editors that can start a local MCP server, including Claude Desktop, Claude Code, Cursor, VS Code, Codex, Gemini CLI and LM Studio. The server uses only Python's standard library, so there is nothing else to install.
+An AI that can use a terminal, such as Claude Code, Codex, Cursor or Gemini CLI, can set this up itself. Say:
 
-Copy this into your app's MCP settings. Replace `/path/to` with the place you put this repository, then restart the app. Your films are saved in `~/Films`, which you can change.
+> Set up the MCP server from https://github.com/thecrazybuilder/blender-director
+
+### Or add it yourself
+
+This works with apps that can start a local MCP server, including Claude Desktop, Claude Code, Cursor, VS Code, Codex, Gemini CLI and LM Studio. Add this to the app's MCP settings and restart it. There is nothing to edit.
 
 ```json
 {
   "mcpServers": {
     "blender-director": {
-      "command": "python3",
-      "args": ["-I", "/path/to/blender-director/blender-director/scripts/companion.py", "~/Films", "--produce"]
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/thecrazybuilder/blender-director", "blender-director", "~/Films", "--produce"]
     }
   }
 }
 ```
 
-VS Code names the outer section `servers` instead of `mcpServers`. Claude Code and Codex can add it from a terminal. Run the one for your app from the repository root:
+VS Code names the outer section `servers` instead of `mcpServers`. Claude Code and Codex can add it from a terminal:
 
 ```sh
-claude mcp add blender-director -- python3 -I "$PWD/blender-director/scripts/companion.py" ~/Films --produce
+claude mcp add blender-director -- uvx --from git+https://github.com/thecrazybuilder/blender-director blender-director ~/Films --produce
 ```
 
 ```sh
-codex mcp add blender_director -- python3 -I "$PWD/blender-director/scripts/companion.py" ~/Films --produce
+codex mcp add blender_director -- uvx --from git+https://github.com/thecrazybuilder/blender-director blender-director ~/Films --produce
 ```
 
-If the app cannot start the server, it may be finding a different Python. This optional command prints the same settings with the exact paths for your computer:
+Films are saved in `~/Films`, which you can change. If a desktop app cannot find `uvx`, replace it with the full path shown by `which uvx`, or `where uvx` on Windows.
+
+### Instructions for an AI setting this up
+
+1. Check for `blender`, `ffmpeg`, `ffprobe` and `uvx`. On macOS, Blender can also be at `/Applications/Blender.app`. Ask the user before installing anything that is missing.
+2. Tell the user that `--produce` lets the AI run Python code on their computer, and ask whether they want it. Without it the server is read-only.
+3. Add the entry above to the MCP settings of the app the user is using. Keep their existing entries.
+4. If Blender is installed somewhere else, set `BLENDER_BIN` to its program in the entry's `env`.
+5. Ask the user to restart the app, then call `check_setup` and `read_guide`.
+
+### Without uv
+
+Download this repository and use Python 3.11 or newer. This prints settings with the correct paths for your computer:
 
 ```sh
 python3 blender-director/scripts/companion.py ~/Films --produce --config
 ```
+
+### Using it
 
 Then ask for a film in your own words. The AI reads its instructions through the server, so it needs no skill, shell or file access. Ask it to run `check_setup` if something seems wrong. If Blender is not found, set `BLENDER_BIN` to the Blender program in the entry's `env`.
 

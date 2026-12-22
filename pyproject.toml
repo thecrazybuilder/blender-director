@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "blender-director"
+version = "2.0.0"
+description = "Plan, animate, render and review Blender films from any AI app through MCP"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/thecrazybuilder/blender-director"
+
+[project.scripts]
+blender-director = "blender_director.scripts.companion:main"
+
+# Ship the skill folder as it is. The server finds its guides and scripts relative to its own file.
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
+
+[tool.hatch.build.targets.wheel.force-include]
+"blender-director" = "blender_director"
