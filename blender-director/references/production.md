@@ -1,6 +1,6 @@
 # Production workflow
 
-Use Python 3.11+, Blender 5.2, FFmpeg and FFprobe installed on the computer. Blender Director checks BLENDER_BIN and PATH, then the standard app location on macOS. Background Blender may need permission to use the GPU outside a sandbox. It uses --factory-startup and --disable-autoexec. Work with baked motion in saved files. Use Blender's Python to execute your own trusted stage code. Never run unreviewed scene scripts.
+Use Python 3.11+, Blender 5.2 or newer, FFmpeg and FFprobe installed on the computer. Blender Director checks BLENDER_BIN and PATH, then the standard install location on macOS and Windows. Background Blender may need permission to use the GPU outside a sandbox. It uses --factory-startup and --disable-autoexec. Work with baked motion in saved files. Use Blender's Python to execute your own trusted stage code. Never run unreviewed scene scripts.
 
 ## Quick start
 
