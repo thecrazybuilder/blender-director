@@ -24,11 +24,11 @@ def run(*args, **kw):
 
 def save(path, obj):
     tmp=path.with_suffix('.writing')
-    tmp.write_text(json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False)+'\n')
+    tmp.write_text(json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
     tmp.replace(path)
 
 def load(path):
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding='utf-8'))
 
 def hashobj(data):
     return hashlib.sha256(json.dumps(data,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -69,6 +69,19 @@ def newfilm(seconds, shot, fps, size, style, title):
         film['shots'].append(dict(id=f's{n+1:04d}',sequence=f'seq{k//(fps*60)+1:03d}',frames=min(length,total-k),action=''))
     validate(film)
     return film
+
+def create(root,*,seconds=10,shot=10,fps=24,size='1920x1080',style='cinematic',title='Untitled',example=False):
+    """Write the timing plan for a new film. Never replaces an existing plan or stage."""
+    file=root/'film.json'
+    if file.exists() or (example and (root/'stage.py').exists()):raise ValueError('That film already exists. Choose an unused project folder')
+    if example:fps,seconds,shot=24,5,5
+    f=newfilm(seconds,shot,fps,size,style,title)
+    root.mkdir(parents=True,exist_ok=True)
+    if example:
+        f['shots'][0]['action']='Walk into the light, turn and wave'
+        shutil.copyfile(HERE/'example.py',root/'stage.py')
+    save(file,f)
+    return f
 
 def _project_paths(row,keys):
     """Film paths use slashes even when the source was authored on Windows."""
@@ -323,15 +336,7 @@ def main():
     root=a.project
     file=root/'film.json'
     if a.op=='init':
-        root.mkdir(parents=True,exist_ok=True)
-        if file.exists() or (a.example and (root/'stage.py').exists()):raise ValueError('Choose an unused project folder')
-        if a.example:
-            a.fps,a.seconds,a.shot=24,5,5
-        f=newfilm(a.seconds,a.shot,a.fps,a.size,a.style,a.title)
-        if a.example:
-            f['shots'][0]['action']='Walk into the light, turn and wave'
-            shutil.copyfile(HERE/'example.py',root/'stage.py')
-        save(file,f)
+        f=create(root,seconds=a.seconds,shot=a.shot,fps=a.fps,size=a.size,style=a.style,title=a.title,example=a.example)
         print(file,len(f['shots']),'shots',sum(s['frames'] for s in f['shots']),'frames')
         return
     f=validate(load(file))

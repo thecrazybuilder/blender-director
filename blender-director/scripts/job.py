@@ -2,6 +2,7 @@
 import argparse
 import datetime as dt
 import json
+import os
 from pathlib import Path
 import shutil
 import time
@@ -181,7 +182,14 @@ def main():
             lock_output(lock)
         except OSError:
             cli.error("Another production is active in this folder")
-        run(args, root)
+        # Lets another process find the lock holder. Only meaningful while the lock is held.
+        holder = root / "progress" / "running.json"
+        holder.parent.mkdir(exist_ok=True)
+        d.save(holder, {"pid": os.getpid()})
+        try:
+            run(args, root)
+        finally:
+            holder.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

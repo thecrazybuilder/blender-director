@@ -4,7 +4,7 @@ Use Python 3.11+, Blender 5.2, FFmpeg and FFprobe installed on the computer. Ble
 
 ## Quick start
 
-Run these from the project directory. Point D at this skill's scripts folder. For a local installation use the path shown.
+Run these from the project directory. Point D at this skill's scripts folder. The path shown is for Codex. Claude Code uses `~/.claude/skills`.
 
 ```sh
 D="$HOME/.codex/skills/blender-director/scripts"
@@ -89,6 +89,6 @@ python3 "$D/director.py" run work/film --final --purge-frames --output outputs/F
 
 Use actual cut frames in the review. Only use --force on build or run when rebuilding all selected generated scenes is intentional. After all shots render, assemble can join them without building or rendering. It rejects missing or altered shots, validates frame counts and dimensions and decodes the entire MP4. Give each export a new filename. For an arbitrary scene excerpt outside a plan use `python3 "$D/preview.py" scene.blend --out work/test --range 15 70 --width 640`. Drafts reduce samples and disable motion blur. --final preserves scene sampling. Both modes use opaque 8-bit PNG intermediates and H.264, with stereo AAC when there is sound. Export EXR, alpha or HDR separately when requested.
 
-## MCP companion
+## MCP server
 
-The optional companion provides read-only tools for motion reference discovery, timing estimates, scene analysis, film plan inspection, video metadata and frame-numbered video sheets. Only trusted local files under the configured workspace are eligible. Public reference searches require `online=true`. Run authoring commands via the skill. No connection to a foreground Blender window is needed. Restarting a chat can refresh discovery. The CLI remains available from the skill folder. The original Blender MCP add-on is independent.
+`companion.py` offers the same workflow to AI apps without shell access. See [making films through MCP](mcp.md). By default it is read-only: guides, motion reference discovery, timing estimates, scene analysis, plan inspection, render progress, video metadata and frame-numbered sheets. With `--produce` it can also create films, write stage code and start or stop `job.py`. Only files under the configured workspace are eligible. Public reference searches require `online=true`. A render started through MCP is an ordinary local job, so the commands above can resume it. No connection to a foreground Blender window is needed. The original Blender MCP add-on is independent.

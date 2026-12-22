@@ -1,10 +1,10 @@
 # Blender Director
 
-A local Codex skill that helps the model turn a film idea into an editable Blender project. The model writes the scene, directs the performance and reviews the result. Blender renders the shots on your computer, and FFmpeg assembles and checks the movie.
+Turn a film idea into an editable Blender project with the AI you already use. It works with any app that supports MCP and as a skill for coding agents. The model writes the scene, directs the performance and reviews the result. Blender renders the shots on your computer, and FFmpeg assembles and checks the movie.
 
 ## Just describe the film
 
-Open a chat with access to the installed skill and Blender on your computer. Describe the animation in your own words.
+[Connect your AI](#setup), then open a chat. Describe the animation in your own words.
 
 > Make a 15-second clay animation in Blender. A lighthouse keeper hears a knock, opens the door and finds a soaked seabird carrying a letter. Let the surprise show on the keeper's face. Add rain and footsteps, review the animation and deliver the film and editable project.
 
@@ -12,7 +12,7 @@ Entirely nonhuman scenes work the same way.
 
 > Animate a tiny delivery robot rolling across a neon greenhouse. Its wheels catch on a hose, the parcel wobbles, then the suspension settles. Cut to a close-up of the parcel. Keep the music unchanged.
 
-The model can select the skill automatically. If it misses the skill, mention `$blender-director` in your prompt. You can give feedback in the same chat.
+The model can select Blender Director automatically. If it does not, mention it by name in your prompt. You can give feedback in the same chat.
 
 Keep your computer awake while Blender renders. For longer films, the local runner [saves progress between shots](blender-director/references/production.md#resuming-long-renders). You can pick up later in the same project folder and reuse completed shots.
 
@@ -48,6 +48,7 @@ If agents are unavailable, the lead performs the three checks and tells you it r
 |---|---|
 | [SKILL.md](blender-director/SKILL.md) | Instructions Codex follows when selected |
 | [Production guide](blender-director/references/production.md) | Planning, staging, rendering and resume commands |
+| [Making films through MCP](blender-director/references/mcp.md) | Workflow for AI apps without shell access |
 | [Review procedure](blender-director/references/review.md) | Independent reviews, frame-specific findings and verification |
 | [Finding references](blender-director/references/finding.md) | YouTube discovery, local libraries and optional Wikimedia Commons studies |
 | [Directing from motion studies](blender-director/references/reference-motion.md) | Observed events, pose transfer and timing checks on saved scenes |
@@ -64,26 +65,48 @@ If agents are unavailable, the lead performs the three checks and tells you it r
 | [Spinning top](examples/spinning-top) | Two independent shots with different looks |
 | [Tests](tests) | Local timing, performance and cache checks |
 
-## Setup on another Mac
+## Setup
 
-Use Blender 5.2, Python 3.11 or newer, FFmpeg and FFprobe with H.264 and AAC support. Use a fresh folder for the skill. Review existing files before replacing a previous installation. From the repository root, the following installs a new copy if one is absent.
+Install Blender 5.2, Python 3.11 or newer, and FFmpeg with FFprobe, H.264 and AAC support. Then download this repository and connect your AI in one of two ways.
+
+### Any AI app that supports MCP
+
+This works with desktop apps and editors that can start a local MCP server, including Claude Desktop, Claude Code, Cursor, VS Code, Codex, Gemini CLI and LM Studio. The server uses only Python's standard library, so there is nothing else to install.
+
+Run this from the repository root. Change `~/Films` to the folder where your films should live.
 
 ```sh
-mkdir -p "$HOME/.codex/skills"
-test ! -e "$HOME/.codex/skills/blender-director" && cp -R blender-director "$HOME/.codex/skills/"
+python3 blender-director/scripts/companion.py ~/Films --produce --config
 ```
 
-The optional MCP companion exposes six read-only tools. These find motion references, estimate film size, read plans, inspect saved animation, retrieve numbered frames and inspect video metadata. Only the reference finder uses the network, when called with `online=true`. The following registers the companion and limits its file arguments to Documents/Codex. Only inspect trusted files. Change the last path if your Blender projects live elsewhere.
+It prints an entry with the correct paths for your computer. Paste it into your app's MCP settings and restart the app. Most apps use the `mcpServers` format shown. VS Code names that section `servers`. For apps with a command line, use the same command and arguments:
 
 ```sh
-codex mcp add blender_director -- "$(command -v python3)" -I "$HOME/.codex/skills/blender-director/scripts/companion.py" "$HOME/Documents/Codex"
+claude mcp add blender-director -- python3 -I "$PWD/blender-director/scripts/companion.py" ~/Films --produce
+codex mcp add blender_director -- python3 -I "$PWD/blender-director/scripts/companion.py" ~/Films --produce
 ```
 
-Start a fresh chat after installation. Use `codex mcp remove blender_director` to remove only the companion. The skill works via its scripts on its own. The companion runs over local standard input and output, without a listening network port.
+Then ask for a film in your own words. The AI reads its instructions through the server, so it needs no skill, shell or file access. Ask it to run `check_setup` if something seems wrong. If Blender is not found, set `BLENDER_BIN` to the Blender program in the entry's `env`.
+
+`--produce` lets the AI write Python stage code in that folder and run it in Blender. That code has the same access to your computer as you do, so keep your app's approval prompts on and review the code. Leave out `--produce` for a read-only server that can only inspect and review.
+
+AI websites cannot start programs on your computer, so they cannot use this directly. Use a desktop app, editor or command-line tool instead.
+
+### AI agents with a terminal
+
+Agents that can run commands can use the scripts directly, including the tracking, comparison and sound tools that are not available through MCP. Either open this repository in the agent, which reads `AGENTS.md`, or copy the `blender-director` folder to your agent's skills folder. Codex uses `~/.codex/skills` and Claude Code uses `~/.claude/skills`. This installs a new copy if one is absent:
+
+```sh
+SKILLS="$HOME/.claude/skills"
+mkdir -p "$SKILLS"
+test ! -e "$SKILLS/blender-director" && cp -R blender-director "$SKILLS/"
+```
 
 ## Scope of the tests
 
 Run the local unit checks from the repository root with `python3 -m unittest discover -s tests -v`. The separate, optional `python3 tests/integration.py` check renders a two-shot example with Blender and writes the movie and review files to a new `test-results/` directory. If that directory already exists, move it aside before running the check.
+
+The optional `python3 tests/mcp_integration.py` check plans, fixes, renders and exports a small film with real Blender using only MCP messages.
 
 These background checks use temporary scenes and skip rendering. The first tests a 140-frame actor performance. The second checks unrigged and mechanical objects, a person, framing and five lighting presets. The third checks an actor receiving a parcel and a retimed control against two motion studies.
 

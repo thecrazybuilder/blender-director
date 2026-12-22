@@ -5,7 +5,7 @@ description: Use for requests to make, animate, edit, review or render a 3D film
 
 # Blender Director
 
-Work directly from the user's message. Choose reasonable defaults for omitted details. Begin production without requiring a form, a prompt builder or a specific command. Take responsibility for the creative decisions left open by the brief. The lead model directs the scene and assigns independent reviewers. Resolve script paths relative to this skill folder. The optional Blender Director MCP tools and local scripts can inspect saved scenes and return review frames.
+Work directly from the user's message. Choose reasonable defaults for omitted details. Begin production without requiring a form, a prompt builder or a specific command. Take responsibility for the creative decisions left open by the brief. The lead model directs the scene and assigns independent reviewers. Resolve script paths relative to this skill folder. The optional Blender Director MCP tools and local scripts can inspect saved scenes and return review frames. Without shell access, follow [the MCP workflow](references/mcp.md).
 
 ## Work from the brief
 
