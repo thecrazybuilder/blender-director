@@ -120,7 +120,7 @@ python3 blender-director/scripts/companion.py ~/Films --produce --config
 
 ### Using it
 
-Then ask for a film in your own words. The AI reads its instructions through the server, so it needs no skill, shell or file access. Ask it to run `check_setup` if something seems wrong. If Blender is not found, set `BLENDER_BIN` to the Blender program in the entry's `env`.
+Ask for a film in your own words. The AI reads its instructions through the server, so it needs no skill, shell or file access. Ask it to run `check_setup` if something seems wrong. If Blender is not found, set `BLENDER_BIN` to the Blender program in the entry's `env`.
 
 `--produce` lets the AI write Python stage code in that folder and run it in Blender. That code has the same access to your computer as you do, so keep your app's approval prompts on and review the code. Leave out `--produce` for a read-only server that can only inspect and review.
 
