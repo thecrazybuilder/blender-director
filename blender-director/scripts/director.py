@@ -6,12 +6,25 @@ from functools import lru_cache
 HERE = Path(__file__).resolve().parent
 GENERATED = {'scenes','cache','progress','deliveries'}
 STYLES = ('cinematic','cel','clay','ink','neon','custom')
+def add_homebrew():
+    """Desktop apps on macOS often start without Homebrew's folders on PATH."""
+    if sys.platform!='darwin':return
+    path=os.environ.get('PATH','').split(os.pathsep)
+    os.environ['PATH']=os.pathsep.join([*filter(None,path),*(p for p in ('/opt/homebrew/bin','/usr/local/bin') if p not in path)])
+
 def blender_binary():
     custom=os.getenv('BLENDER_BIN')
     if custom:return os.path.expanduser(custom)
-    return shutil.which('blender') or (
-        '/Applications/Blender.app/Contents/MacOS/Blender' if sys.platform=='darwin' else 'blender')
+    found=shutil.which('blender')
+    if found:return found
+    if sys.platform=='darwin':return '/Applications/Blender.app/Contents/MacOS/Blender'
+    if sys.platform=='win32':  # The Windows installer does not add Blender to PATH.
+        installed=Path(os.getenv('ProgramFiles',r'C:\Program Files')).glob('Blender Foundation/Blender */blender.exe')
+        newest=max(installed,key=lambda p:[int(n) for n in re.findall(r'\d+',p.parent.name)],default=None)
+        if newest:return str(newest)
+    return 'blender'
 
+add_homebrew()
 BLENDER=blender_binary()
 
 def require_blender():

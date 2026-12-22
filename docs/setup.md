@@ -1,6 +1,30 @@
 # Setup
 
-You need Blender 5.2, FFmpeg with FFprobe, H.264 and AAC support, and [uv](https://docs.astral.sh/uv/getting-started/installation/). uv downloads the server and a suitable Python, so there is nothing else to install.
+The [README](../README.md#setup) has the short version. This page has the details.
+
+## Install the programs
+
+You need Blender 5.2 or newer, FFmpeg and uv. uv downloads the server and a suitable Python, so there is nothing else to install.
+
+Mac, with [Homebrew](https://brew.sh):
+
+```sh
+brew install ffmpeg uv && brew install --cask blender
+```
+
+Windows:
+
+```sh
+winget install BlenderFoundation.Blender Gyan.FFmpeg astral-sh.uv
+```
+
+Ubuntu and other Linux systems with apt and snap:
+
+```sh
+sudo apt install ffmpeg && sudo snap install blender --classic && curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+You can also download them yourself: [Blender](https://www.blender.org/download/), [FFmpeg](https://ffmpeg.org/download.html) with FFprobe, H.264 and AAC, and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ## Apps
 
@@ -30,16 +54,16 @@ AI websites cannot start programs on your computer. Use a desktop app, editor or
 
 Ask the AI to run `check_setup`. It reports what is missing.
 
-- **The app cannot find `uvx`.** Replace it with the full path from `which uvx`, or `where uvx` on Windows.
+- **The app cannot find `uvx`.** Restart the app. If that does not help, replace `uvx` with the full path from `which uvx`, or `where uvx` on Windows.
 - **Blender is not found.** Set `BLENDER_BIN`, for example `"env": {"BLENDER_BIN": "/opt/blender/blender"}`.
 - **You want the latest version.** Run the `uvx` command once with `--refresh`, then restart the app.
 
 ## Steps for an AI agent
 
-1. Check for `blender`, `ffmpeg`, `ffprobe` and `uvx`. On macOS, Blender can also be at `/Applications/Blender.app`. Ask the user before installing anything that is missing.
+1. Check for Blender 5.2 or newer, `ffmpeg`, `ffprobe` and `uvx`. Blender can also be at `/Applications/Blender.app` on macOS or in `C:\Program Files\Blender Foundation` on Windows. For anything missing, show the user the [install command](#install-the-programs) and run it once they agree.
 2. Tell the user that `--produce` lets the AI run Python code on their computer, and ask whether they want it. Without it the server is read-only.
 3. Add the entry from the README to the MCP settings of the app the user is using. Keep their existing entries.
-4. If Blender is installed somewhere else, set `BLENDER_BIN` to its program in the entry's `env`.
+4. If Blender is anywhere else and not on PATH, set `BLENDER_BIN` to its program in the entry's `env`.
 5. Ask the user to restart the app, then call `check_setup` and `read_guide`.
 
 ## Without uv

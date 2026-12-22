@@ -95,6 +95,28 @@ class PortabilityTests(unittest.TestCase):
             with mock.patch.dict(os.environ, BLENDER_BIN="/opt/render/blender"):
                 self.assertEqual(d.blender_binary(), "/opt/render/blender")
 
+    def test_windows_finds_the_newest_installed_blender(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for version in ("5.2", "5.10", "5.9"):
+                exe = Path(tmp)/"Blender Foundation"/f"Blender {version}"/"blender.exe"
+                exe.parent.mkdir(parents=True)
+                exe.touch()
+            with mock.patch.object(sys, "platform", "win32"), mock.patch.object(shutil, "which", return_value=None), \
+                    mock.patch.dict(os.environ, BLENDER_BIN="", ProgramFiles=tmp):
+                self.assertEqual(Path(d.blender_binary()).parent.name, "Blender 5.10")
+            with mock.patch.object(sys, "platform", "win32"), mock.patch.object(shutil, "which", return_value=None), \
+                    mock.patch.dict(os.environ, BLENDER_BIN="", ProgramFiles=str(Path(tmp)/"empty")):
+                self.assertEqual(d.blender_binary(), "blender")
+
+    def test_mac_apps_see_homebrew_after_their_own_path(self):
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.dict(os.environ, PATH=os.pathsep.join(["/usr/bin", "/usr/local/bin"])):
+            d.add_homebrew()
+            d.add_homebrew()
+            self.assertEqual(os.environ["PATH"].split(os.pathsep), ["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"])
+        with mock.patch.object(sys, "platform", "linux"), mock.patch.dict(os.environ, PATH="/usr/bin"):
+            d.add_homebrew()
+            self.assertEqual(os.environ["PATH"], "/usr/bin")
+
 
 if __name__ == "__main__":
     unittest.main()

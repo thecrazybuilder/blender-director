@@ -8,25 +8,42 @@ Blender Director connects the AI app you already use to Blender. The AI plans th
 
 ## Setup
 
-1. Install [Blender 5.2](https://www.blender.org/download/), [FFmpeg](https://ffmpeg.org/download.html) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
-2. Tell an AI that can use a terminal, such as Claude Code, Codex, Cursor or Gemini CLI:
+**Using Claude Code, Codex, Cursor or Gemini CLI?** Paste this into the chat. The AI installs what is missing and connects itself:
 
-   > Set up the MCP server from https://github.com/thecrazybuilder/blender-director
+> Set up Blender Director for me: https://github.com/thecrazybuilder/blender-director
 
-For other apps, such as Claude Desktop, add this to the MCP settings and restart:
+**Using Claude Desktop or another app?**
 
-```json
-{
-  "mcpServers": {
-    "blender-director": {
-      "command": "uvx",
-      "args": ["--from", "git+https://github.com/thecrazybuilder/blender-director", "blender-director", "~/Films", "--produce"]
-    }
-  }
-}
-```
+1. Run one command in a terminal to install Blender, FFmpeg and uv.
 
-`--produce` lets the AI run Python code on your computer to build scenes. Keep your app's approval prompts on, or remove it for read-only access. See [setup help](docs/setup.md) for app-specific commands, troubleshooting and other ways to install.
+   Mac, with [Homebrew](https://brew.sh):
+
+   ```sh
+   brew install ffmpeg uv && brew install --cask blender
+   ```
+
+   Windows:
+
+   ```sh
+   winget install BlenderFoundation.Blender Gyan.FFmpeg astral-sh.uv
+   ```
+
+   [Linux and manual downloads](docs/setup.md#install-the-programs)
+
+2. Add this to the app's MCP settings, then restart the app:
+
+   ```json
+   {
+     "mcpServers": {
+       "blender-director": {
+         "command": "uvx",
+         "args": ["--from", "git+https://github.com/thecrazybuilder/blender-director", "blender-director", "~/Films", "--produce"]
+       }
+     }
+   }
+   ```
+
+`--produce` lets the AI run Python code on your computer to build scenes. Keep your app's approval prompts on, or remove it for read-only access. See [setup help](docs/setup.md) if something does not work.
 
 **AI agents:** follow [these steps](docs/setup.md#steps-for-an-ai-agent).
 

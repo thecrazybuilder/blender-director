@@ -20,7 +20,7 @@ The unit tests need Python 3.11 or newer and FFmpeg:
 python3 -m unittest discover -s tests
 ```
 
-These checks need Blender 5.2 and do not render:
+These checks need Blender 5.2 or newer and do not render:
 
 ```sh
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/test_performance.py

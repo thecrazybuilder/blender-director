@@ -119,7 +119,7 @@ def setup():
                ffmpeg=version(['ffmpeg','-version']),ffprobe=version(['ffprobe','-version']))
     missing=[k for k,v in found.items() if not v]
     return dict(**found,workspace=str(ROOT),production=PRODUCE,ready=not missing,
-                **({'fix':f"Missing {', '.join(missing)}. Install Blender 5.2 and FFmpeg. If Blender is installed elsewhere, set BLENDER_BIN in this server's environment."} if missing else {}))
+                **({'fix':f"Missing {', '.join(missing)}. Install Blender 5.2 or newer and FFmpeg, then restart this app. If Blender is installed elsewhere, set BLENDER_BIN in this server's environment."} if missing else {}))
 def call(name,a):
     a=arguments(name,a)
     film=studio.film_folder(ROOT,a['film']) if 'film' in a else None
