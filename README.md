@@ -159,3 +159,7 @@ The shot reuse test changed only the second camera angle on a 12-frame film. The
 ## Working safely
 
 Stage modules are ordinary Python programs with local file access. Run only code you have reviewed. Work on copies of source projects. Keep credentials, private source clips, caches and personal project files outside version control.
+
+## License
+
+[MIT](LICENSE). Films you make are yours.
