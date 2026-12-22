@@ -132,6 +132,30 @@ def person(path):
     assert lever["failed"] == 0 and framing["failed"] == 0, (lever, framing)
 
 
+def clay():
+    sc = fresh(1)
+    red = bpy.data.materials.new("Red")
+    boxes = {}
+    for name, scale in (("plain", (1, 1, 1)), ("small", (.1, .2, .3)), ("mirrored", (-1, 1, 1)), ("hidden", (0, 0, 0))):
+        bpy.ops.mesh.primitive_cube_add(size=2)
+        boxes[name] = bpy.context.object
+        boxes[name].scale = scale  # The scene has not been updated since.
+        boxes[name].data.materials.append(red)
+    looks.apply(sc, "clay")
+    marks = "_anim_look_size"
+    for name, size in (("plain", (2, 2, 2)), ("small", (.2, .4, .6)), ("mirrored", (2, 2, 2)), ("hidden", (2, 2, 2))):
+        assert max(abs(a-b) for a, b in zip(boxes[name][marks], size)) < 1e-5, (name, list(boxes[name][marks]))
+        assert boxes[name].material_slots[0].material != red
+    looks.apply(sc, "cel")
+    assert not any(marks in box for box in boxes.values())
+    looks.apply(sc, "clay")
+    looks.restore(sc)
+    for box in boxes.values():
+        assert marks not in box and box.material_slots[0].material == red
+    assert not [m for m in bpy.data.materials if m != red], list(bpy.data.materials)
+
+
+clay()
 with tempfile.TemporaryDirectory() as folder:
     mechanical(Path(folder) / "machine.blend")
     person(Path(folder) / "actor.blend")

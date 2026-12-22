@@ -14,10 +14,10 @@ _RIGS = {
         ((-3,-3,4.7), 555, (1,.97,.86), 1),
         ((3,-2,1.4), 83, (.62,.78,1), 3),
         ((2.7,2.3,2.8), 380, (1,.9,.72), 1.5))),
-    'clay': ((.62,.46,.37), (.35,.25,.26), (
-        ((-3,-3,4.5), 465, (1,.84,.67), 4.7),
-        ((3,-2,1.7), 170, (.77,.88,1), 3.8),
-        ((.5,2,3.4), 490, (1,.86,.63), 2.4))),
+    'clay': ((.66,.40,.25), (.36,.20,.17), (
+        ((-3,-2.6,4.8), 660, (1,.87,.72), 1.1),
+        ((3,-2,1.7), 120, (.80,.88,1), 3.8),
+        ((1.6,2.4,2.6), 230, (1,.86,.63), 1.8))),
     'ink': ((.91,.84,.69), (.62,.55,.45), (
         ((-4,-2.4,3.8), 630, (1,1,1), 1.9),
         ((2,-1,2), 35, (1,1,1), 3),
@@ -29,6 +29,8 @@ _RIGS = {
         ((-1.5,2,2.4), 390, (.04,.32,1), 1.6))),
 }
 _TAG = '_anim_look_'
+# Share of the visible sky that also lights the scene. A full-strength pale sky washes out clay.
+_SKY_LIGHT = {'clay': .55}
 
 def _node(tree, typ, x, y, label=''):
     n = tree.nodes.new('ShaderNode'+typ)
@@ -67,6 +69,12 @@ def _world(scene, style):
     out = _node(tree,'OutputWorld',235,0)
     tree.links.new(col,bg.inputs['Color'])
     tree.links.new(bg.outputs[0],out.inputs['Surface'])
+    if style in _SKY_LIGHT:
+        rays = _node(tree,'LightPath',-545,-300)
+        level = _node(tree,'MapRange',-310,-300,'Sky light on the set')
+        level.inputs['To Min'].default_value = _SKY_LIGHT[style]
+        tree.links.new(rays.outputs['Is Camera Ray'],level.inputs['Value'])
+        tree.links.new(level.outputs['Result'],bg.inputs['Strength'])
     scene.world = w
 
 def _light(scene, name, target, scale, spec):
@@ -135,6 +143,93 @@ def _graphic(tree, shader, out, ink):
     tree.links.new(emit.outputs[0],out.inputs['Surface'])
     out.location = (x+450,y)
 
+def _size(ob):
+    """Undeformed size in world units. Generated coordinates times this keep one texture scale on every object."""
+    half = getattr(ob.data,'texspace_size',(.5,.5,.5))
+    # An object that starts at zero size, such as one that pops in, keeps its own proportions.
+    return [2*h*(abs(s) if abs(s) > 1e-4 else 1) for h,s in zip(half,ob.matrix_world.to_scale())]
+
+def _clay(tree, p, scale):
+    """Thumb dents, patches of fingerprint ridges and a fine grain. They stay on the surface as it deforms."""
+    p.inputs['Metallic'].default_value = 0
+    p.inputs['Roughness'].default_value = .62
+    p.inputs['Coat Weight'].default_value = .08
+    p.inputs['Coat Roughness'].default_value = .5
+    x,y = p.location
+    link = tree.links.new
+    coord = _node(tree,'TexCoord',x-1900,y-130)
+    size = _node(tree,'Attribute',x-1900,y-420)
+    size.attribute_type, size.attribute_name = 'OBJECT', _TAG+'size'
+    real = _node(tree,'VectorMath',x-1690,y-130)
+    real.operation = 'MULTIPLY'
+    link(coord.outputs['Generated'],real.inputs[0])
+    link(size.outputs['Vector'],real.inputs[1])
+    info = _node(tree,'ObjectInfo',x-1690,y-420)
+    place = _node(tree,'VectorMath',x-1480,y-130,'Different marks on each object')
+    place.operation = 'MULTIPLY_ADD'
+    place.inputs[1].default_value = (1/scale,)*3
+    link(real.outputs[0],place.inputs[0])
+    shift = _node(tree,'Math',x-1690,y-620)
+    shift.operation = 'MULTIPLY'
+    shift.inputs[1].default_value = 37
+    link(info.outputs['Random'],shift.inputs[0])
+    link(shift.outputs[0],place.inputs[2])
+    def noise(label, dy, frequency, detail):
+        n = _node(tree,'TexNoise',x-1230,y+dy,label)
+        n.inputs['Scale'].default_value, n.inputs['Detail'].default_value = frequency, detail
+        link(place.outputs[0],n.inputs['Vector'])
+        return n.outputs['Fac']
+    def bump(label, dx, height, strength, distance, normal=None):
+        n = _node(tree,'Bump',x+dx,y-120,label)
+        n.inputs['Strength'].default_value, n.inputs['Distance'].default_value = strength, distance*scale
+        link(height,n.inputs['Height'])
+        if normal:
+            link(normal,n.inputs['Normal'])
+        return n.outputs[0]
+    def remap(source, dy, low, high, start=0., end=1.):
+        n = _node(tree,'MapRange',x-1010,y+dy)
+        n.interpolation_type = 'SMOOTHSTEP'
+        for name,value in (('From Min',low),('From Max',high),('To Min',start),('To Max',end)):
+            n.inputs[name].default_value = value
+        link(source,n.inputs['Value'])
+        return n.outputs['Result']
+    def times(a, b, dx, dy):
+        n = _node(tree,'Math',x+dx,y+dy)
+        n.operation = 'MULTIPLY'
+        link(a,n.inputs[0])
+        link(b,n.inputs[1])
+        return n.outputs[0]
+    dents = noise('Soft dents',0,3.4,1)
+    grain = noise('Fine clay grain',-1100,55,2)
+    # Each cell is one possible thumbprint, with rings around its center. About a third are pressed in.
+    cells = _node(tree,'TexVoronoi',x-1230,y-300,'Thumbprints')
+    cells.inputs['Scale'].default_value = 4.2
+    oval = _node(tree,'VectorMath',x-1360,y-300)
+    oval.operation = 'MULTIPLY'
+    oval.inputs[1].default_value = (1,.8,.66)
+    link(place.outputs[0],oval.inputs[0])
+    link(oval.outputs[0],cells.inputs['Vector'])
+    pick = _node(tree,'SeparateColor',x-1010,y-1000)
+    link(cells.outputs['Color'],pick.inputs[0])
+    spot = times(remap(cells.outputs['Distance'],-300,.18,.46,1,0),remap(pick.outputs[0],-600,.62,.66),-800,-300)
+    rings = _node(tree,'Math',x-1010,y-850,'Ridges')
+    rings.operation = 'SINE'
+    turns = _node(tree,'Math',x-1120,y-850)
+    turns.operation = 'MULTIPLY'
+    turns.inputs[1].default_value = 105
+    link(cells.outputs['Distance'],turns.inputs[0])
+    bend = _node(tree,'Math',x-1120,y-1000,'Uneven loops')
+    bend.operation = 'MULTIPLY_ADD'
+    bend.inputs[1].default_value = 34
+    link(dents,bend.inputs[0])
+    link(turns.outputs[0],bend.inputs[2])
+    link(bend.outputs[0],rings.inputs[0])
+    normal = bump('Dents',-720,dents,.42,.075)
+    normal = bump('Press',-600,spot,-.14,.02,normal)
+    normal = bump('Prints',-430,times(rings.outputs[0],spot,-640,-500),.10,.0016,normal)
+    normal = bump('Grain',-260,grain,.22,.005,normal)
+    link(normal,p.inputs['Normal'])
+
 def _variant(original, style, scale):
     if style in ('cinematic','neon') or original.get('keep_look') or not original.node_tree:
         return original
@@ -154,19 +249,7 @@ def _variant(original, style, scale):
     tree = m.node_tree
     p, out = tree.nodes[p.name],tree.nodes[out.name]
     if style == 'clay':
-        p.inputs['Metallic'].default_value = 0
-        p.inputs['Roughness'].default_value = .67
-        p.inputs['Coat Weight'].default_value = .06
-        p.inputs['Coat Roughness'].default_value = .62
-        x,y = p.location
-        noise = _node(tree,'TexNoise',x-505,y-130,'Fine clay grain')
-        noise.inputs['Scale'].default_value = 63
-        noise.inputs['Detail'].default_value = 2
-        bump = _node(tree,'Bump',x-260,y-120)
-        bump.inputs['Strength'].default_value = .28
-        bump.inputs['Distance'].default_value = .006*scale
-        tree.links.new(noise.outputs['Fac'],bump.inputs['Height'])
-        tree.links.new(bump.outputs[0],p.inputs['Normal'])
+        _clay(tree,p,scale)
     else:
         _graphic(tree,p,out,style=='ink')
     return m
@@ -190,6 +273,8 @@ def restore(scene):
         if _TAG+'hidden' in ob:
             ob.hide_render = bool(ob[_TAG+'hidden'])
             del ob[_TAG+'hidden']
+        if _TAG+'size' in ob:
+            del ob[_TAG+'size']
         for i, slot in enumerate(ob.material_slots):
             key = _TAG+'slot'+str(i)
             if key in ob:
@@ -238,12 +323,14 @@ def apply(scene, style, target=(0,0,1), scale=1.0, *, light_stops=None, light_an
     scene.render.engine = 'BLENDER_EEVEE'
     graphic = style in ('cel','ink')
     view.view_transform = 'Standard' if graphic else 'AgX'
-    view.look = 'None' if graphic or style=='clay' else 'AgX - Medium High Contrast'
+    view.look = 'None' if graphic else 'AgX - Medium High Contrast'
     view.exposure, view.gamma = (0 if graphic else -.18), 1
     if hasattr(scene.eevee,'shadow_ray_count'):
         scene[_TAG+'rays'] = scene.eevee.shadow_ray_count
         scene.eevee.shadow_ray_count = 2
     _world(scene,style)
+    for layer in scene.view_layers:  # Objects just added have no world size yet.
+        layer.update()
     variants = {}
     for ob in list(scene.objects):
         if not ob.is_editable or ob.get('keep_look'):
@@ -263,6 +350,8 @@ def apply(scene, style, target=(0,0,1), scale=1.0, *, light_stops=None, light_an
                 ob[key], ob[key+'link'] = src, slot.link
                 slot.link = 'OBJECT'
                 slot.material = variants[src]
+                if style == 'clay':
+                    ob[_TAG+'size'] = _size(ob)
     lights = []
     for role, (pos, watts, color, size) in zip(roles,_RIGS[style][2]):
         spec = (orbit @ Vector(pos), watts * 2**stops.get(role, 0), color, size)
