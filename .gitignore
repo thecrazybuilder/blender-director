@@ -20,4 +20,5 @@ productions/
 *.job.zip
 progress/
 deliveries/
+dist/
 .director.lock
