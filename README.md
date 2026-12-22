@@ -73,17 +73,33 @@ Install Blender 5.2, Python 3.11 or newer, and FFmpeg with FFprobe, H.264 and AA
 
 This works with desktop apps and editors that can start a local MCP server, including Claude Desktop, Claude Code, Cursor, VS Code, Codex, Gemini CLI and LM Studio. The server uses only Python's standard library, so there is nothing else to install.
 
-Run this from the repository root. Change `~/Films` to the folder where your films should live.
+Copy this into your app's MCP settings. Replace `/path/to` with the place you put this repository, then restart the app. Your films are saved in `~/Films`, which you can change.
 
-```sh
-python3 blender-director/scripts/companion.py ~/Films --produce --config
+```json
+{
+  "mcpServers": {
+    "blender-director": {
+      "command": "python3",
+      "args": ["-I", "/path/to/blender-director/blender-director/scripts/companion.py", "~/Films", "--produce"]
+    }
+  }
+}
 ```
 
-It prints an entry with the correct paths for your computer. Paste it into your app's MCP settings and restart the app. Most apps use the `mcpServers` format shown. VS Code names that section `servers`. For apps with a command line, use the same command and arguments:
+VS Code names the outer section `servers` instead of `mcpServers`. Claude Code and Codex can add it from a terminal. Run the one for your app from the repository root:
 
 ```sh
 claude mcp add blender-director -- python3 -I "$PWD/blender-director/scripts/companion.py" ~/Films --produce
+```
+
+```sh
 codex mcp add blender_director -- python3 -I "$PWD/blender-director/scripts/companion.py" ~/Films --produce
+```
+
+If the app cannot start the server, it may be finding a different Python. This optional command prints the same settings with the exact paths for your computer:
+
+```sh
+python3 blender-director/scripts/companion.py ~/Films --produce --config
 ```
 
 Then ask for a film in your own words. The AI reads its instructions through the server, so it needs no skill, shell or file access. Ask it to run `check_setup` if something seems wrong. If Blender is not found, set `BLENDER_BIN` to the Blender program in the entry's `env`.
