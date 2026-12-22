@@ -1,0 +1,47 @@
+# Contributing
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `blender-director/SKILL.md` | Direction and review standards for the AI |
+| `blender-director/references/` | Guides, also served through MCP |
+| `blender-director/scripts/` | MCP server, render runner and Blender modules |
+| `examples/` | Complete films to build |
+| `tests/` | Unit tests and checks with real Blender |
+
+`companion.py` is the MCP server and `studio.py` holds its production tools. `director.py` plans, builds and assembles films. `job.py` runs long renders. The server and runner use only Python's standard library.
+
+## Tests
+
+The unit tests need Python 3.11 or newer and FFmpeg:
+
+```sh
+python3 -m unittest discover -s tests
+```
+
+These checks need Blender 5.2 and do not render:
+
+```sh
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/test_performance.py
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_checks.py
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_references.py
+python3 tests/blender_batch.py
+```
+
+These render small films with Blender:
+
+```sh
+python3 tests/integration.py
+python3 tests/mcp_integration.py
+```
+
+`integration.py` writes to a new `test-results/` folder. Move an existing one aside first.
+
+Assembly has also been tested with an hour-long film of 360 pre-encoded segments and 86,400 frames. Motion transfer has been tested between matching skeletons. Other proportions and control rigs need calibration and visual review.
+
+## Guidelines
+
+- Stage modules are ordinary Python with local file access. Run only code you have reviewed.
+- Keep credentials, private clips, renders and personal projects out of Git.
+- Changing `stage_runner.py` or a module that stages import makes existing films rebuild once.

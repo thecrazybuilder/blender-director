@@ -1,22 +1,54 @@
-"""Read-only Blender Director tools over MCP stdio. Does not drive an open Blender UI."""
-import base64, json, math, sys, os
+"""Blender Director as an MCP server over stdio, for any AI client. Does not drive an open Blender UI.
+
+    companion.py [WORKSPACE] [--produce] [--config]
+
+Read-only by default. --produce adds tools that write stage code and render it, which runs that code on
+this computer. --config prints an entry to paste into an MCP client and exits.
+Speaks the current stateless protocol and the earlier initialize handshake. Standard library only.
+"""
+import base64, json, math, sys, os, shutil, subprocess, threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 if sys.platform=='darwin':
     # Desktop launches sometimes omit Homebrew. Prefer explicitly configured tools.
     os.environ['PATH']=os.pathsep.join([os.environ.get('PATH',os.defpath),'/opt/homebrew/bin','/usr/local/bin'])
-import director, audit, review, find_refs
-ROOT=(Path(sys.argv[1]) if len(sys.argv)>1 else Path.home()/'Documents'/'Codex').resolve()
+import director, audit, review, find_refs, studio
+FLAGS={a for a in sys.argv[1:] if a.startswith('--')}
+PLACES=[a for a in sys.argv[1:] if not a.startswith('--')]
+if FLAGS-{'--produce','--config'} or len(PLACES)>1:raise SystemExit(__doc__)
+PRODUCE='--produce' in FLAGS
+ROOT=(Path(PLACES[0]).expanduser() if PLACES else Path.home()/'Documents'/'Codex').resolve()
+MODERN='2026-07-28'
+LEGACY=('2025-11-25','2025-06-18','2025-03-26','2024-11-05')
+VERSION='io.modelcontextprotocol/protocolVersion'
+INFO={'name':'blender-director','version':'2.0.0'}
+SKILL=Path(__file__).resolve().parent.parent
+GUIDES={'start':SKILL/'references'/'mcp.md','direction':SKILL/'SKILL.md','example':SKILL/'scripts'/'example.py',
+        **{p.stem:p for p in sorted((SKILL/'references').glob('*.md')) if p.stem!='mcp'}}
+INSTRUCTIONS=('Plan, animate, render and review 3D films in Blender on this computer. Call read_guide first. '
+    'It explains the workflow and the tools. '+('' if PRODUCE else 'This server is read-only. To make films the user must add --produce to its arguments. ')+
+    f'Films live in {ROOT}.')
+
 integer={'type':'integer'}
 number={'type':'number'}
+text={'type':'string'}
+flag={'type':'boolean','default':False}
 path_arg={'type':'string','description':'Absolute path under '+str(ROOT)}
-array={'type':'array','items':integer}
+film_arg={'type':'string','description':'Film folder, as returned by list_films or create_film'}
+name_arg={'type':'string','description':'Path relative to the film folder, for example stage.py'}
 tools=[]
-def tool(name,description,properties,required,*,external=False):
-    tools.append({'name':name,'description':description,
+def tool(name,description,properties,required,*,external=False,**hints):
+    tools.append({'name':name,'title':name.replace('_',' ').capitalize(),'description':description,
         'inputSchema':{'type':'object','properties':properties,'required':required,'additionalProperties':False},
-        'annotations':{'readOnlyHint':True,'destructiveHint':False,'openWorldHint':external}})
+        'annotations':{'readOnlyHint':True,'destructiveHint':False,'openWorldHint':external,**hints}})
+tool('read_guide','Read how to make a film with these tools. Start with topic "start". Other topics cover direction, stage code, actors, looks, motion, sound and review.',
+    {'topic':{'type':'string','enum':list(GUIDES),'default':'start'}},[])
+tool('check_setup','Check that Blender and FFmpeg are installed, and show the workspace folder and whether production is enabled.',{},[])
+tool('list_films','List film projects in the workspace, most recently planned first.',{'limit':{'type':'integer','minimum':1,'maximum':200,'default':50}},[])
+tool('render_status','Report progress, errors, finished shots and the exported movie for a film. Use wait_seconds to pause until the next shot finishes instead of polling.',
+    {'film':film_arg,'wait_seconds':{'type':'integer','minimum':0,'maximum':45,'default':0}},['film'])
 tool('estimate_film','Estimate shot count, frames, hours of rendering and storage for a Blender film. Use measured render seconds and bytes per frame.',
     {'seconds':number,'fps':integer,'shot_seconds':number,'seconds_per_frame':number,'bytes_per_frame':integer},['seconds'])
 tool('film_timeline','Read a Blender Director film.json. Return sequence names, shot positions, lengths and art direction, up to 50 shots per request.',
@@ -24,21 +56,91 @@ tool('film_timeline','Read a Blender Director film.json. Return sequence names, 
 tool('inspect_animation','Inspect a trusted saved Blender shot. Optional checks include reference travel and timing, motion of named landmarks, plant, contact, overlap, in_frame, screen_contact, framing and tangency for characters or objects.',
     {'path':path_arg,'first':integer,'last':integer,'step':integer,'rules':{'type':'object'}},['path'])
 tool('review_frames','View numbered frames from a local rendered animation as a single contact sheet. Use a frame list in playback order. Default first label 1.',
-    {'path':path_arg,'frames':array,'start':integer,'columns':integer,'width':integer},['path','frames'])
+    {'path':path_arg,'frames':{'type':'array','items':integer},'start':integer,'columns':integer,'width':integer},['path','frames'])
 tool('video_info','Check picture dimensions, duration, frame rate, frame count and sound streams on a local rendered film.',
     {'path':path_arg},['path'])
 tool('find_motion_references','Find local motion studies or use online=true for YouTube. Run the returned web_query with web search and supply matching URLs in urls. Inspect playback before using a reference. Commons is optional. Use only generic public action terms.',
-     {'query':{'type':'string','maxLength':250},'path':path_arg,'online':{'type':'boolean','default':False},
+     {'query':{'type':'string','maxLength':250},'path':path_arg,'online':flag,
       'provider':{'type':'string','enum':['youtube','commons'],'default':'youtube'},
-      'urls':{'type':'array','items':{'type':'string'},'maxItems':10},
+      'urls':{'type':'array','items':text,'maxItems':10},
       'limit':{'type':'integer','minimum':1,'maximum':30}},['query'],external=True)
+if PRODUCE:
+    tool('create_film','Create a new film folder with a film.json timing plan of evenly spaced shots. Never replaces an existing film. Set example=true for a ready-to-render five-second demonstration.',
+        {'folder':{'type':'string','description':'New folder name inside '+str(ROOT)},'seconds':number,'shot_seconds':number,
+         'fps':{'type':'integer','minimum':1,'maximum':120,'default':24},'size':{'type':'string','description':'Even pixels, for example 1920x1080','default':'1920x1080'},
+         'style':{'type':'string','enum':list(director.STYLES),'default':'cinematic'},'title':text,'example':flag},['folder'],readOnlyHint=False)
+    tool('read_project_file','Read a text file from a film, such as film.json or stage.py.',{'film':film_arg,'name':name_arg},['film','name'])
+    tool('write_project_file','Save film.json, stage code or notes in a film. Python syntax and the plan are checked before saving. Stage code runs on this computer when rendered. Existing files need replace=true.',
+        {'film':film_arg,'name':name_arg,'content':text,'replace':flag},['film','name','content'],readOnlyHint=False,destructiveHint=True,idempotentHint=True)
+    tool('start_render','Build and render a film in the background, then assemble the movie. Runs the film\'s stage code. Finished shots are reused, so call it again after a fix or a stop. Render a draft first and set max_shots=1 to test one shot.',
+        {'film':film_arg,'final':flag,'width':{'type':'integer','minimum':64,'maximum':4096,'default':640,'description':'Draft width in even pixels'},
+         'max_shots':{'type':'integer','minimum':1,'description':'Stop after this many new shots'}},['film'],readOnlyHint=False)
+    tool('stop_render','Stop a running render. Finished shots are kept.',{'film':film_arg},['film'],readOnlyHint=False,idempotentHint=True)
+SCHEMAS={t['name']:t['inputSchema'] for t in tools}
+TYPES={'string':str,'integer':int,'number':(int,float),'boolean':bool,'array':list,'object':dict}
+
+def check(value,schema,name):
+    """The schema keywords used above. Messages name the argument so any model can correct itself."""
+    kind=schema['type']
+    if not isinstance(value,TYPES[kind]) or (kind in ('integer','number') and isinstance(value,bool)):
+        raise ValueError(f'{name} must be of type {kind}')
+    if 'enum' in schema and value not in schema['enum']:raise ValueError(f'{name} must be one of: '+', '.join(schema['enum']))
+    if 'minimum' in schema and value<schema['minimum']:raise ValueError(f"{name} must be at least {schema['minimum']}")
+    if 'maximum' in schema and value>schema['maximum']:raise ValueError(f"{name} must be at most {schema['maximum']}")
+    if len(value)>schema.get('maxLength',schema.get('maxItems',math.inf)) if kind in ('string','array') else False:
+        raise ValueError(f'{name} is too long')
+    if kind=='array':
+        for item in value:check(item,schema['items'],'Each entry of '+name)
+
+def arguments(name,a):
+    if name not in SCHEMAS:
+        hidden=name in ('create_film','read_project_file','write_project_file','start_render','stop_render')
+        raise ValueError(f'{name} needs production mode. Ask the user to add --produce to this server\'s arguments.' if hidden else f'Unknown tool {name}')
+    schema=SCHEMAS[name]
+    if not isinstance(a,dict):raise ValueError('arguments must be an object')
+    for key in schema['required']:
+        if key not in a:raise ValueError(f'Missing required argument {key}')
+    for key,value in a.items():
+        if key not in schema['properties']:raise ValueError(f'Unknown argument {key}. Use: '+', '.join(schema['properties']))
+        check(value,schema['properties'][key],key)
+    return {**{k:p['default'] for k,p in schema['properties'].items() if 'default' in p},**a}
+
 def file(a,suffixes):
     p=Path(a['path']).resolve(strict=True)
     if not p.is_relative_to(ROOT) or not p.is_file() or p.suffix.lower() not in suffixes:
         raise ValueError('Use a supported file in '+str(ROOT))
     return p
+def setup():
+    def version(command):
+        try:return subprocess.run(command,capture_output=True,text=True,timeout=30).stdout.splitlines()[0]
+        except (OSError,IndexError,subprocess.TimeoutExpired):return None
+    blender=shutil.which(director.BLENDER)
+    found=dict(blender=version([blender,'--version']) if blender else None,
+               ffmpeg=version(['ffmpeg','-version']),ffprobe=version(['ffprobe','-version']))
+    missing=[k for k,v in found.items() if not v]
+    return dict(**found,workspace=str(ROOT),production=PRODUCE,ready=not missing,
+                **({'fix':f"Missing {', '.join(missing)}. Install Blender 5.2 and FFmpeg. If Blender is installed elsewhere, set BLENDER_BIN in this server's environment."} if missing else {}))
 def call(name,a):
-    if name=='estimate_film':
+    a=arguments(name,a)
+    film=studio.film_folder(ROOT,a['film']) if 'film' in a else None
+    if name=='read_guide':answer=dict(topic=a['topic'],topics=list(GUIDES),text=GUIDES[a['topic']].read_text(encoding='utf-8'))
+    elif name=='check_setup':answer=setup()
+    elif name=='list_films':answer=studio.films(ROOT,a['limit'])
+    elif name=='render_status':answer=studio.wait(film,a['wait_seconds'],STOPPING)
+    elif name=='create_film':
+        folder=studio.new_folder(ROOT,a['folder'])
+        f=director.create(folder,seconds=a.get('seconds',10),shot=a.get('shot_seconds',10),fps=a['fps'],size=a['size'],
+                          style=a['style'],title=a.get('title',folder.name),example=a['example'])
+        answer=dict(film=folder.relative_to(ROOT).as_posix(),folder=str(folder),shots=len(f['shots']),
+                    frames=sum(s['frames'] for s in f['shots']),fps=f['fps'],
+                    next='Call start_render.' if a['example'] else 'Edit film.json to give each shot its action and length, then write stage.py.')
+    elif name=='read_project_file':answer=studio.read(film,a['name'])
+    elif name=='write_project_file':answer=studio.write(film,a['name'],a['content'],a['replace'])
+    elif name=='start_render':
+        if a['width']%2:raise ValueError('width must be even')
+        answer=studio.start(film,final=a['final'],width=a['width'],max_shots=a.get('max_shots'))
+    elif name=='stop_render':answer=studio.stop(film)
+    elif name=='estimate_film':
         fps=a.get('fps',24)
         t=a['seconds']
         length=a.get('shot_seconds',10)
@@ -54,8 +156,8 @@ def call(name,a):
             if p==ROOT or not p.is_relative_to(ROOT) or not p.is_dir():
                 raise ValueError('Choose a specific reference folder under '+str(ROOT))
             roots.append(p)
-        answer=find_refs.search(a['query'],roots=roots,online=a.get('online',False),limit=a.get('limit',10),
-                                provider=a.get('provider','youtube'),urls=a.get('urls',[]))
+        answer=find_refs.search(a['query'],roots=roots,online=a['online'],limit=a.get('limit',10),
+                                provider=a['provider'],urls=a.get('urls',[]))
     elif name=='film_timeline':
         p=file(a,['.json'])
         if p.name!='film.json' or p.stat().st_size>16*1024**2:raise ValueError('Use a film.json under 16 MiB')
@@ -66,33 +168,92 @@ def call(name,a):
     elif name=='inspect_animation':
         p=file(a,['.blend'])
         answer=audit.inspect(p,a.get('first'),a.get('last'),a.get('rules'),a.get('step',1),timeout=100)
-    elif name in ('review_frames','video_info'):
+    else:
         p=file(a,['.mov','.mp4','.mkv','.m4v','.webm','.ogv','.gif'])
         if name=='review_frames':
             img=review.sheet(p,a['frames'],a.get('start',1),a.get('width',320),a.get('columns',3))
             return [{'type':'image','mimeType':'image/jpeg','data':base64.b64encode(img).decode()}]
         answer=director.probe(p)
-    else:raise ValueError('Unknown tool')
-    return [{'type':'text','text':json.dumps(answer,allow_nan=False)}]
+    return [{'type':'text','text':json.dumps(answer,allow_nan=False,ensure_ascii=False)}]
+
+class Fault(Exception):
+    def __init__(self,code,message,data=None):
+        super().__init__(message)
+        self.body={'code':code,'message':message,**({'data':data} if data else {})}
+def run_tool(params):
+    try:return {'content':call(params['name'],params.get('arguments') or {}),'isError':False}
+    except KeyError as e:problem=f'Missing field {e}'
+    except Exception as e:problem=str(e) or type(e).__name__
+    return {'isError':True,'content':[{'type':'text','text':problem[:4000]}]}
+def respond(req):
+    """Answer one request. Its own _meta decides the era, so both kinds of client can share a process."""
+    method,params=req['method'],req.get('params') or {}
+    if not isinstance(params,dict):raise Fault(-32602,'params must be an object')
+    meta=params.get('_meta') or {}
+    modern=method=='server/discover' or VERSION in meta
+    if modern and meta.get(VERSION,MODERN)!=MODERN:
+        raise Fault(-32022,'Unsupported protocol version',{'supported':[MODERN,*LEGACY],'requested':meta[VERSION]})
+    cache={'ttlMs':3600000,'cacheScope':'private'} if modern else {}
+    if method=='server/discover':
+        result=dict(supportedVersions=[MODERN,*LEGACY],capabilities={'tools':{}},instructions=INSTRUCTIONS,**cache)
+    elif method=='initialize' and not modern:
+        v=params.get('protocolVersion')
+        result=dict(protocolVersion=v if v in LEGACY else LEGACY[0],capabilities={'tools':{'listChanged':False}},
+                    serverInfo=INFO,instructions=INSTRUCTIONS)
+    elif method=='ping' and not modern:result={}
+    elif method=='tools/list':result={'tools':tools,**cache}
+    elif method=='tools/call':
+        if not isinstance(params.get('name'),str):raise Fault(-32602,'Name a tool to call')
+        result=run_tool(params)
+    else:raise Fault(-32601,'Method not found')
+    if modern:result.update(resultType='complete',_meta={'io.modelcontextprotocol/serverInfo':INFO})
+    return result
+
+STOPPING=threading.Event()
+def serve():
+    # Keep the protocol on private handles. Child processes and stray prints cannot read or corrupt it.
+    source=os.fdopen(os.dup(0),encoding='utf-8',errors='replace')
+    sink=os.fdopen(os.dup(1),'w',encoding='utf-8',newline='\n')
+    empty=os.open(os.devnull,os.O_RDONLY)
+    os.dup2(empty,0);os.dup2(2,1)
+    guard=threading.Lock()
+    pending=[]
+    def answer(id,req,ticket=None):
+        try:body={'result':respond(req)}
+        except Fault as fault:body={'error':fault.body}
+        except Exception as error:body={'error':{'code':-32603,'message':str(error)}}
+        with guard:
+            if ticket:
+                pending.remove(ticket)
+                if ticket['cancelled']:return
+            print(json.dumps(dict(jsonrpc='2.0',id=id,**body),separators=(',',':'),ensure_ascii=False),file=sink,flush=True)
+    def reject(id,code,message):
+        with guard:print(json.dumps(dict(jsonrpc='2.0',id=id,error={'code':code,'message':message})),file=sink,flush=True)
+    # Tools run one at a time and in order. Everything else is answered at once, even during a slow tool.
+    with ThreadPoolExecutor(1) as worker:
+        for line in source:
+            if not line.strip():continue
+            try:req=json.loads(line)
+            except ValueError:
+                reject(None,-32700,'Parse error')
+                continue
+            if not isinstance(req,dict):reject(None,-32600,'Send one request object per line')
+            elif 'id' not in req:
+                if req.get('method')=='notifications/cancelled':
+                    with guard:
+                        for ticket in pending:ticket['cancelled']|=ticket['id']==(req.get('params') or {}).get('requestId')
+            elif not isinstance(req.get('method'),str):reject(req['id'],-32600,'Request needs a method')
+            elif req['method']=='tools/call':
+                ticket={'id':req['id'],'cancelled':False,'n':object()}
+                with guard:pending.append(ticket)
+                worker.submit(answer,req['id'],req,ticket)
+            else:answer(req['id'],req)
+        STOPPING.set()
 def main():
-    for line in sys.stdin:
-        req={}
-        try:
-            req=json.loads(line)
-            if 'id' not in req:continue
-            method=req['method'];params=req.get('params',{})
-            if method=='initialize':
-                v=params.get('protocolVersion')
-                if v not in ('2024-11-05','2025-03-26','2025-06-18','2025-11-25'):v='2025-11-25'
-                result=dict(protocolVersion=v,capabilities={'tools':{'listChanged':False}},serverInfo={'name':'blender-director','version':'1.1.0'})
-            elif method=='ping':result={}
-            elif method=='tools/list':result={'tools':tools}
-            elif method=='tools/call':
-                try:result={'content':call(params['name'],params.get('arguments',{}))}
-                except Exception as e:result={'isError':True,'content':[{'type':'text','text':str(e)[:2400]}]}
-            else:raise LookupError('Method not found')
-            response=dict(jsonrpc='2.0',id=req['id'],result=result)
-        except Exception as exc:
-            response=dict(jsonrpc='2.0',id=req.get('id') if isinstance(req,dict) else None,error={'code':-32601 if isinstance(exc,LookupError) else -32600,'message':str(exc)})
-        print(json.dumps(response,separators=(',',':')),flush=True)
+    if '--config' in FLAGS:
+        env={'BLENDER_BIN':os.environ['BLENDER_BIN']} if os.getenv('BLENDER_BIN') else {}
+        print(json.dumps({'mcpServers':{'blender-director':{'command':sys.executable,
+            'args':['-I',str(Path(__file__).resolve()),str(ROOT),*(['--produce'] if PRODUCE else [])],
+            **({'env':env} if env else {})}}},indent=2,ensure_ascii=False))
+    else:serve()
 if __name__=='__main__':main()

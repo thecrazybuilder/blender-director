@@ -1,9 +1,10 @@
 """Shot planner, selective builds and restartable film assembly. Python 3.10+."""
 from pathlib import Path
-import argparse, subprocess, json, os, sys, tempfile, shutil, re, hashlib, math, platform
+import argparse, ast, subprocess, json, os, sys, tempfile, shutil, re, hashlib, math, platform
 from functools import lru_cache
 
 HERE = Path(__file__).resolve().parent
+GENERATED = {'scenes','cache','progress','deliveries'}
 STYLES = ('cinematic','cel','clay','ink','neon','custom')
 def blender_binary():
     custom=os.getenv('BLENDER_BIN')
@@ -24,11 +25,11 @@ def run(*args, **kw):
 
 def save(path, obj):
     tmp=path.with_suffix('.writing')
-    tmp.write_text(json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False)+'\n')
+    tmp.write_text(json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False)+'\n',encoding='utf-8')
     tmp.replace(path)
 
 def load(path):
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding='utf-8'))
 
 def hashobj(data):
     return hashlib.sha256(json.dumps(data,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
@@ -69,6 +70,19 @@ def newfilm(seconds, shot, fps, size, style, title):
         film['shots'].append(dict(id=f's{n+1:04d}',sequence=f'seq{k//(fps*60)+1:03d}',frames=min(length,total-k),action=''))
     validate(film)
     return film
+
+def create(root,*,seconds=10,shot=10,fps=24,size='1920x1080',style='cinematic',title='Untitled',example=False):
+    """Write the timing plan for a new film. Never replaces an existing plan or stage."""
+    file=root/'film.json'
+    if file.exists() or (example and (root/'stage.py').exists()):raise ValueError('That film already exists. Choose an unused project folder')
+    if example:fps,seconds,shot=24,5,5
+    f=newfilm(seconds,shot,fps,size,style,title)
+    root.mkdir(parents=True,exist_ok=True)
+    if example:
+        f['shots'][0]['action']='Walk into the light, turn and wave'
+        shutil.copyfile(HERE/'example.py',root/'stage.py')
+    save(file,f)
+    return f
 
 def _project_paths(row,keys):
     """Film paths use slashes even when the source was authored on Windows."""
@@ -113,6 +127,56 @@ def project(path):
 def source(root,s):
     return (root/s['blend']).resolve() if s.get('blend') else root/'scenes'/(s['id']+'.blend')
 
+@lru_cache(maxsize=4096)
+def _code(path,size,mtime,ctime):
+    """Film-wide values that a Python file mentions, the modules it imports and every name it imports."""
+    text=path.read_text(encoding='utf-8',errors='replace')
+    # Any bare or quoted mention counts. A method such as style.title() does not.
+    uses=frozenset(re.findall(r'(?<![.\w])(offset|title)\b',text))
+    try:nodes=list(ast.walk(ast.parse(text)))
+    except (SyntaxError,ValueError):nodes=[]  # Blender reports the error when it runs the file.
+    modules={a.name.split('.')[0] for n in nodes if isinstance(n,ast.Import) for a in n.names}
+    modules|={n.module.split('.')[0] for n in nodes if isinstance(n,ast.ImportFrom) and n.module and not n.level}
+    names={part for n in nodes if isinstance(n,(ast.Import,ast.ImportFrom)) for a in n.names for part in a.name.split('.')}
+    names|={part for n in nodes if isinstance(n,ast.ImportFrom) and n.module for part in n.module.split('.')}
+    return uses,frozenset(modules),frozenset(names)
+
+def _stage_code(root,f,s):
+    """This shot's stage and any helper it could import, declared or not. Skip unrelated shots' stages."""
+    files={root/s.get('script','stage.py'),*(root/x for x in f.get('assets',[])+s.get('assets',[]) if x.endswith('.py'))}
+    others={root/x.get('script','stage.py') for x in f['shots'] if not x.get('blend')}-files
+    for folder,children,names in os.walk(root):
+        children[:]=[c for c in children if not c.startswith('.') and c not in GENERATED|{'__pycache__','node_modules','venv'}]
+        files.update(p for n in names if n.endswith('.py') and (p:=Path(folder)/n) not in others)
+    def read(p):
+        st=p.stat()
+        return _code(p,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
+    code={p:read(p) for p in files if p.is_file()}
+    while True:  # A stage can import another shot's stage.
+        wanted=set().union(*(names for _,_,names in code.values()))
+        more={p for p in others-code.keys() if p.stem in wanted and p.is_file()}
+        if not more:return code
+        code.update((p,read(p)) for p in more)
+
+def stage_inputs(root,f,s):
+    """The shot and film values a stage receives. Position and title are left out when no stage code uses
+    them, so moving a shot or renaming the film keeps finished work. A use missed here fails with a
+    KeyError rather than leaving a stale scene."""
+    uses=set() if s.get('blend') else set().union(*(u for u,_,_ in _stage_code(root,f,s).values()))
+    return ({k:v for k,v in s.items() if k!='offset' or 'offset' in uses},
+            {k:v for k,v in f.items() if k!='shots' and (k!='title' or 'title' in uses)})
+
+def reserved(name):
+    """Tool and Blender modules load before a film's own helpers of the same name."""
+    return name in ('bpy','mathutils') or (HERE/(name+'.py')).is_file()
+
+def check_helpers(root,f,s):
+    for path,(_,modules,_) in _stage_code(root,f,s).items():
+        for name in sorted(modules):
+            if reserved(name) and ((root/(name+'.py')).is_file() or (root/name).is_dir()):
+                raise ValueError(f"{path.name} imports {name}, but your {name}.py has the same name as a built-in module and would be ignored. "
+                                 f"To fix it, rename yours, for example to film_{name}.py.")
+
 def recipe(root,f,s):
     # Absolute checkout paths and filesystem timestamps differ across fresh workers.
     # Keep each declared name in the recipe, and hash the bytes that name resolves to.
@@ -123,7 +187,8 @@ def recipe(root,f,s):
         modules=('stage_runner.py','actors.py','looks.py','motion.py','acting.py','sound.py',
                  'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py')
         deps.extend(('tool/'+x,digest(HERE/x)) for x in modules if (HERE/x).exists())
-    return hashobj([s,{k:v for k,v in f.items() if k not in ('shots','mix','score')},deps])
+    shot,film=stage_inputs(root,f,s)
+    return hashobj([shot,{k:v for k,v in film.items() if k not in ('mix','score')},deps])
 
 def built(root,f,s,builder=None):
     src=source(root,s)
@@ -142,14 +207,17 @@ def build(root,f,shots,force=False):
     out=root/'scenes'
     out.mkdir(exist_ok=True)
     for s in todo:
+        check_helpers(root,f,s)
         path=source(root,s)
         if path.exists() and (not path.with_suffix('.json').exists() or digest(path)!=load(path.with_suffix('.json'))['sha256']):
             raise ValueError(f'{path} edited outside Director. Keep your changes by setting this shot’s blend field to that file or move it before rebuilding.')
-    jobs=[dict(shot=s,recipe=recipe(root,f,s)) for s in todo]
-    with tempfile.TemporaryDirectory(dir=root) as td:
-        p=Path(td)/'jobs.json'
-        save(p,dict(film={k:v for k,v in f.items() if k!='shots'},jobs=jobs,root=str(root),builder=builder))
-        run(require_blender(),'-b','--factory-startup','--disable-autoexec','--python-exit-code',1,'-P',HERE/'stage_runner.py','--',p)
+    for s in todo:
+        # A fresh process per shot. Helpers may keep materials or meshes in globals, which die with the scene.
+        shot,film=stage_inputs(root,f,s)
+        with tempfile.TemporaryDirectory(dir=root) as td:
+            p=Path(td)/'jobs.json'
+            save(p,dict(film=film,jobs=[dict(shot=shot,recipe=recipe(root,f,s))],root=str(root),builder=builder))
+            run(require_blender(),'-b','--factory-startup','--disable-autoexec','--python-exit-code',1,'-P',HERE/'stage_runner.py','--',p)
 
 def cache(root,f,s,final,width):
     src=source(root,s)
@@ -323,15 +391,7 @@ def main():
     root=a.project
     file=root/'film.json'
     if a.op=='init':
-        root.mkdir(parents=True,exist_ok=True)
-        if file.exists() or (a.example and (root/'stage.py').exists()):raise ValueError('Choose an unused project folder')
-        if a.example:
-            a.fps,a.seconds,a.shot=24,5,5
-        f=newfilm(a.seconds,a.shot,a.fps,a.size,a.style,a.title)
-        if a.example:
-            f['shots'][0]['action']='Walk into the light, turn and wave'
-            shutil.copyfile(HERE/'example.py',root/'stage.py')
-        save(file,f)
+        f=create(root,seconds=a.seconds,shot=a.shot,fps=a.fps,size=a.size,style=a.style,title=a.title,example=a.example)
         print(file,len(f['shots']),'shots',sum(s['frames'] for s in f['shots']),'frames')
         return
     f=validate(load(file))
