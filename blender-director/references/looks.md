@@ -16,13 +16,13 @@ scene.frame_set(1)
 |---|---|---|
 | `cinematic` | Original shaders, warm key, cool fill, champagne rim, AgX | Use for materials with subtle texture or metallic detail. |
 | `cel` | Blue sky, stepped color bands, dark grazing edges | Favor strong silhouettes and broad light shapes. |
-| `clay` | Warm studio, rough grain, softened highlights | For a handmade feel, hold character poses for two frames at 24 fps while keeping the camera smooth. |
+| `clay` | Warm studio, soft dents, thumbprints, fine grain, clear contact shadows | For a handmade feel, hold character poses for two frames at 24 fps while keeping the camera smooth. |
 | `ink` | Sepia paper, graded charcoal shadows, dark contours | Separate silhouettes by brightness. Check that eyes and dark clothes remain legible. |
 | `neon` | Indigo world, cyan key, rose and blue rims | Use for night scenes. Keep skin readable and use luminous accents sparingly. |
 
 `apply(scene, style, target=(0,0,1), scale=1.0)` sets Eevee, view transform, world and area lights. Aim at the center of the action. One unit of scale suits a 2 m performer. Doubling scale doubles light distances and sizes and quadruples power. Adjust the returned lights in key, fill, rim, optional edge order. It creates no camera, geometry, or floor. Stage contact shadows with a real receiving surface.
 
-Cel, clay and ink use object-level copies of simple, opaque Principled materials. Connected textures, custom graphs, transmissive, emissive and node-animated shaders generally retain their original shading. Cel and ink accents use surface normals, so flat faces may lack a drawn outer line. Set `obj['keep_look'] = True` or `mat['keep_look'] = True` before applying to exempt an object, light or material. Existing editable lights are hidden for rendering unless exempted. Invoke `looks.restore(scene)` to remove the preset or reapply to switch looks. Restore before reordering slots or authoring permanent material edits. Keep a source file.
+Cel, clay and ink use object-level copies of simple, opaque Principled materials. Clay marks are the same size on every object, stay put as it moves or deforms, and grow with `scale`. Set `scale` to match the size of the set. Connected textures, custom graphs, transmissive, emissive and node-animated shaders generally retain their original shading. Cel and ink accents use surface normals, so flat faces may lack a drawn outer line. Set `obj['keep_look'] = True` or `mat['keep_look'] = True` before applying to exempt an object, light or material. Existing editable lights are hidden for rendering unless exempted. Invoke `looks.restore(scene)` to remove the preset or reapply to switch looks. Restore before reordering slots or authoring permanent material edits. Keep a source file.
 
 ## Compose around the action
 
