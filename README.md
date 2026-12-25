@@ -14,21 +14,21 @@ Blender Director connects the AI app you already use to Blender. The AI plans th
 
 **Using Claude Desktop or another app?**
 
-1. Run one command in a terminal to install Blender, FFmpeg and uv.
+1. Install [Blender](https://www.blender.org/download/) and [uv](https://docs.astral.sh/uv/getting-started/installation/), which downloads the server. Or run one command in a terminal.
 
    Mac, with [Homebrew](https://brew.sh):
 
    ```sh
-   brew install ffmpeg uv && brew install --cask blender
+   brew install uv && brew install --cask blender
    ```
 
    Windows:
 
    ```sh
-   winget install BlenderFoundation.Blender Gyan.FFmpeg astral-sh.uv
+   winget install BlenderFoundation.Blender astral-sh.uv
    ```
 
-   [Linux and manual downloads](docs/setup.md#install-the-programs)
+   [Linux](docs/setup.md#install-the-programs)
 
 2. Add this to the app's MCP settings, then restart the app:
 

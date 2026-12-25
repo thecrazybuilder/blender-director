@@ -10,11 +10,11 @@
 | `examples/` | Complete films to build |
 | `tests/` | Unit tests and checks with real Blender |
 
-`companion.py` is the MCP server and `studio.py` holds its production tools. `director.py` plans, builds and assembles films. `job.py` runs long renders. The server and runner use only Python's standard library.
+`companion.py` is the MCP server and `studio.py` holds its production tools. `director.py` plans, builds and assembles films. `job.py` runs long renders. `media.py` finds FFmpeg and reads video details. The server's only dependency is `imageio-ffmpeg`, which supplies FFmpeg. Everything else is Python's standard library.
 
 ## Tests
 
-The unit tests need Python 3.11 or newer and FFmpeg:
+The unit tests need Python 3.11 or newer and either FFmpeg or `imageio-ffmpeg`:
 
 ```sh
 python3 -m unittest discover -s tests

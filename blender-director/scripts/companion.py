@@ -4,7 +4,7 @@
 
 Read-only by default. --produce adds tools that write stage code and render it, which runs that code on
 this computer. --config prints an entry to paste into an MCP client and exits.
-Speaks the current stateless protocol and the earlier initialize handshake. Standard library only.
+Speaks the current stateless protocol and the earlier initialize handshake. Needs only the standard library and FFmpeg.
 """
 import base64, json, math, sys, os, shutil, subprocess, tempfile, threading
 from concurrent.futures import ThreadPoolExecutor
@@ -14,7 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 if sys.platform=='darwin':
     # Desktop launches sometimes omit Homebrew. Prefer explicitly configured tools.
     os.environ['PATH']=os.pathsep.join([os.environ.get('PATH',os.defpath),'/opt/homebrew/bin','/usr/local/bin'])
-import director, audit, review, rig_check, find_refs, studio, polyhaven
+import director, media, audit, review, rig_check, find_refs, studio, polyhaven
 FLAGS={a for a in sys.argv[1:] if a.startswith('--')}
 PLACES=[a for a in sys.argv[1:] if not a.startswith('--')]
 if FLAGS-{'--produce','--config'} or len(PLACES)>1:raise SystemExit(__doc__)
@@ -45,7 +45,7 @@ def tool(name,description,properties,required,*,external=False,**hints):
         'annotations':{'readOnlyHint':True,'destructiveHint':False,'openWorldHint':external,**hints}})
 tool('read_guide','Read how to make a film with these tools. Start with topic "start". Other topics cover direction, stage code, actors, looks, motion, sound and review.',
     {'topic':{'type':'string','enum':list(GUIDES),'default':'start'}},[])
-tool('check_setup','Check that Blender and FFmpeg are installed, and show the workspace folder and whether production is enabled.',{},[])
+tool('check_setup','Check that Blender is installed, and show the workspace folder and whether production is enabled.',{},[])
 tool('list_films','List film projects in the workspace, most recently planned first.',{'limit':{'type':'integer','minimum':1,'maximum':200,'default':50}},[])
 tool('render_status','Report progress, errors, finished shots and the exported movie for a film. Use wait_seconds to pause until the next shot finishes instead of polling.',
     {'film':film_arg,'wait_seconds':{'type':'integer','minimum':0,'maximum':45,'default':0}},['film'])
@@ -124,10 +124,10 @@ def setup():
         except (OSError,IndexError,subprocess.TimeoutExpired):return None
     blender=shutil.which(director.BLENDER)
     found=dict(blender=version([blender,'--version']) if blender else None,
-               ffmpeg=version(['ffmpeg','-version']),ffprobe=version(['ffprobe','-version']))
+               ffmpeg=version([os.getenv(media.SHARED) or 'ffmpeg','-version']))
     missing=[k for k,v in found.items() if not v]
     return dict(**found,workspace=str(ROOT),production=PRODUCE,ready=not missing,
-                **({'fix':f"Missing {', '.join(missing)}. Install Blender 5.2 or newer and FFmpeg, then restart this app. If Blender is installed elsewhere, set BLENDER_BIN in this server's environment."} if missing else {}))
+                **({'fix':' '.join([*(['Install Blender 5.2 or newer from blender.org, then restart this app. If Blender is installed elsewhere, set BLENDER_BIN in this server\'s environment.'] if not found['blender'] else []),*([media.MISSING] if not found['ffmpeg'] else [])])} if missing else {}))
 def call(name,a):
     a=arguments(name,a)
     film=studio.film_folder(ROOT,a['film']) if 'film' in a else None

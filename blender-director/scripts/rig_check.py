@@ -47,7 +47,6 @@ class Skin:
     """Everything bound to one armature, as a single set of points."""
 
     def __init__(self, rig, meshes):
-        import bpy
         import numpy as np
         from mathutils.kdtree import KDTree
         import rigs

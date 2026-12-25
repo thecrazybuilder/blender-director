@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Render a Blender movie or inclusive frame range. Requires Blender 5.2+, ffmpeg and ffprobe."""
+"""Render a Blender movie or inclusive frame range. Requires Blender 5.2+ and FFmpeg."""
 import argparse
 import hashlib
 import json
 import os
-import shutil
 import stat
 import struct
 import subprocess
@@ -15,6 +14,7 @@ from fractions import Fraction
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from director import require_blender, render_profile
+import media
 
 RATE = 48000
 ID = "blender-director-preview-v1"
@@ -274,11 +274,11 @@ def render(args, temp):
 
 
 def ffmpeg(*arguments):
-    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", *map(str, arguments)], check=True)
+    subprocess.run(media.command(*arguments), check=True)
 
 
 def probe(path):
-    return json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)]))["streams"]
+    return media.probe(path)["streams"]
 
 
 def export(args, temp, cfg):
@@ -377,9 +377,7 @@ def produce(args, render_pass):
 
 def main(args):
     blender = require_blender()
-    for tool in ("ffmpeg", "ffprobe"):
-        if not shutil.which(tool):
-            raise FileNotFoundError(f"Missing {tool}. Install FFmpeg with FFprobe on PATH.")
+    media.ffmpeg()  # Stop now if it is missing, not after rendering.
     args.out.mkdir(parents=True, exist_ok=True)
     with (args.out / ".preview.lock").open("a") as lock:
         lock_output(lock)

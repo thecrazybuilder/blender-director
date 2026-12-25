@@ -7,19 +7,21 @@ import math
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import media  # noqa: E402
 
 
 def _video(path):
     path = Path(path).expanduser().resolve(strict=True)
     if not path.is_file():
         raise ValueError(f"Expected a local video file: {path}")
-    data = json.loads(subprocess.check_output([
-        "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "V:0",
-        "-of", "json", "-show_streams", "-show_format", str(path)]))
-    if not data["streams"]:
+    data = media.probe(path)
+    videos = [s for s in data["streams"] if s["codec_type"] == "video" and not s.get("disposition")]
+    if not videos:
         raise ValueError(f"No playable video in {path}")
-    v, fmt = data["streams"][0], data["format"]
+    v, fmt = videos[0], data["format"]
     start = float(v.get("start_time", 0)) - float(fmt.get("start_time", 0))
     end = start + float(v["duration"]) if "duration" in v else float(fmt.get("duration", "inf"))
     aspect = v["width"] / v["height"]
@@ -79,7 +81,7 @@ def compare(reference, draft, out, *, reference_at, draft_at, before=0., after=1
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as scratch:
         temp = Path(scratch) / "pair.mp4"
-        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", *inputs,
+        subprocess.run([*media.command(), *inputs,
                         "-filter_complex", ";".join(chains), "-map", "[review]", "-an",
                         "-map_metadata", "-1", "-map_chapters", "-1", "-frames:v", str(frames),
                         "-fps_mode", "passthrough", "-c:v", "libx264", "-crf", "17",

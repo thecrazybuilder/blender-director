@@ -1,5 +1,4 @@
 """Rig characters made from plain shapes, walk them, and prove the pose test finds broken rigs."""
-from math import radians
 from pathlib import Path
 import sys
 import tempfile

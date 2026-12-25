@@ -10,10 +10,11 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import media  # noqa: E402
 
 
 RATE = 48000
-FF = ("ffmpeg", "-nostdin", "-v", "error", "-xerror")
 PCM = ("-ar", str(RATE), "-ac", "2", "-f", "f32le" if sys.byteorder == "little" else "f32be")
 
 
@@ -199,12 +200,12 @@ def analyze(plan, root=".", *, mix=None):
                     path = (Path(root) / stem[field]).resolve(strict=True)
                     if not path.is_file():
                         raise ValueError(f"Expected a local file for {name}")
-                    command = [*FF, "-protocol_whitelist", "file", "-i", str(path), "-map", "0:a:0", *PCM, "-"]
+                    command = [*media.command(), "-protocol_whitelist", "file", "-i", str(path), "-map", "0:a:0", *PCM, "-"]
                     readers[name, field] = stack.enter_context(subprocess.Popen(command, stdout=subprocess.PIPE))
         if mix is not None:
             folder = stack.enter_context(tempfile.TemporaryDirectory(dir=mix.parent))
             output = Path(folder) / "mix.wav"
-            command = [*FF, *PCM, "-i", "-", "-c:a", "pcm_s24le", "-rf64", "auto", str(output)]
+            command = [*media.command(), *PCM, "-i", "-", "-c:a", "pcm_s24le", "-rf64", "auto", str(output)]
             writer = stack.enter_context(subprocess.Popen(command, stdin=subprocess.PIPE))
 
         pending = iter(windows)

@@ -1,11 +1,11 @@
 ---
 name: blender-director
-description: Use for requests to make, animate, edit, review or render a 3D film or Blender animation locally, even if the user only describes the scene. Find and study motion references on YouTube, adapt timing and poses, and review the result. Covers people, animals, vehicles, machines, objects, environments, abstract motion and mixed scenes in multiple styles. Includes tools for Blender 5.2, FFmpeg and long productions. Respect any different tool the user requests.
+description: Use for requests to make, animate, edit, review or render a 3D film or Blender animation locally, even if the user only describes the scene. Find and study motion references on YouTube, adapt timing and poses, and review the result. Covers people, animals, vehicles, machines, objects, environments, abstract motion and mixed scenes in multiple styles. Includes tools for Blender 5.2 or newer and long productions. Respect any different tool the user requests.
 ---
 
 # Blender Director
 
-Work directly from the user's message. Choose reasonable defaults for omitted details. Begin production without requiring a form, a prompt builder or a specific command. Take responsibility for the creative decisions left open by the brief. The lead model directs the scene and assigns independent reviewers. Resolve script paths relative to this skill folder. The optional Blender Director MCP tools and local scripts can inspect saved scenes and return review frames. Without shell access, follow [the MCP workflow](references/mcp.md).
+Work directly from the user's message. Choose reasonable defaults for omitted details. Begin production without requiring a form, a prompt builder or a specific command. Take responsibility for the creative decisions left open by the brief. One AI can do every step, from the plan to the review. Resolve script paths relative to this skill folder. The optional Blender Director MCP tools and local scripts can inspect saved scenes and return review frames. Without shell access, follow [the MCP workflow](references/mcp.md).
 
 ## Work from the brief
 
@@ -47,14 +47,14 @@ When people appear, spend the first motion test on the most difficult human inte
 
 For the bundled actor, bake closed eyelids with `lids.close(actor.rig, actor.body, scene)` once after keying blinks. Inspect a close-up for white slits at full closure.
 
-## Required independent review
+## Review
 
-Whenever agents are available, the lead must assign independent agents to review every animation, including short clips, previews, revisions and review-only requests. Reserve at least one agent slot for review. Every reviewer must be independent of the work they assess. Reviewers inspect footage and report back without editing, rendering or delegating further. Planning and tool changes alone require no animation review.
+Review every animation you make or change, including short clips and previews. Planning and tool changes alone need no review.
 
-1. Follow the [review procedure](references/review.md). Assign separate agents for **motion and performance**, **cinematography and continuity**, and **editing and sound** when capacity allows. With fewer agents, combine roles so all three areas are covered.
-2. Give reviewers the brief and actual footage. Require a muted pass at the intended speed to judge movement on its own. Then compare the draft with the observed action, using [aligned playback](references/compare-clips.md) for permitted local clips or matched events in the player for YouTube. Review the intended soundtrack too. Wait for findings before final rendering or delivery. For a finished film, have reviewers check the export as well. Automated scans and the lead's own inspection cannot substitute for independent review.
-3. Verify findings against the brief. When edits are in scope, correct confirmed issues and have an independent agent recheck changed passages and adjacent cuts. Wait for that recheck before delivery. Preserve an earlier take if a change makes the result worse. Stop iterating when the brief is met or further edits have no clear benefit.
-4. If agents are unavailable, perform the three passes yourself and explain why the review was solo. In the delivery, briefly state who reviewed what, what changed and any gaps or unresolved issues. Never describe incomplete or solo work as independently reviewed.
+1. Follow the [review procedure](references/review.md). Look at the actual footage in three separate passes: **motion and performance**, **cinematography and continuity**, and **editing and sound**. Start muted at the intended speed to judge movement on its own. Then compare it with the action you studied, using [aligned playback](references/compare-clips.md) for permitted local clips.
+2. Review the timed draft before the final render, and the exported file before delivery. Automated scans support these passes and do not replace them.
+3. Check each finding against the brief and fix confirmed issues. Look again at the changed passages and the cuts beside them. Keep an earlier take if a change makes the result worse. Stop when the brief is met or further edits have no clear benefit.
+4. A second AI is optional. If your app offers one and the film is long or important, have it review footage it did not make. In the delivery, say briefly what you checked, what changed and what is unresolved. Never describe your own review as independent.
 
 ## Finish
 

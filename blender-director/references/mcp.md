@@ -1,6 +1,6 @@
 # Making films through MCP
 
-This is the starting guide for any AI connected to the Blender Director MCP server. You do not need shell or file access. Other guides mention commands such as `job.py` and `director.py`. Use the matching tool below instead.
+This is the starting guide for any AI connected to the Blender Director MCP server. One AI can make the whole film from one prompt. You do not need shell or file access. Other guides mention commands such as `job.py` and `director.py`. Use the matching tool below instead.
 
 If `create_film` is not in your tool list, the server is read-only. Ask the user to add `--produce` to its arguments and restart it. Then continue.
 
@@ -16,7 +16,7 @@ If `create_film` is not in your tool list, the server is read-only. Ask the user
 8. Call `start_render` again for the full draft. Unchanged shots are reused. Review it, fix it and repeat. Once the movement works, replace the blocks with finished models, then materials and light. For a realistic film use `find_assets` and `add_asset`, and read the `looks` guide.
 9. Call `start_render` with `final=true` once the draft is right. Review the export, then give the user the `movie` and `project` paths.
 
-Contact sheets show poses and framing. They do not show rhythm or sound. Say so when you report, and ask the user to watch the draft with sound before the final render. If your app can run separate agents, have one that did not make the film review it. Otherwise say the review was your own.
+Contact sheets show poses and framing. They do not show rhythm or sound. Say so when you report, and ask the user to watch the draft with sound before the final render. The `review` guide lists what to look for.
 
 ## A minimal film
 

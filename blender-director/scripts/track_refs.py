@@ -5,6 +5,8 @@ import math
 from pathlib import Path
 import subprocess
 import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import media  # noqa: E402
 
 try:
     from math import sumprod
@@ -137,7 +139,7 @@ def track(video, seeds, *, start=0., duration=2., fps=24, radius=5, search=12):
     # Take the latest source image up to each sample time. Allow a millisecond
     # of timestamp quantization so e.g. 167 ms stays on the 2/12 second beat.
     resample = f"settb=AVTB,setpts=PTS-1000,fps={fps}:start_time=0:round=up"
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-protocol_whitelist", "file",
+    cmd = [*media.command(), "-protocol_whitelist", "file",
            "-ss", f"{start:.9f}", "-threads", "2", "-i", str(source), "-map", "0:v:0",
            "-vf", resample, "-frames:v", str(count),
            "-pix_fmt", "gray", "-c:v", "pgm", "-f", "image2pipe", "pipe:1"]

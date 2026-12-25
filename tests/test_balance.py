@@ -1,8 +1,8 @@
 """Synthetic, aligned stems. No Blender or assets required."""
 from array import array
 import json
+import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,6 +12,9 @@ import wave
 SCRIPTS = Path(__file__).resolve().parents[1] / "blender-director" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import balance
+import media
+
+media.share()
 
 
 def wav(path, values):
@@ -37,7 +40,7 @@ class PlanTests(unittest.TestCase):
             balance.prepare(dict(base, windows=cues))
 
 
-@unittest.skipUnless(shutil.which("ffmpeg"), "Requires FFmpeg")
+@unittest.skipUnless(os.getenv(media.SHARED), "Requires FFmpeg")
 class AudioTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -77,7 +80,7 @@ class AudioTests(unittest.TestCase):
         self.assertTrue(report["within_ceiling"])
         for p, b in originals.items():
             self.assertEqual(b, p.read_bytes())
-        stream = subprocess.check_output(["ffmpeg", "-v", "error", "-i", self.mix,
+        stream = subprocess.check_output([media.ffmpeg(), "-v", "error", "-i", self.mix,
                                           "-f", "s16le", "-"])
         mixed = array("h", stream)
         self.assertEqual(len(mixed), self.n * 2)

@@ -1,10 +1,10 @@
 # Reviewing a render
 
-## Assign independent reviewers
+## Three passes
 
-The lead must use independent agents whenever available. Keep review separate from authorship. If production agents occupy all slots, finish their assignments and free capacity for a fresh reviewer. If a reviewer fails or cannot access the media, fix the handoff or reassign the work. A pending assignment does not count as a completed review.
+Make each pass separately and look at the footage fresh each time. One AI can do all three. Write down what you find before you change anything.
 
-Give each reviewer the original brief, intended style, exact local cut or preview path, revision, frame rate, shot ranges and any protected assets. Have them form their own judgment before sharing other reviewers' conclusions. Use three parallel reviewers when possible, two with combined roles or one independent agent covering all three passes.
+If a second AI is available, it can take any pass on footage it did not make. Give it the original brief, intended style, exact path, frame rate, shot ranges and protected assets, and let it judge before it sees your conclusions.
 
 | Pass | What to look for |
 |---|---|
@@ -12,15 +12,15 @@ Give each reviewer the original brief, intended style, exact local cut or previe
 | Cinematography and continuity | Identify what draws attention first. Check lighting, camera motion, silhouettes, screen direction, false contacts and consistency of identity, position and action across cuts. Look for distracting background edges at thumbnail size. |
 | Editing and sound | Check cut timing, readability, unintended holds or flashes, dialogue sync, effects and music levels around each event. Respect intentional silence and protected tracks. |
 
-First judge the action muted at its intended speed. Ask each reviewer what initiated it, which part carried the load, and whether the reaction and settling make sense. For abstract work, judge the intended rhythm, changes of shape and visual hierarchy. Make sure the picture alone communicates the important events. A sound cue can hide a weak impact or an unclear release.
+First judge the action muted at its intended speed. Ask what initiated it, which part carried the load, and whether the reaction and settling make sense. For abstract work, judge the intended rhythm, changes of shape and visual hierarchy. Make sure the picture alone communicates the important events. A sound cue can hide a weak impact or an unclear release.
 
-Next compare the reference passage with the draft. Use [a silent aligned pair](compare-clips.md) for permitted local clips, or revisit the relevant YouTube segment in the player and compare the same events using [the timing guide](reference-motion.md). Respect intentional changes of style, time and scale. Check the complete edit with sound where present. Inspect suspect frames and their neighbors. For each issue, return the shot, frame range or timecode, visible or audible evidence, impact and smallest useful correction. If a pass is clean, state which footage was inspected. Distinguish playback from sampled frames and flag missing media or audio access.
+Next compare the reference passage with the draft. Use [a silent aligned pair](compare-clips.md) for permitted local clips, or revisit the relevant YouTube segment in the player and compare the same events using [the timing guide](reference-motion.md). Respect intentional changes of style, time and scale. Check the complete edit with sound where present. Inspect suspect frames and their neighbors. For each issue, note the shot, frame range or timecode, visible or audible evidence, impact and smallest useful correction. If a pass is clean, note which footage you inspected. Distinguish playback from sampled frames and flag missing media or audio access.
 
 ## Resolve findings
 
 - For a new production, review a timed draft before the final render. Check the actual export for changes in motion, appearance, edit and sound before delivery. For preview-only or review-only requests, stay within that scope.
-- The lead checks each finding against the brief. Re-render only affected material when corrections are in scope. Send the updated cut to the relevant independent reviewers for verification, including adjacent shots and any downstream timing changes. Reuse prior findings only for unchanged footage and context.
-- For long films, review each sequence and the joins. Record the revision, reviewed ranges, reviewer roles, findings, decisions and rechecks in the existing project notes so another session can resume. Report any remaining gaps. If agents are unavailable, do the same passes yourself and disclose that limitation.
+- Check each finding against the brief. Re-render only affected material when corrections are in scope. Look again at the updated cut, including adjacent shots and any later timing changes.
+- For long films, review each sequence and the joins. Record the revision, reviewed ranges, findings and decisions in the project notes so another session can resume. Report any remaining gaps.
 
 ## Inspect the footage
 
