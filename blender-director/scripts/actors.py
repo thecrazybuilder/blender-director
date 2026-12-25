@@ -37,7 +37,7 @@ PALETTE=dict(
     eye='fff4df', pupil='1f1420', glint='ffffff', gold='f2ae4c',
     jacket='f6a337', seam='ce602d', rib='923e2e', lining='fcda8c',
     pants='244555', trim='315c68', dark='193241', shirt='fff0cf',
-    sole='ca9b6a', leather='9b4835', sock='ecd8b2', nail='c98a6d'
+    sole='ca9b6a', leather='9b4835', sock='ecd8b2'
 )
 
 class Surface:
@@ -342,7 +342,7 @@ def _hand(g,s,side):
     points=points*(s,1,1)+(.208*s,0,.812)
     if s<0: faces=[f[::-1] for f in faces]
     # The wrist bends as skin does, and its top stays inside the cuff.
-    cuff=step(.830,.842,points[:,2])
+    cuff=step(.814,.838,points[:,2])
     parts=[(1-amount.sum(1),{'hand'+side:1-cuff,'forearm_twist'+side:cuff})]
     for i,name in enumerate(names):
         b,c=bend[:,2*i],bend[:,2*i+1]
@@ -444,15 +444,17 @@ def _limbs(g,s,side):
     g.oval('dark',(x+s*.080,-.007,.748),(.022,.070,.028))
     g.use('shin'+side)
     g.lathe('dark',(x,0,0),[(.17,.057,.057),(.178,.064,.062),(.208,.064,.062),(.215,.058,.055)])
-    g.lathe('sock',(x,0,0),[(.090,.033,.036),(.142,.034,.037,.003),(.170,.036,.038),(.205,.040,.041)])
+    sock=[(.090,.032,.035),(.110,.032,.036,.002),(.130,.033,.036,.004),(.150,.034,.037,.003),(.170,.036,.038),(.205,.040,.041)]
+    height=np.array([row[0] for row in sock]); turn=.75*step(.092,.150,height)+.25*step(.150,.180,height)  # As in _foot_skin.
+    g.lathe('sock',(x,0,0),sock,weights=_rows({'foot'+side:1-turn,'shin'+side:turn}))
     _shoe(g,s,side)
     x=.208*s
     g.use('upper_arm'+side)
     for h,r in [(1.185,.083),(1.216,.085)]:
         g.lathe('lining',(x,0,0),[(h,r,r+.003),(h+.015,r+.001,r+.004)],weights=_rows(_sleeve_skin(1.365-np.array((h,h+.015)),side)))
     g.use('forearm_twist'+side)
-    g.lathe('rib',(x,0,0),[(.812,.039,.039),(.82,.050,.049),(.858,.051,.052),(.869,.049,.049)])
-    g.lathe('lining',(x,0,0),[(.832,.051,.051),(.840,.052,.051)])
+    g.lathe('rib',(x,0,0),[(.850,.029,.025),(.834,.030,.026),(.828,.033,.029),(.829,.038,.034),(.836,.041,.037),(.854,.043,.040),(.869,.049,.048)])
+    g.lathe('lining',(x,0,0),[(.840,.0415,.0378),(.841,.0428,.0393),(.847,.0435,.0400),(.848,.0422,.0388)])
     _hand(g,s,side)
 
 SIDES=((1,'.L'),(-1,'.R'))
@@ -463,8 +465,8 @@ DIGITS={'digit0':([(.0271,.0052,-.0827),(.0315,.0008,-.1223),(.0332,-.0035,-.147
         'digit2':([(-.0119,.0052,-.0816),(-.0139,.0048,-.1226),(-.0145,.0003,-.1489),(-.0152,-.0031,-.1714)],.0106),
         'digit3':([(-.0295,.0051,-.0774),(-.0344,.0027,-.1089),(-.0355,-.0001,-.1284),(-.0363,-.0019,-.1470)],.0090),
         'thumb':([(.0200,-.0070,-.0240),(.0442,-.0161,-.0456),(.0578,-.0256,-.0738),(.0710,-.0326,-.0962)],.0154)}
-# Directions of the thumb's three parts when it lies across a closed fist.
-THUMB=((.30,-.62,-.72),(-.30,-.72,-.62),(-.95,-.12,-.30))
+# Directions of the thumb's three parts beside a relaxed hand, then across a closed fist.
+RESTING,THUMB=((.52,-.42,-.74),(.28,-.34,-.90),(.12,-.34,-.93)),((.30,-.62,-.72),(-.30,-.72,-.62),(-.95,-.12,-.30))
 SPLAY={name:atan2(j[1][0]-j[0][0],j[0][2]-j[1][2]) for name,(j,r) in DIGITS.items()}
 def _skeleton():
     bones={}
@@ -576,7 +578,10 @@ class Human(Keyed):
         collection.objects.link(obj)
         obj.parent=rig
         mats={}
-        for key,hexcode in {**PALETTE,**(palette or {})}.items():
+        colors={**PALETTE,**(palette or {})}
+        skin=colors['skin'].lstrip('#')  # Nails are a lighter, pinker version of any skin.
+        colors.setdefault('nail',''.join(f'{round(lerp(int(skin[i:i+2],16),c,.38)):02x}' for i,c in ((0,244),(2,200),(4,168))))
+        for key,hexcode in colors.items():
             mat=bpy.data.materials.new(name+' | '+key)
             mat.use_nodes=True
             bsdf=mat.node_tree.nodes.get('Principled BSDF')
@@ -609,7 +614,7 @@ class Human(Keyed):
 
     def pose(self,frame,hips=(0,0,.91),yaw=0.,left_foot=None,right_foot=None,
              left_hand=None,right_hand=None,look=None,foot_yaws=None,foot_pitch=(0.,0.),foot_roll=(0.,0.),
-             hand_rot=(None,None),curl=(.56,.56),blink=0.,lean=.035,tilt=0.,
+             hand_rot=(None,None),curl=(.52,.60),blink=0.,lean=.035,tilt=0.,
              twist=0.,hip_roll=0.,elbow_poles=(None,None),head_tilt=0.,head_nod=0.,
              wrist_follow=(0.,0.),shoulders=((0,0,0),(0,0,0)),
              spine_twist=None,spine_lean=None):
@@ -663,7 +668,7 @@ class Human(Keyed):
             swing=V((s*.173,0,-.01)).rotation_difference(socket-root)
             tr['clavicle'+k]=(rib+chest@root,chest@swing.to_matrix())
             pole=elbow_poles[idx]
-            if pole is None: pole=chest@V((s*.54,.74,-.66))
+            if pole is None: pole=chest@V((s*.34,.80,-.66))
             elbow,wrist=solve_ik(shoulder,goal,pole,.298,.255)
             if (wrist-goal).length>.0001: self.clamps.append((frame,'hand'+k,(wrist-goal).length))
             # Both bones share the elbow's bend axis, also when the arm is straight.
@@ -687,12 +692,14 @@ class Human(Keyed):
                 point,turned=wrist+hand@at[0],hand
                 # Spread fingers draw together as they close. The thumb swings across them.
                 # A resting hand curls more toward the little finger. A fist closes them all.
-                fold=grip*(1+(1-grip)*(-.62,-.12,.24,.42,0)[j])
-                turns=(rz(s*grip**2*(-.13,0,.10,.24,0)[j])@ry(s*SPLAY[name]*grip)@rx(-fold*1.46),rx(-fold*1.78),rx(-fold*1.12))
+                fold=[grip*(1+share*(1-grip)*(-.62,-.12,.24,.42,0)[j]) for share in (.5,1)]
+                knuckle=fold[0]*(.62+.84*grip)  # Relaxed fingers bend mostly at their middle joints.
+                turns=(rz(s*grip**2*(-.13,0,.10,.24,0)[j])@ry(s*SPLAY[name]*grip)@rx(-knuckle),rx(-fold[1]*1.78),rx(-fold[1]*1.12))
                 for i,(part,a,b) in enumerate(zip(('','b','c'),at,at[1:])):
                     if name=='thumb':
-                        closed=(b-a).rotation_difference(V((s*THUMB[i][0],*THUMB[i][1:])))
-                        turned=hand@I.to_quaternion().slerp(closed,grip).to_matrix()
+                        rest,closed=((b-a).rotation_difference(V((s*q[i][0],*q[i][1:]))) for q in (RESTING,THUMB))
+                        at_rest=I.to_quaternion().slerp(rest,clamp(grip/.4))
+                        turned=hand@at_rest.slerp(closed,clamp((grip-.4)/.6)).to_matrix()
                     else: turned=turned@turns[i]
                     tr[name+part+k]=(point,turned)
                     point=point+turned@(b-a)
@@ -703,8 +710,8 @@ def walk(start,end,u,steps=None,end_yaw=None):
     """Return pose kwargs for an alternating gait. Call per frame, u from 0 to 1."""
     start,end=V(start),V(end)
     delta=end-start
-    n=max(2,steps or (round(delta.length/.305)+1))
-    if delta.length/(n-1)>.38: raise ValueError('Increase the number of steps to keep the feet within reach.')
+    n=max(2,steps or (round(delta.length/.34)+1))
+    if delta.length/(n-1)>.42: raise ValueError('Increase the number of steps to keep the feet within reach.')
     yaw=atan2(delta.x,-delta.y)
     end_yaw=yaw if end_yaw is None else end_yaw
     turn=(end_yaw-yaw+pi)%(2*pi)-pi
@@ -713,23 +720,28 @@ def walk(start,end,u,steps=None,end_yaw=None):
     weight=sin(pi*phase)
     def on_path(x): return start+delta*clamp(x/(n-1))
     def placement(i,s):
-        angle=yaw+(turn if i>=n-2 else 0)
+        angle=yaw+turn*(1. if i>=n-2 else .4 if i==n-3 and i>=0 else 0.)
         return on_path(i+1)+rz(angle)@(X*(s*.112)),angle+s*.087
     soles=[]; toe=[]; angle=[]; roll=[]
     # The heel lands first and the foot leaves the floor from its toes. Short closing steps stay flatter.
-    stride=clamp(delta.length/(n-1)/.28)
+    stride=clamp(delta.length/(n-1)/.34)
     push=lambda step: .44*stride if 0<step<n else 0.
     land=lambda step: .25*stride if 0<=step<n-1 else 0.
     for i,(s,side) in enumerate(SIDES):
         j=k if i==k%2 else k-1
         a,az=placement(j-2,s)
         b,bz=placement(j,s)
-        f=ease(phase) if i==k%2 else 1.
-        lift=.077*weight**1.45 if i==k%2 else 0.
-        soles.append(lerp(a,b,f)+Z*lift)
-        angle.append(lerp(az,bz,f))
-        toe.append(.13*max(0.,sin(2*pi*phase))*weight if i==k%2 else 0.)
-        roll.append(push(k)*(1-ease(phase/.42))-land(k)*ease((phase-.5)/.42) if i==k%2 else
+        moving=i==k%2
+        f=ease(phase) if moving else 1.
+        # The toes trail just after they leave the floor. The foot rises only enough for them to clear it.
+        droop=(.12+.80*push(k))*ease(phase/.30)*(1-ease((phase-.26)/.42)) if moving else 0.
+        lift=.196*sin(droop)-.073*(1-cos(droop))+.026*weight**1.3 if moving else 0.
+        # A turning step swings around the standing foot, which then turns with the hips.
+        around=rz(lerp(az,bz,f))@X*(s*.055*abs(bz-az)*weight) if moving else V((0,0,0))
+        soles.append(lerp(a,b,f)+Z*lift+around)
+        angle.append(lerp(az,bz,ease((phase-.15)/.85)) if moving else bz)
+        toe.append(droop)
+        roll.append(push(k)*(1-ease(phase/.30))-land(k)*ease((phase-.5)/.42) if moving else
                     push(k+1)*ease((phase-.56)/.44)-land(k-1)*(1-ease(phase/.20)))
     # Constant speed through the body of the walk. Ease in and settle.
     along=t-.5
@@ -746,7 +758,7 @@ def walk(start,end,u,steps=None,end_yaw=None):
     # Palm targets follow shoulder counter-rotation and relaxed elbows.
     for i,(s,side) in enumerate(SIDES):
         ahead=s*swing
-        params[('left_hand','right_hand')[i]]=hips+rz(travel_yaw)@V((s*.300,-.088-.180*ahead,-.064+.060*max(0.,ahead)**2))
+        params[('left_hand','right_hand')[i]]=hips+rz(travel_yaw)@V((s*.292-sway*.6,-.088-.190*ahead,-.064+.060*max(0.,ahead)**2))
     return params
 
 def reach(pose,side,point,amount,rotation=None,grip=0.):
@@ -768,28 +780,28 @@ def reach(pose,side,point,amount,rotation=None,grip=0.):
         out['hand_rot']=pair
     return out
 
-def wave(pose,side,amount,phase):
-    """Blend a friendly open-palm wave into pose, phase in cycles."""
+def wave(pose,side,amount,phase,size=1.):
+    """Blend a friendly open-palm wave into pose, phase in cycles. Lower size for a smaller swing."""
     s=1 if side=='left' else -1
     val=sin(phase*2*pi)
     p=V(pose.get('hips',(0,0,.91)))
     yaw=pose.get('yaw',0.)
     rot=rz(yaw)
     k=clamp(amount)
-    target=p+rot@V((s*(.464+.061*val),-.294,.681+.025*cos(phase*4*pi)))
-    out=reach(pose,side,target,k,grip=.02)
+    target=p+rot@V((s*(.464+.080*size*val),-.294,.681+.016*size*cos(phase*4*pi)))
+    out=reach(pose,side,target,k,grip=.10+.08*size*sin(phase*2*pi-1.9))
     key=side+'_hand'
     out[key]+=rot@V((s*.106,-.186,0))*sin(k*pi)
     angles=list(pose.get('hand_rot',(None,None)))
     i=0 if side=='left' else 1
     # Open outward from the wrist, then let the fingertips trail the forearm.
-    angles[i]=rot@ry(-s*k*(pi+.36*sin(2*pi*phase-.57)))@rx(-.32*sin(pi*k)-.10*k)@rz(-s*(1-k)*RELAXED)
+    angles[i]=rot@ry(-s*k*(pi-.05-.40*size*sin(2*pi*phase-.85)))@rx(-.32*sin(pi*k)-.10*k)@rz(-s*(1-k)*RELAXED)
     out['hand_rot']=angles
     follow=list(pose.get('wrist_follow',(0.,0.)))
     follow[i]=.88-.56*k
     out['wrist_follow']=follow
     poles=list(pose.get('elbow_poles',(None,None)))
-    poles[i]=rot@V((s*(.54-.32*k),.74-.56*k,-.66-.34*k))
+    poles[i]=rot@V((s*(.34-.12*k),.80-.62*k,-.66-.34*k))
     out['elbow_poles']=poles
     return out
 
@@ -800,15 +812,19 @@ def demo(scene):
     actor=Human('Mira',scene)
     for frame in range(1,121):
         t=(frame-1)/24
-        u=clamp(t/2.5)
-        p=walk((-.99,.40,0),(.095,-.17,0),u,steps=5,end_yaw=.04)
+        # The shot opens in the middle of a step.
+        u=clamp((t+.33)/2.83)
+        p=walk((-1.40,.61,0),(.095,-.17,0),u,steps=6,end_yaw=.04)
         stop=ease((t-2.12)/.64)
-        action=ease((t-2.20)/.57)*(1-ease((t-4.06)/.65))
-        p['hips']+=V((-.046*stop,.012*stop,.006*stop+.006*sin(4*t)))
+        action=ease((t-2.20)/.57)*(1-ease((t-3.92)/.62))
+        p['hips']+=V((-.036*stop,.012*stop,.010*stop+.004*sin(4*t)))
         p['twist']-=action*.090
         p['tilt']-=action*.080
         p['right_hand']+=V((-.06*stop,-.035*stop,.013*sin(4*t)*stop))
-        p=wave(p,'left',action,(t-2.77)*1.58)
+        p=wave(p,'left',action,(t-2.77)*1.58,size=1-.45*ease((t-3.0)/.9))
+        # The arm drops close to the body, swings a little past the hip and settles.
+        falling=ease((t-3.9)/.2)
+        p['left_hand']+=V((-.05,.11,0))*falling*sin(pi*action)+V((0,.050,.006))*falling*exp(-((t-4.52)/.13)**2)-V((0,.018,0))*exp(-((t-4.80)/.12)**2)
         p['look']=lerp(V((3,-2.,1.52)),V((0,-5,1.65)),ease((t-1.1)/.72))
         p['head_tilt']=-.112*action+.017*sin(5*t)
         p['head_nod']=.126*exp(-((t-2.56)/.125)**2)-.042*action+.033*sin(t*3)
