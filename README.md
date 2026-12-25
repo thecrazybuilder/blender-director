@@ -57,7 +57,7 @@ Ask for a film in your own words:
 
 Give feedback in the same chat. Finished shots are saved, so you can stop and continue later.
 
-**You don't need to open Blender.** It runs in the background with no window. Keep the computer awake and your AI app open while it renders.
+**You don't need to open Blender.** It runs in the background with no window. Your Mac or Windows computer stays awake by itself while a film renders. Keep a laptop open and plugged in, and leave your AI app running.
 
 Films are stored in `~/Films`. Each shot is a normal `.blend` file in the film's `scenes` folder, so you can open it in Blender afterwards. Edit a copy, because the AI may rebuild the original.
 

@@ -61,7 +61,7 @@ python3 "$D/job.py" work/film --width 640
 python3 "$D/job.py" work/film --final
 ```
 
-Keep the computer awake during a render. To stop between shots, use `--max-shots 6` for up to six new shots or `--minutes 45` for a soft time limit. Each run checks free disk space before starting a new shot. Set `--reserve-mib` to change the 512 MiB reserve.
+`job.py` keeps a Mac or Windows computer awake while it renders. A closed laptop can still sleep, and Linux needs automatic sleep turned off. To stop between shots, use `--max-shots 6` for up to six new shots or `--minutes 45` for a soft time limit. Each run checks free disk space before starting a new shot. Set `--reserve-mib` to change the 512 MiB reserve.
 
 - **Resume** by rerunning the command with the same project, mode and width. Keep the entire folder together, including scenes, assets, cache and hidden frame records. The runner rechecks completed shots and skips those it can reuse. Draft and final caches are separate.
 - **Check progress** in `progress/<mode>/status.json` under the project folder. It records the last phase, completed shots, free space and a time estimate based on newly rendered frames. The last recorded phase can remain visible after an interruption.
