@@ -41,6 +41,11 @@ for job in cfg['jobs']:
                 space.region_3d.view_perspective='CAMERA'
                 space.overlay.show_overlays=False
                 space.shading.color_type='MATERIAL'
+    # Keep pictures inside the film linked by relative path, so the project can move to another folder or computer.
+    for image in bpy.data.images:
+        path=Path(image.filepath)
+        if not image.library and not image.packed_file and path.is_absolute() and path.is_relative_to(root):
+            image.filepath='//../'+path.relative_to(root).as_posix()
     out=root/'scenes'/(shot['id']+'.blend')
     tmp=Path(sys.argv[sys.argv.index('--')+1]).parent/out.name
     # Save into same depth to preserve // relative paths when moving to scenes.

@@ -14,7 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 if sys.platform=='darwin':
     # Desktop launches sometimes omit Homebrew. Prefer explicitly configured tools.
     os.environ['PATH']=os.pathsep.join([os.environ.get('PATH',os.defpath),'/opt/homebrew/bin','/usr/local/bin'])
-import director, audit, review, find_refs, studio
+import director, audit, review, find_refs, studio, polyhaven
 FLAGS={a for a in sys.argv[1:] if a.startswith('--')}
 PLACES=[a for a in sys.argv[1:] if not a.startswith('--')]
 if FLAGS-{'--produce','--config'} or len(PLACES)>1:raise SystemExit(__doc__)
@@ -64,7 +64,13 @@ tool('find_motion_references','Find local motion studies or use online=true for 
       'provider':{'type':'string','enum':['youtube','commons'],'default':'youtube'},
       'urls':{'type':'array','items':text,'maxItems':10},
       'limit':{'type':'integer','minimum':1,'maximum':30}},['query'],external=True)
+tool('find_assets','Search Poly Haven for free scanned models, surface textures and photographed skies, for realistic sets. Results come from Poly Haven. Use short, generic words such as "wooden chair", not details of a private brief.',
+    {'query':{'type':'string','maxLength':120},'kind':{'type':'string','enum':list(polyhaven.KINDS),'default':'model'},
+     'limit':{'type':'integer','minimum':1,'maximum':30,'default':10}},['query'],external=True)
 if PRODUCE:
+    tool('add_asset','Download a Poly Haven asset into a film, checked and with its license details. Returns the line of stage code that uses it. Assets are CC0. Use 1k for most objects and 2k for large or close ones.',
+        {'film':film_arg,'id':{'type':'string','description':'An id from find_assets','maxLength':100},
+         'resolution':{'type':'string','enum':list(polyhaven.RESOLUTIONS),'default':'1k'}},['film','id'],external=True,readOnlyHint=False,idempotentHint=True)
     tool('create_film','Create a new film folder with a film.json timing plan of evenly spaced shots. Never replaces an existing film. Set example=true for a ready-to-render five-second demonstration.',
         {'folder':{'type':'string','description':'New folder name inside '+str(ROOT)},'seconds':number,'shot_seconds':number,
          'fps':{'type':'integer','minimum':1,'maximum':120,'default':24},'size':{'type':'string','description':'Even pixels, for example 1920x1080','default':'1920x1080'},
@@ -94,7 +100,7 @@ def check(value,schema,name):
 
 def arguments(name,a):
     if name not in SCHEMAS:
-        hidden=name in ('create_film','read_project_file','write_project_file','start_render','stop_render')
+        hidden=name in ('add_asset','create_film','read_project_file','write_project_file','start_render','stop_render')
         raise ValueError(f'{name} needs production mode. Ask the user to add --produce to this server\'s arguments.' if hidden else f'Unknown tool {name}')
     schema=SCHEMAS[name]
     if not isinstance(a,dict):raise ValueError('arguments must be an object')
@@ -134,6 +140,8 @@ def call(name,a):
         answer=dict(film=folder.relative_to(ROOT).as_posix(),folder=str(folder),shots=len(f['shots']),
                     frames=sum(s['frames'] for s in f['shots']),fps=f['fps'],
                     next='Call start_render.' if a['example'] else 'Edit film.json to give each shot its action and length, then write stage.py.')
+    elif name=='find_assets':answer=polyhaven.search(a['query'],a['kind'],a['limit'])
+    elif name=='add_asset':answer=polyhaven.add(film,a['id'],a['resolution'])
     elif name=='read_project_file':answer=studio.read(film,a['name'])
     elif name=='write_project_file':answer=studio.write(film,a['name'],a['content'],a['replace'])
     elif name=='start_render':

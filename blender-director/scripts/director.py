@@ -5,7 +5,7 @@ from functools import lru_cache
 
 HERE = Path(__file__).resolve().parent
 GENERATED = {'scenes','cache','progress','deliveries'}
-STYLES = ('cinematic','cel','clay','ink','neon','custom')
+STYLES = ('cinematic','cel','clay','ink','neon','realistic','custom')
 def add_homebrew():
     """Desktop apps on macOS often start without Homebrew's folders on PATH."""
     if sys.platform!='darwin':return
@@ -190,6 +190,13 @@ def check_helpers(root,f,s):
                 raise ValueError(f"{path.name} imports {name}, but your {name}.py has the same name as a built-in module and would be ignored. "
                                  f"To fix it, rename yours, for example to film_{name}.py.")
 
+def downloads(root,f,s):
+    """Saved Poly Haven assets that this shot mentions, so adding one leaves other finished shots alone."""
+    notes=sorted((root/'assets'/'polyhaven').glob('[!.]*/asset.json'))
+    if not notes:return []
+    text=json.dumps([s,f.get('continuity')])+''.join(p.read_text(encoding='utf-8',errors='replace') for p in _stage_code(root,f,s))
+    return [('polyhaven/'+n.parent.name,digest(n)) for n in notes if n.parent.name in text]
+
 def recipe(root,f,s):
     # Absolute checkout paths and filesystem timestamps differ across fresh workers.
     # Keep each declared name in the recipe, and hash the bytes that name resolves to.
@@ -198,8 +205,9 @@ def recipe(root,f,s):
         stage=s.get('script','stage.py')
         deps.append(('stage/'+stage,digest(root/stage)))
         modules=('stage_runner.py','actors.py','looks.py','motion.py','acting.py','sound.py',
-                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py')
+                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py')
         deps.extend(('tool/'+x,digest(HERE/x)) for x in modules if (HERE/x).exists())
+        deps.extend(downloads(root,f,s))
     shot,film=stage_inputs(root,f,s)
     return hashobj([shot,{k:v for k,v in film.items() if k not in ('mix','score')},deps])
 
