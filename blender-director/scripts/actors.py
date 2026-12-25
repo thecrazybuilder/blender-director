@@ -417,7 +417,7 @@ def _shoe(g,s,side):
     middle=np.array([points[list(f)].mean(0) for f in faces]); across=middle[:,0]-line(middle[:,1])
     cap=middle[:,1]+.146+6*across**2; gap=abs(across)-(.0165+.10*np.clip(middle[:,1]+.115,0,1))
     points[:,2]+=_spring(points[:,1])
-    add(['shirt' if c<0 else 'lining' if w<0 and -.122<q[1]<-.012 and q[2]>.05 else 'leather' for c,w,q in zip(cap,gap,middle)],points,faces)
+    add(['shirt' if c<0 else 'rib' if w<0 and -.122<q[1]<-.012 and q[2]>.05 else 'leather' for c,w,q in zip(cap,gap,middle)],points,faces)
     def on_top(x,y):
         near=(np.hypot(points[:,0]-x,points[:,1]-y)<.0065)&(points[:,2]>.045)
         return float(points[near,2].mean())
@@ -467,7 +467,7 @@ DIGITS={'digit0':([(.0271,.0052,-.0827),(.0315,.0008,-.1223),(.0332,-.0035,-.147
         'digit3':([(-.0295,.0051,-.0774),(-.0344,.0027,-.1089),(-.0355,-.0001,-.1284),(-.0363,-.0019,-.1470)],.0090),
         'thumb':([(.0200,-.0070,-.0240),(.0442,-.0161,-.0456),(.0578,-.0256,-.0738),(.0710,-.0326,-.0962)],.0154)}
 # Directions of the thumb's three parts beside a relaxed hand, then across a closed fist.
-RESTING,THUMB=((.42,-.28,-.86),(.20,-.17,-.96),(.02,-.07,-1.)),((.30,-.62,-.72),(-.30,-.72,-.62),(-.95,-.12,-.30))
+RESTING,THUMB=((.60,-.27,-.75),(.16,-.20,-.97),(-.02,-.10,-1.)),((.30,-.62,-.72),(-.30,-.72,-.62),(-.95,-.12,-.30))
 SPLAY={name:atan2(j[1][0]-j[0][0],j[0][2]-j[1][2]) for name,(j,r) in DIGITS.items()}
 def _skeleton():
     bones={}
@@ -615,7 +615,7 @@ class Human(Keyed):
 
     def pose(self,frame,hips=(0,0,.91),yaw=0.,left_foot=None,right_foot=None,
              left_hand=None,right_hand=None,look=None,foot_yaws=None,foot_pitch=(0.,0.),foot_roll=(0.,0.),
-             hand_rot=(None,None),curl=(.52,.60),blink=0.,lean=.035,tilt=0.,
+             hand_rot=(None,None),curl=(.46,.54),blink=0.,lean=.035,tilt=0.,
              twist=0.,hip_roll=0.,elbow_poles=(None,None),head_tilt=0.,head_nod=0.,
              wrist_follow=(0.,0.),shoulders=((0,0,0),(0,0,0)),
              spine_twist=None,spine_lean=None):
