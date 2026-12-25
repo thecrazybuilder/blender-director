@@ -6,6 +6,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from math import sin, cos, pi, sqrt, exp, atan2, acos
 import random
+from rigs import Keyed, ease, fused, relax, solve_ik
 V = Vector
 X,Y,Z = (V(s) for s in ((1,0,0),(0,1,0),(0,0,1)))
 I = Matrix.Identity(3)
@@ -13,9 +14,6 @@ def rx(x): return Matrix.Rotation(x,3,'X')
 def ry(y): return Matrix.Rotation(y,3,'Y')
 def rz(z): return Matrix.Rotation(z,3,'Z')
 def clamp(u, low=0., high=1.): return min(high,max(low,u))
-def ease(t):
-    t=clamp(t)
-    return t*t*(3.-2.*t)
 def lerp(a,b,t): return a + (b-a)*t
 def tf(p,r): return Matrix.Translation(p) @ r.to_4x4()
 def color(value):
@@ -29,18 +27,6 @@ def basis(y,x=X):
         x=seed-y*seed.dot(y)
     x.normalize()
     return Matrix((x,y,x.cross(y))).transposed()
-
-def solve_ik(start,goal,pole,a,b):
-    """Two rigid segments. Pole is a bend direction. Returns joint, reachable goal."""
-    start=V(start)
-    delta=V(goal)-start
-    axis=delta.normalized() if delta.length>.000001 else -Z
-    d=clamp(delta.length,abs(a-b)+.0001,a+b-.0001)
-    h=(d*d+a*a-b*b)/(2*d)
-    side=V(pole)-axis*V(pole).dot(axis)
-    if side.length<.0001: side=axis.orthogonal()
-    joint=start+axis*h+side.normalized()*sqrt(max(a*a-h*h,0.))
-    return joint,start+axis*d
 
 PALETTE=dict(
     skin='af6449', lip='894034', blush='bc654b', shadow='733525', liner='321d26',
@@ -135,32 +121,6 @@ def _rows(weights):
     n=len(next(iter(weights.values())))
     return [{name:round(float(w[i]),3) for name,w in weights.items() if w[i]>.003} for i in range(n)]
 
-def _union(g,size):
-    """Fuse overlapping closed shapes into one even skin. Returns points, faces and edges."""
-    mesh=bpy.data.meshes.new('Union')
-    mesh.from_pydata(g.verts,[],g.faces)
-    ob=bpy.data.objects.new('Union',mesh)
-    bpy.context.scene.collection.objects.link(ob)
-    mod=ob.modifiers.new('Union','REMESH')
-    mod.mode,mod.voxel_size='VOXEL',size
-    even=ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
-    made=even.to_mesh()
-    points=np.empty(len(made.vertices)*3); made.vertices.foreach_get('co',points)
-    edges=np.empty(len(made.edges)*2,int); made.edges.foreach_get('vertices',edges)
-    faces=[tuple(f.vertices) for f in made.polygons]
-    even.to_mesh_clear()
-    bpy.data.objects.remove(ob); bpy.data.meshes.remove(mesh)
-    return points.reshape(-1,3),faces,edges.reshape(-1,2)
-def _relax(values,edges,rounds,amount=.5):
-    """Average each vertex with its neighbors."""
-    n=len(values); flat=values.reshape(n,-1).copy(); a,b=edges.T
-    count=np.maximum(np.bincount(a,minlength=n)+np.bincount(b,minlength=n),1)
-    amount=np.broadcast_to(amount,n)
-    for _ in range(rounds):
-        for j in range(flat.shape[1]):
-            near=np.bincount(a,flat[b,j],n)+np.bincount(b,flat[a,j],n)
-            flat[:,j]+=amount*(near/count-flat[:,j])
-    return flat.reshape(values.shape)
 def _fold(points,pivot,angle):
     """Rotate each point around Y through the pivot by its own angle."""
     x,z=points[:,0]-pivot[0],points[:,2]-pivot[2]
@@ -177,7 +137,7 @@ def _garment(g,mat,body,limb,joint,spread,cover,near,tuck,rest,pads=()):
         k=len(shape.verts)
         shape.lathe(mat,(pivot.x,0,0),limb,28)
         shape.verts[k:]=[pivot+ry(-s*spread)@(v-pivot) for v in shape.verts[k:]]
-    points,faces,edges=_union(shape,.0095)
+    points,faces,edges=fused(shape.verts,shape.faces,.0095)
     held,parts=[],[]
     for (s,side),pivot in zip(SIDES,pivots):
         away=points-np.array(pivot); axis=np.array((s*sin(spread),0,-cos(spread)))
@@ -188,11 +148,11 @@ def _garment(g,mat,body,limb,joint,spread,cover,near,tuck,rest,pads=()):
         w=step(*cover,u-tuck*under)*(1-step(*near,q))*step(-.02,.05,s*points[:,0])
         held.append((s,side,pivot,u,w))
     seam=np.clip(sum(4*w*(1-w) for *_,w in held),0,1)
-    points=_relax(points,edges,3,.35)
-    points=_relax(points,edges,14,.55*seam)
+    points=relax(points,edges,3,.35)
+    points=relax(points,edges,14,.55*seam)
     base=rest(points); kept=1.
     for s,side,pivot,u,w in held:
-        w=np.clip(_relax(w,edges,14),0,1)
+        w=np.clip(relax(w,edges,14),0,1)
         w[w<.004]=0; w[w>.996]=1
         # Body, halfway bone, limb. Two small turns instead of one large turn, which could flip overhead.
         name,follow=('upper_arm',_sleeve_skin) if mat=='jacket' else ('thigh',_leg_skin)
@@ -348,8 +308,8 @@ def _hand(g,s,side):
             radii.append(r*(1.01-.18*i/22+.060*swell))
         shape.hose('skin',path,radii,14)
         shape.oval('skin',path[-1],radii[-1]*1.0,n=14)
-    points,faces,edges=_union(shape,.0029)
-    points=_relax(points,edges,4,.5)
+    points,faces,edges=fused(shape.verts,shape.faces,.0029)
+    points=relax(points,edges,4,.5)
     near=[]; along=[]
     for name,joints,r in chains:
         best=np.full(len(points),9.); t=np.zeros(len(points)); far=0.
@@ -366,7 +326,7 @@ def _hand(g,s,side):
     for i,(name,joints,r) in enumerate(chains):
         thumb=name=='thumb'
         w=(own==i)*step(*((-.004,.022) if thumb else (-.006,.009)),along[i])*(1-step(1.25,2.1,near[i]))
-        w=np.clip(_relax(w,edges,5),0,1); w[w<.01]=0
+        w=np.clip(relax(w,edges,5),0,1); w[w<.01]=0
         one=(joints[1]-joints[0]).length; two=one+(joints[2]-joints[1]).length
         b,c=step(one-.007,one+.007,along[i]),step(two-.006,two+.006,along[i])
         parts.append((w,{name+side:1-b,name+'b'+side:b*(1-c),name+'c'+side:b*c}))
@@ -462,7 +422,10 @@ def _helpers(rig):
     """Bones that carry only part of a joint's turn, which keeps shoulders, hips and wrists from wringing."""
     hidden=rig.data.collections.new('Helpers')
     hidden.is_visible=False
+    rig.pose.bones['eyes']['bend_axis']=[0,0,0]
     for s,k in SIDES:
+        for name,x in (('forearm',-1),('shin',1),*((d+part,-1) for d in DIGITS if d!='thumb' for part in ('','b','c'))):
+            rig.pose.bones[name+k]['bend_axis']=[x,0,0]  # For the pose test.
         for name in MIDDLE:
             for part in ('_half','_root'):
                 b=rig.pose.bones[name+part+k]
@@ -481,7 +444,7 @@ def _helpers(rig):
         aim=b.constraints.new('DAMPED_TRACK'); aim.target,aim.subtarget,aim.track_axis=rig,'hand'+k,'TRACK_Y'
         hidden.assign(b.bone)
 
-class Human:
+class Human(Keyed):
     def __init__(self,name='Mira',scene=None,palette=None):
         scene=scene or bpy.context.scene
         if scene!=bpy.context.scene: raise ValueError('Make the supplied scene active first.')
@@ -511,10 +474,9 @@ class Human:
         bpy.ops.object.mode_set(mode='OBJECT')
         rig.data.display_type='STICK'
         rig.show_in_front=False
-        self.rest={n:b.matrix_local.copy() for n,b in arm.bones.items()}
-        self.aim={n:m.to_3x3()@ry(pi) if n[:-2] in ROLLED else m.to_3x3() for n,m in self.rest.items()}
-        self.local_inv={n:m.inverted()@(self.rest[self.joints[n][0]] if self.joints[n][0] else Matrix.Identity(4))
-                         for n,m in self.rest.items()}
+        self._rest(rig,self.joints,('root','pelvis','upper_arm.L','upper_arm.R'))
+        for n in self.aim:
+            if n[:-2] in ROLLED: self.aim[n]=self.aim[n]@ry(pi)
         g=Surface()
         _head(g); _clothes(g)
         for sign,side in SIDES: _limbs(g,sign,side)
@@ -548,7 +510,7 @@ class Human:
         _helpers(rig)
         mod=obj.modifiers.new('Fitted costume','ARMATURE')
         mod.object=rig; mod.use_deform_preserve_volume=True
-        self.previous={}; self.clamps=[]
+        self.clamps=[]
         rig['Animation']='Whole-body IK baked to local bone transforms. Frames use meters and radians.'
         rig['Hands']='hand.L and hand.R start at the wrist and end at the knuckles.'
         rig['Feet']='foot.L and foot.R pivot at the ankle, 84 mm above the sole.'
@@ -640,39 +602,6 @@ class Human:
                     point=point+turned@(b-a)
         self._apply(frame,tr)
         return tr
-
-    def _apply(self,frame,tr):
-        world={}
-        for key,(point,rotation) in tr.items():
-            parent=self.joints[key][0]
-            world[key]=tf(point,rotation@self.aim[key])
-            local=world[parent].inverted()@world[key] if parent else world[key]
-            m=self.local_inv[key]@local
-            b=self.rig.pose.bones[key]
-            q=m.to_quaternion()
-            if key in self.previous and q.dot(self.previous[key])<0: q.negate()
-            self.previous[key]=q
-            b.rotation_mode='QUATERNION'; b.rotation_quaternion=q
-            if key in ('root','pelvis','upper_arm.L','upper_arm.R'): b.location=m.to_translation()
-            if key=='eyes': b.scale=m.to_scale()
-            if frame is not None:
-                b.keyframe_insert('rotation_quaternion',frame=frame,group=key)
-                if key in ('root','pelvis','upper_arm.L','upper_arm.R'): b.keyframe_insert('location',frame=frame,group=key)
-                if key=='eyes': b.keyframe_insert('scale',frame=frame,group=key)
-
-    def finish(self):
-        """Use linear interpolation for densely baked motion."""
-        ad=self.rig.animation_data
-        if ad and ad.action:
-            for layer in ad.action.layers:
-                for strip in layer.strips:
-                    bag=strip.channelbag(ad.action_slot)
-                    if bag:
-                        for fc in bag.fcurves:
-                            for pt in fc.keyframe_points: pt.interpolation='LINEAR'
-                            fc.update()
-        self.scene.frame_set(self.scene.frame_start)
-        return self
 
 def walk(start,end,u,steps=None,end_yaw=None):
     """Return pose kwargs for an alternating gait. Call per frame, u from 0 to 1."""
