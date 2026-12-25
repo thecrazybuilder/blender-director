@@ -26,6 +26,7 @@ These checks need Blender 5.2 or newer and do not render:
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/test_performance.py
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_checks.py
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_references.py
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_realistic.py
 python3 tests/blender_batch.py
 ```
 

@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.request
 
 API = "https://api.polyhaven.com/"
+HOSTS = {"api.polyhaven.com", "dl.polyhaven.org"}
 AGENT = "BlenderDirector/2.0"  # Poly Haven asks every app to identify itself.
 CREDIT = "Powered by Poly Haven, https://polyhaven.com. Assets are CC0, free for any use."
 KINDS = {"model": "models", "texture": "textures", "sky": "hdris"}
@@ -31,13 +32,20 @@ _catalog = {}
 
 # Outside Blender
 
-def _open(url):
-    request = urllib.request.Request(url, headers={"User-Agent": AGENT})
-    answer = urllib.request.urlopen(request, timeout=30)
-    host = urllib.parse.urlsplit(answer.geturl())
-    if host.scheme != "https" or not (host.hostname or "").endswith(".polyhaven.org") and host.hostname != "api.polyhaven.com":
-        answer.close()
+def _check_address(url):
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or parts.hostname not in HOSTS:
         raise ValueError("Poly Haven sent an unexpected download address")
+
+
+def _open(url):
+    _check_address(url)
+    answer = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=30)
+    try:
+        _check_address(answer.geturl())  # Also after a redirect.
+    except ValueError:
+        answer.close()
+        raise
     return answer
 
 
@@ -172,7 +180,10 @@ def add(film, asset, resolution="1k"):
         for name, record in chosen.items():
             target = fresh / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            _download(record, target)
+            try:
+                _download(record, target)
+            except OSError as error:
+                raise ValueError(f"The download stopped. Try again. {error}") from None
         (fresh / "asset.json").write_text(json.dumps(details, indent=2, ensure_ascii=False), encoding="utf-8")
         if place.exists():
             shutil.move(place, Path(temp) / "old")

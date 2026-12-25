@@ -66,7 +66,8 @@ If you also use another Blender connection, mention Blender Director by name.
 ## Features
 
 - **Characters:** a ready-made actor with walking, gestures, hand poses, expressions and lip sync, or custom creatures and machines.
-- **Looks:** cinematic, clay, cel, ink and neon styles, with lighting and camera tools.
+- **Looks:** cinematic, clay, cel, ink, neon and realistic styles, with lighting and camera tools.
+- **Real objects and places:** free scanned models, surfaces and skies for realistic sets. Powered by [Poly Haven](https://polyhaven.com).
 - **Motion checks:** measures foot slip, contact, timing and framing in the saved scene.
 - **References:** finds real movement to study on YouTube or in your own clips.
 - **Sound:** dialogue, effects and music, with level and timing checks.
