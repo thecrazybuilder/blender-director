@@ -67,7 +67,8 @@ def retarget(source, target, first, last, *, source_map=None, target_map=None,
     keys={}
     target.animation_data_create()
     target.animation_data.action=bpy.data.actions.new('Performance • '+source.name)
-    for bone in target.pose.bones:bone.matrix_basis=Matrix.Identity(4)
+    for bone in target.pose.bones:
+        if not bone.constraints:bone.matrix_basis=Matrix.Identity(4)  # Constrained helpers keep their setup.
     for f in range(first,last+1):
         sc.frame_set(f)
         data=sample()

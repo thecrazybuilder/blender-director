@@ -27,6 +27,7 @@ blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/te
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_checks.py
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_references.py
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_realistic.py
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_rigs.py
 python3 tests/blender_batch.py
 ```
 
