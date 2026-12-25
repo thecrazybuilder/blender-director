@@ -80,4 +80,4 @@ Run the saved scene audit at step 1. It compares displacement from the starting 
 
 ## Decide whether to keep it
 
-Review the timed passage muted in its edit, compare the most important moments with the study, then listen with the sound restored. Use [aligned playback](compare-clips.md) for local clips. Keep changes that serve the story and requested art style. Then [review](review.md) the revised action and the shots beside it.
+Review the timed passage muted in its edit, compare the most important moments with the study, then listen with the sound restored. Use [aligned playback](compare-clips.md) for local clips. Keep changes that serve the story and requested art style. Check adjacent shots and ask [independent reviewers](review.md) to verify the revised action.

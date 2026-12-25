@@ -16,4 +16,4 @@ Both anchors are seconds from the beginning of their own files. Lead and tail du
 
 Use local files and a new output name for each revision. The helper rejects out-of-range windows and incomplete output. If there is too little coverage, shorten the comparison or choose a different source. For longer actions, compare at another event to reveal timing drift.
 
-[Review the draft](review.md) on its own first, at speed and muted. Then watch the comparison. Check which part initiates the movement, where the weight goes, what responds late and how the action settles. Preserve timing differences that serve the brief. Recheck the revised draft in its own edit with the intended soundtrack. Keep reference footage out of the final film.
+Have [independent reviewers](review.md) assess the draft at speed with sound muted before showing them the comparison. Check which part initiates the movement, where the weight goes, what responds late and how the action settles. Preserve timing differences that serve the brief. Recheck the revised draft in its own edit with the intended soundtrack. Keep reference footage out of the final film.
