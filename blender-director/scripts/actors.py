@@ -311,6 +311,7 @@ def _refine(points,faces,*values):
 def _hand(g,s,side):
     """One continuous skin from hand.json. Knuckles bend inside the palm, above the web, as in a real hand."""
     points=np.array(HAND['points'])/10000.; faces=HAND['faces']; names=list(DIGITS)
+    points[:,:2]*=1+.17*step(-.050,-.008,points[:,2])[:,None]  # A sturdier wrist fills the cuff.
     owns=np.zeros((len(points),len(names)))
     for f,digit in zip(faces,HAND['digits']):
         if digit>=0: owns[list(f),digit]=1
@@ -454,7 +455,7 @@ def _limbs(g,s,side):
         g.lathe('lining',(x,0,0),[(h,r,r+.003),(h+.015,r+.001,r+.004)],weights=_rows(_sleeve_skin(1.365-np.array((h,h+.015)),side)))
     g.use('forearm_twist'+side)
     g.lathe('rib',(x,0,0),[(.850,.029,.025),(.834,.030,.026),(.828,.033,.029),(.829,.038,.034),(.836,.041,.037),(.854,.043,.040),(.869,.049,.048)])
-    g.lathe('lining',(x,0,0),[(.840,.0415,.0378),(.841,.0428,.0393),(.847,.0435,.0400),(.848,.0422,.0388)])
+    g.lathe('lining',(x,0,0),[(.851,.028,.024),(.8505,.039,.035),(.840,.0415,.0378),(.841,.0428,.0393),(.847,.0435,.0400),(.848,.0422,.0388),(.8515,.039,.035),(.852,.028,.024)])
     _hand(g,s,side)
 
 SIDES=((1,'.L'),(-1,'.R'))
@@ -466,7 +467,7 @@ DIGITS={'digit0':([(.0271,.0052,-.0827),(.0315,.0008,-.1223),(.0332,-.0035,-.147
         'digit3':([(-.0295,.0051,-.0774),(-.0344,.0027,-.1089),(-.0355,-.0001,-.1284),(-.0363,-.0019,-.1470)],.0090),
         'thumb':([(.0200,-.0070,-.0240),(.0442,-.0161,-.0456),(.0578,-.0256,-.0738),(.0710,-.0326,-.0962)],.0154)}
 # Directions of the thumb's three parts beside a relaxed hand, then across a closed fist.
-RESTING,THUMB=((.52,-.42,-.74),(.28,-.34,-.90),(.12,-.34,-.93)),((.30,-.62,-.72),(-.30,-.72,-.62),(-.95,-.12,-.30))
+RESTING,THUMB=((.42,-.28,-.86),(.20,-.17,-.96),(.02,-.07,-1.)),((.30,-.62,-.72),(-.30,-.72,-.62),(-.95,-.12,-.30))
 SPLAY={name:atan2(j[1][0]-j[0][0],j[0][2]-j[1][2]) for name,(j,r) in DIGITS.items()}
 def _skeleton():
     bones={}
@@ -718,7 +719,11 @@ def walk(start,end,u,steps=None,end_yaw=None):
     t=clamp(u)*n
     k=min(int(t),n-1); phase=t-k
     weight=sin(pi*phase)
-    def on_path(x): return start+delta*clamp(x/(n-1))
+    # Steps shorten into a turn, so the last ones land under the hips.
+    power=max(3,n-1); short=clamp(power*(1-delta.length/(n-1)/.42),0.,.55*clamp(abs(turn)/1.1))/power
+    def on_path(x):
+        v=clamp(x/(n-1))
+        return start+delta*((v-short*v**power)/(1-short))
     def placement(i,s):
         angle=yaw+turn*(1. if i>=n-2 else .4 if i==n-3 and i>=0 else 0.)
         return on_path(i+1)+rz(angle)@(X*(s*.112)),angle+s*.087
@@ -737,7 +742,7 @@ def walk(start,end,u,steps=None,end_yaw=None):
         droop=(.12+.80*push(k))*ease(phase/.30)*(1-ease((phase-.26)/.42)) if moving else 0.
         lift=.196*sin(droop)-.073*(1-cos(droop))+.026*weight**1.3 if moving else 0.
         # A turning step swings around the standing foot, which then turns with the hips.
-        around=rz(lerp(az,bz,f))@X*(s*.055*abs(bz-az)*weight) if moving else V((0,0,0))
+        around=rz(lerp(az,bz,f))@X*(s*.040*abs(bz-az)*weight) if moving else V((0,0,0))
         soles.append(lerp(a,b,f)+Z*lift+around)
         angle.append(lerp(az,bz,ease((phase-.15)/.85)) if moving else bz)
         toe.append(droop)
@@ -747,6 +752,7 @@ def walk(start,end,u,steps=None,end_yaw=None):
     along=t-.5
     if t<1: along=.5*t*t
     if t>n-1: along=(n-1)-.5*(n-t)**2
+    if t>n-2: along+=.25*clamp(abs(turn)/1.1)*sin(pi*(t-n+2)/2)**2  # Weight moves over the turned foot first.
     fade=ease(t)*ease(n-t)
     travel_yaw=yaw+turn*ease((t-(n-2.25))/2.25)
     sway=-.035*sin(pi*t)
@@ -817,10 +823,10 @@ def demo(scene):
         p=walk((-1.40,.61,0),(.095,-.17,0),u,steps=6,end_yaw=.04)
         stop=ease((t-2.12)/.64)
         action=ease((t-2.20)/.57)*(1-ease((t-3.92)/.62))
-        p['hips']+=V((-.036*stop,.012*stop,.010*stop+.004*sin(4*t)))
+        p['hips']+=V((-.030*stop,.012*stop,.016*stop+.003*sin(4*t)))
         p['twist']-=action*.090
         p['tilt']-=action*.080
-        p['right_hand']+=V((-.06*stop,-.035*stop,.013*sin(4*t)*stop))
+        p['right_hand']+=V((-.015*stop,-.020*stop,.008*sin(4*t)*stop))
         p=wave(p,'left',action,(t-2.77)*1.58,size=1-.45*ease((t-3.0)/.9))
         # The arm drops close to the body, swings a little past the hip and settles.
         falling=ease((t-3.9)/.2)
