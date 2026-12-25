@@ -26,7 +26,7 @@ def build(scene, shot, film):
     lead=actors.Human('Mae',scene,palette=film['continuity'].get('palette'))
     for f in range(scene.frame_start,scene.frame_end+1):
         t=(shot['offset'] + f - scene.frame_start)/film['fps']
-        pose=actors.walk((-1,.4,0),(.15,-.1,0),min(1,t/2.6),steps=5,end_yaw=0)
+        pose=actors.walk((-1.25,.45,0),(.15,-.1,0),min(1,t/2.6),steps=5,end_yaw=0)
         pose['look']=(.3,-4,1.65)
         lead.pose(f,**pose)
     lead.finish()

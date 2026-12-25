@@ -87,4 +87,4 @@ If you also use another Blender connection, mention Blender Director by name.
 
 ## License
 
-[MIT](LICENSE). Films you make are yours.
+[MIT](LICENSE). Films you make are yours. The built-in character's hands are based on a model by Julien Kaspar of [Blender Studio](https://studio.blender.org), shared under CC0.

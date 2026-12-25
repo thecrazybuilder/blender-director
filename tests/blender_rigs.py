@@ -6,6 +6,7 @@ from pathlib import Path
 import bpy
 import numpy as np
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 if not bpy.app.background:
     raise RuntimeError("Only run this in a separate background process")
@@ -36,7 +37,7 @@ def skin():
     assert min(total) > .97 and max(total) < 1.03, (min(total), max(total))
     used = {names[g.group] for v in actor.body.data.vertices for g in v.groups}
     for side in (".L", ".R"):
-        assert {n+side for n in ("clavicle", "upper_arm_half", "upper_arm_root", "forearm_twist", "thigh_root", "thumbc", "digit3c")} <= used
+        assert {n+side for n in ("clavicle", "upper_arm_half", "upper_arm_root", "forearm_twist", "thigh_root", "thumbc", "digit3c", "toe")} <= used
 
 
 def sweep():
@@ -113,6 +114,82 @@ def takeover():
     assert np.linalg.norm(one-two, axis=1)[keep].max() < .035, np.linalg.norm(one-two, axis=1)[keep].max()
 
 
-for check in (skin, sweep, bends, takeover):
+def hands():
+    """A resting hand curls more toward the little finger. A fist brings the fingertips back to the palm."""
+    actor = actors.Human("A", fresh())
+    def turn(name):
+        return actor.rig.pose.bones[name+".L"].matrix_basis.to_quaternion().angle
+    actor.pose(None, curl=(.5, .5))
+    resting = [turn(f"digit{i}b") for i in range(4)]
+    assert resting == sorted(resting) and resting[3] > 1.5*resting[0], resting
+    actor.pose(None, curl=(1, 1))
+    bpy.context.view_layer.update()
+    bones = actor.rig.pose.bones
+    for i in range(4):
+        tip = bones["hand.L"].matrix.inverted() @ bones[f"digit{i}c.L"].tail
+        knuckle = bones["hand.L"].matrix.inverted() @ bones[f"digit{i}.L"].head
+        assert (tip-knuckle).length < .040, (i, (tip-knuckle).length)
+
+
+def feet():
+    """The heel lands first, the toes leave last, and whatever touches the floor stays where it is."""
+    actor = actors.Human("A", fresh())
+    actor.rig.data.pose_position = "REST"
+    rest = points(actor.body)
+    actor.rig.data.pose_position = "POSE"
+    parts = {(s, part): np.flatnonzero((rest[:, 2] < .003) & (s*rest[:, 0] > 0) & where) for s in (1, -1)
+             for part, where in (("heel", rest[:, 1] > .045), ("toe", (rest[:, 1] < -.132) & (rest[:, 1] > -.145)))}
+    for steps, distance in ((6, 1.6), (5, 1.64)):
+        frames = []
+        for f in range(12*steps+1):
+            actor.pose(None, **actors.walk((0, distance/2, 0), (0, -distance/2, 0), f/(12*steps), steps=steps))
+            frames.append(points(actor.body))
+        assert not actor.clamps, actor.clamps[:3]
+        assert min(p[:, 2].min() for p in frames) > -.003, "The shoes sink into the floor"
+        for (s, part), ids in parts.items():
+            path = np.array([p[ids].mean(0) for p in frames])
+            down = path[:, 2] < rest[ids, 2].mean()+.0015
+            slide = np.linalg.norm(np.diff(path[:, :2], axis=0), axis=1)[down[1:] & down[:-1]]
+            assert len(slide) > 12 and slide.max() < .001, (s, part, len(slide), slide.max())
+        lift = [np.array([p[parts[1, part], 2].mean() for p in frames])[24:48] for part in ("heel", "toe")]
+        assert max(lift[0]) > .05 and max(lift[1]) > .05, [max(x) for x in lift]
+
+
+def waving():
+    """The fingertips swing wider than the wrist, on the same side of the elbow."""
+    actor = actors.Human("A", fresh())
+    wrist, tip = [], []
+    for phase in np.linspace(0, 1, 13):
+        actor.pose(None, **actors.wave({}, "left", 1, phase))
+        bpy.context.view_layer.update()
+        wrist.append(actor.rig.pose.bones["hand.L"].head.x)
+        tip.append(actor.rig.pose.bones["digit1c.L"].tail.x)
+    assert np.ptp(tip) > 1.25*np.ptp(wrist), (np.ptp(tip), np.ptp(wrist))
+    assert np.corrcoef(wrist, tip)[0, 1] > .6
+
+
+def clear():
+    """Nothing passes through anything else while the actor walks, turns, waves and settles."""
+    actor = actors.demo(fresh())
+    assert not actor.clamps, actor.clamps[:3]
+    names = {g.index: g.name for g in actor.body.vertex_groups}
+    def part(bones):
+        ids = {v.index for v in actor.body.data.vertices if any(g.weight > .5 and names[g.group] in bones for g in v.groups)}
+        return [tuple(p.vertices) for p in actor.body.data.polygons if all(i in ids for i in p.vertices)]
+    fingers = [d+p for d in actors.DIGITS for p in ("", "b", "c")]
+    group = {}
+    for s in (".L", ".R"):
+        for name, bones in dict(foot=("foot", "toe"), leg=("shin",), hand=("hand", *fingers), hip=("thigh", "thigh_root")).items():
+            group[name+s] = part({b+s for b in bones} | ({"pelvis"} if name == "hip" else set()))
+    pairs = [("foot.L", "foot.R"), ("leg.L", "leg.R"), ("foot.L", "leg.R"), ("foot.R", "leg.L"), ("hand.L", "hip.L"), ("hand.R", "hip.R")]
+    for f in range(1, 121, 2):
+        bpy.context.scene.frame_set(f)
+        now = [Vector(p) for p in points(actor.body)]
+        tree = {name: BVHTree.FromPolygons(now, faces) for name, faces in group.items()}
+        for a, b in pairs:
+            assert not tree[a].overlap(tree[b]), (f, a, b)
+
+
+for check in (skin, sweep, bends, hands, feet, waving, clear, takeover):
     check()
     print("Passed", check.__name__)
