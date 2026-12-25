@@ -1,10 +1,13 @@
 """Build films shot by shot in a persistent workspace and resume after an interruption."""
 import argparse
+from contextlib import contextmanager
 import datetime as dt
 import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import time
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -161,6 +164,44 @@ def run(args, root):
         raise
 
 
+def claim(lock, patience):
+    """Take a film's lock. A status check holds it for an instant and a render until it ends, so retry briefly."""
+    deadline = time.monotonic()+patience
+    while True:
+        try:
+            return lock_output(lock)
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(.02)
+
+
+@contextmanager
+def awake():
+    """Keep a Mac or Windows computer from sleeping by itself. The screen may still turn off.
+
+    Both systems drop the request when this process ends, even after a crash. A failure here never stops a render."""
+    helper = windows = None
+    try:
+        if sys.platform == "darwin":
+            helper = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())], stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif sys.platform == "win32":
+            import ctypes
+            windows = ctypes.windll.kernel32.SetThreadExecutionState
+            windows(0x80000001)  # Continuous, system required.
+    except OSError as error:
+        print(f"Could not keep the computer awake: {error}", flush=True)
+    try:
+        yield
+    finally:
+        if helper:
+            helper.terminate()
+            helper.wait()
+        if windows:
+            windows(0x80000000)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("project", type=d.project)
@@ -182,7 +223,7 @@ def main():
         cli.error("Expected a film project containing film.json")
     with (root / ".director.lock").open("a") as lock:
         try:
-            lock_output(lock)
+            claim(lock, 2)
         except OSError:
             cli.error("Another production is active in this folder")
         # Lets another process find the lock holder. Only meaningful while the lock is held.
@@ -190,7 +231,8 @@ def main():
         holder.parent.mkdir(exist_ok=True)
         d.save(holder, {"pid": os.getpid()})
         try:
-            run(args, root)
+            with awake():
+                run(args, root)
         finally:
             holder.unlink(missing_ok=True)
 

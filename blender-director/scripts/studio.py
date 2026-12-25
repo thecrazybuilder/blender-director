@@ -13,7 +13,7 @@ import sys
 import time
 
 import director
-from preview import lock_output
+from job import claim
 
 HERE = Path(__file__).resolve().parent
 TEXT = {".py", ".json", ".md", ".txt"}
@@ -128,7 +128,7 @@ def _running(film):
         return False
     with lock.open("a") as handle:
         try:
-            lock_output(handle)
+            claim(handle, .2)
             return False
         except OSError:
             return True

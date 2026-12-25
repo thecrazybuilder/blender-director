@@ -50,7 +50,7 @@ The scene starts empty at frame 1 with the right length, size and frame rate. Th
 
 ## Limits
 
-- Finished shots are kept when a render stops or the chat closes. Call `start_render` with the same mode to resume. The computer must stay awake.
+- Finished shots are kept when a render stops or the chat closes. Call `start_render` with the same mode to resume. A Mac or Windows computer stays awake by itself during a render, but a closed laptop can still sleep. On Linux, ask the user to turn off automatic sleep.
 - Editing one shot's fields or length rebuilds only that shot, unless other shots' code uses `shot["offset"]`. Changing `stage.py` rebuilds every shot that uses it. For long films give shots separate `script` files.
 - `write_project_file` handles text files only. `add_asset` downloads models, surfaces and skies from Poly Haven. Ask the user to copy any other pictures, voices and music into the film folder, then list them in `assets`, `audio`, `mix` or `score`.
 - Landmark tracking, side-by-side comparison and sound balancing are command-line tools. They need an AI with shell access.
