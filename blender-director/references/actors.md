@@ -2,7 +2,7 @@
 
 Import `actors` from the skill’s scripts directory inside Blender. Use the active scene. `actors.demo(bpy.context.scene)` adds Mira, who walks, turns toward camera and waves, and sets frames 1–120 at 24 fps. Add the ground, set, lights and camera separately. A good first camera looks at (0, 0, 1) from the negative Y side and shows 2.35 m vertically.
 
-`actors.Human(name, scene, palette=None)` creates one original stylized performer with a bun, earrings, embroidered jacket, trousers and sneakers. The armature is `actor.rig`. Its skinned mesh is `actor.body`. The jacket, trousers and hands are continuous skins that bend smoothly at every joint. The arms and legs use two-bone inverse kinematics during authoring. The saved file contains editable bone keys and plays without Python. A few hidden helper bones follow the others through constraints and need no keys. Use a different model if the brief requires a different character design or realistic anatomy.
+`actors.Human(name, scene, palette=None)` creates one original stylized performer with a bun, earrings, embroidered jacket, trousers and sneakers. The armature is `actor.rig`. Its skinned mesh is `actor.body`. The jacket, trousers and hands are continuous skins that bend smoothly at every joint. The arms and legs use two-bone inverse kinematics during authoring. The saved file contains editable bone keys and plays without Python. A few hidden helper bones follow the others through constraints and need no keys. For a different character, model it and [give it its own skeleton](rigging.md).
 
 ## Block a new performance
 

@@ -101,6 +101,40 @@ def walks():
                 assert max((home[n][0]-last[n][0]).length for n in home) < .01, (gait, end, "did not settle")
 
 
+def guide():
+    """The code in the rigging guide runs as written, and directions mean what it says."""
+    text = (ROOT/"blender-director/references/rigging.md").read_text(encoding="utf-8")
+    blocks = [part.split("```")[0] for part in text.split("```python\n")[1:]]
+    stage, creature = ({"rigs": rigs} for _ in range(2))
+    exec(blocks[0], stage)
+    scene = fresh()
+    scene.frame_end = 48
+    stage["build"](scene, {"style": "clay"}, {})
+    assert scene.camera and len([o for o in scene.objects if o.type == "ARMATURE"]) == 1
+    exec(blocks[1], creature)
+    plan = creature["plan"]
+    assert plan.chains["trunk"] == ["trunk1", "trunk2", "trunk3"]
+    rig = rigs.Rig("Creature", fresh(), plan)
+    goal = Vector((.25, -.4, .45))
+    tr = rig.pose(1, turn={"head": (30, 0, 0)}, reach={"claw.L": goal}, curve={"trunk": (-60, 0, 0)})
+    assert (tr["claw.L hand"][0]-goal).length < 1e-4 and not rig.misses
+    ahead = Vector((0, -1, 0))
+    assert (tr["head"][1] @ ahead).z < -.4                                      # Down.
+    assert (rig.pose(2, turn={"head": (0, 0, 30)})["head"][1] @ ahead).x > .4   # Its left.
+    assert (rig.pose(3, turn={"head": (0, 30, 0)})["head"][1] @ rigs.Z).x > .4  # Leans to its left.
+    rig.finish()
+    for wrong in (dict(turn={"hed": (0, 0, 0)}), dict(reach={"trunk": goal}), dict(curve={"tail": (0, 0, 0)})):
+        try:
+            rig.pose(1, **wrong)
+        except ValueError as error:
+            assert "Use:" in str(error)
+        else:
+            raise AssertionError(wrong)
+    import motion
+    roles = motion.bones(rigs.Rig("Person", fresh(), rigs.person()).rig)
+    assert {"pelvis", "head", "thigh.L", "shin.R", "foot.L", "upper_arm.R", "forearm.L", "hand.R"} <= set(roles), roles
+
+
 def catches():
     """Break a good rig in each way the pose test should notice."""
     def build(harm=None):
@@ -135,6 +169,6 @@ def catches():
 
 
 if __name__ == "__main__":
-    for test in (binds, walks, catches):
+    for test in (binds, walks, guide, catches):
         test()
         print("Passed", test.__name__, flush=True)

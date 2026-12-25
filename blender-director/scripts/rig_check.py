@@ -304,7 +304,7 @@ def evaluate(blend, rig, out, temp):
         sheet[y*TILE:(y+1)*TILE, x*TILE:(x+1)*TILE] = pixels
     final = bpy.data.images.new("Sheet", TILE*4, TILE*2)
     final.pixels.foreach_set(sheet.ravel())
-    final.filepath_raw, final.file_format = out, "PNG"
+    final.filepath_raw, final.file_format = out, "JPEG" if out.endswith(".jpg") else "PNG"
     final.save()
     for r in results:
         r.pop("axis")

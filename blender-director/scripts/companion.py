@@ -6,7 +6,7 @@ Read-only by default. --produce adds tools that write stage code and render it, 
 this computer. --config prints an entry to paste into an MCP client and exits.
 Speaks the current stateless protocol and the earlier initialize handshake. Standard library only.
 """
-import base64, json, math, sys, os, shutil, subprocess, threading
+import base64, json, math, sys, os, shutil, subprocess, tempfile, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.dont_write_bytecode=True
@@ -14,7 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 if sys.platform=='darwin':
     # Desktop launches sometimes omit Homebrew. Prefer explicitly configured tools.
     os.environ['PATH']=os.pathsep.join([os.environ.get('PATH',os.defpath),'/opt/homebrew/bin','/usr/local/bin'])
-import director, audit, review, find_refs, studio, polyhaven
+import director, audit, review, rig_check, find_refs, studio, polyhaven
 FLAGS={a for a in sys.argv[1:] if a.startswith('--')}
 PLACES=[a for a in sys.argv[1:] if not a.startswith('--')]
 if FLAGS-{'--produce','--config'} or len(PLACES)>1:raise SystemExit(__doc__)
@@ -55,6 +55,8 @@ tool('film_timeline','Read a Blender Director film.json. Return sequence names, 
     {'path':path_arg,'offset':integer,'limit':integer},['path'])
 tool('inspect_animation','Inspect a trusted saved Blender shot. Optional checks include reference travel and timing, motion of named landmarks, plant, contact, overlap, in_frame, screen_contact, framing and tangency for characters or objects.',
     {'path':path_arg,'first':integer,'last':integer,'step':integer,'rules':{'type':'object'}},['path'])
+tool('check_rig','Test the skeleton of a character in a trusted saved Blender shot. Bends every joint to a hard pose, reports skin that stretches, pinches, follows the wrong bone or comes apart, and returns pictures of the hardest poses. Use it on every new character before animating.',
+    {'path':path_arg,'rig':{'type':'string','description':'Skeleton name. The most detailed character by default'}},['path'])
 tool('review_frames','View numbered frames from a local rendered animation as a single contact sheet. Use a frame list in playback order. Default first label 1.',
     {'path':path_arg,'frames':{'type':'array','items':integer},'start':integer,'columns':integer,'width':integer},['path','frames'])
 tool('video_info','Check picture dimensions, duration, frame rate, frame count and sound streams on a local rendered film.',
@@ -176,6 +178,12 @@ def call(name,a):
     elif name=='inspect_animation':
         p=file(a,['.blend'])
         answer=audit.inspect(p,a.get('first'),a.get('last'),a.get('rules'),a.get('step',1),timeout=100)
+    elif name=='check_rig':
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)/'poses.jpg'
+            answer=rig_check.inspect(file(a,['.blend']),out,a.get('rig'),timeout=100)
+            picture={'type':'image','mimeType':'image/jpeg','data':base64.b64encode(out.read_bytes()).decode()}
+        return [{'type':'text','text':json.dumps(answer,allow_nan=False,ensure_ascii=False)},picture]
     else:
         p=file(a,['.mov','.mp4','.mkv','.m4v','.webm','.ogv','.gif'])
         if name=='review_frames':

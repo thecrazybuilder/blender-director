@@ -465,6 +465,9 @@ class Rig(Keyed):
             upper, lower, end = limb["bones"]
             a, b, c = self.joints[upper][1], self.joints[lower][1], self.joints[end][1]
             rig.pose.bones[lower]["bend_axis"] = list((c-a).cross(limb["bend"]).normalized())
+        feet = [self.joints[s["bones"][2]][1].z for s in plan.limbs.values() if s["planted"]]
+        if feet:
+            rig["Sole height"] = feet[0]  # Lets the motion check measure foot slip.
         self.parts = []
         if parts:
             self.bind(parts, hard)
