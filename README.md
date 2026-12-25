@@ -14,21 +14,21 @@ Blender Director connects the AI app you already use to Blender. The AI plans th
 
 **Using Claude Desktop or another app?**
 
-1. Run one command in a terminal to install Blender, FFmpeg and uv.
+1. Install [Blender](https://www.blender.org/download/) and [uv](https://docs.astral.sh/uv/getting-started/installation/), which downloads the server. Or run one command in a terminal.
 
    Mac, with [Homebrew](https://brew.sh):
 
    ```sh
-   brew install ffmpeg uv && brew install --cask blender
+   brew install uv && brew install --cask blender
    ```
 
    Windows:
 
    ```sh
-   winget install BlenderFoundation.Blender Gyan.FFmpeg astral-sh.uv
+   winget install BlenderFoundation.Blender astral-sh.uv
    ```
 
-   [Linux and manual downloads](docs/setup.md#install-the-programs)
+   [Linux](docs/setup.md#install-the-programs)
 
 2. Add this to the app's MCP settings, then restart the app:
 
@@ -65,8 +65,10 @@ If you also use another Blender connection, mention Blender Director by name.
 
 ## Features
 
-- **Characters:** a ready-made actor with walking, gestures, hand poses, expressions and lip sync, or custom creatures and machines.
-- **Looks:** cinematic, clay, cel, ink and neon styles, with lighting and camera tools.
+- **Characters:** a ready-made actor with walking, gestures, hand poses, expressions and lip sync.
+- **Rigging:** gives any person, animal or creature a skeleton that bends smoothly and walks with planted feet, then tests every joint.
+- **Looks:** cinematic, clay, cel, ink, neon and realistic styles, with lighting and camera tools.
+- **Real objects and places:** free scanned models, surfaces and skies for realistic sets. Powered by [Poly Haven](https://polyhaven.com).
 - **Motion checks:** measures foot slip, contact, timing and framing in the saved scene.
 - **References:** finds real movement to study on YouTube or in your own clips.
 - **Sound:** dialogue, effects and music, with level and timing checks.

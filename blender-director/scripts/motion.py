@@ -17,7 +17,8 @@ def bones(rig, overrides=None):
                          ('hand',['hand','wrist']),('thigh',['upleg','upperleg','thigh']),
                          ('shin',['leg','lowerleg','shin','calf']),('foot',['foot','ankle']),
                          ('toe',['toebase','toe']),('shoulder',['shoulder','clavicle'])]:
-            aliases[key+'.'+s]=[key+'.'+s]+[a+b for alt in alts for a,b in [(side,alt),(s,alt),(alt,s),(alt,side)]]
+            made={'upper_arm':'arm.%s upper','forearm':'arm.%s lower','hand':'arm.%s hand','thigh':'leg.%s thigh','shin':'leg.%s shin','foot':'leg.%s foot'}.get(key)
+            aliases[key+'.'+s]=[key+'.'+s]+([made%s] if made else [])+[a+b for alt in alts for a,b in [(side,alt),(s,alt),(alt,s),(alt,side)]]
     index={norm(b.name):b.name for b in rig.data.bones}
     found={}
     for key,choices in aliases.items():
@@ -67,7 +68,8 @@ def retarget(source, target, first, last, *, source_map=None, target_map=None,
     keys={}
     target.animation_data_create()
     target.animation_data.action=bpy.data.actions.new('Performance • '+source.name)
-    for bone in target.pose.bones:bone.matrix_basis=Matrix.Identity(4)
+    for bone in target.pose.bones:
+        if not bone.constraints:bone.matrix_basis=Matrix.Identity(4)  # Constrained helpers keep their setup.
     for f in range(first,last+1):
         sc.frame_set(f)
         data=sample()

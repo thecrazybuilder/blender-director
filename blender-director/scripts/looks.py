@@ -3,7 +3,7 @@ from math import cos, radians, sin, isfinite
 import bpy
 from mathutils import Matrix, Vector
 
-STYLES = ('cinematic', 'cel', 'clay', 'ink', 'neon')
+STYLES = ('cinematic', 'cel', 'clay', 'ink', 'neon', 'realistic')
 # Sky horizon, high sky, and area lights (position, watts, color, diameter).
 _RIGS = {
     'cinematic': ((.105,.154,.22), (.018,.038,.083), (
@@ -27,6 +27,10 @@ _RIGS = {
         ((1.2,-3,1.9), 95, (.82,.61,1), 2.5),
         ((2,1.7,1.1), 560, (1,.012,.29), 2),
         ((-1.5,2,2.4), 390, (.04,.32,1), 1.6))),
+    'realistic': ((.23,.26,.30), (.09,.13,.20), (
+        ((-3.2,-2.2,4.2), 720, (1,.90,.78), .8),
+        ((3,-2,1.6), 45, (.72,.85,1), 3.5),
+        ((1.8,2.8,2.6), 210, (.86,.93,1), 1.4))),
 }
 _TAG = '_anim_look_'
 # Share of the visible sky that also lights the scene. A full-strength pale sky washes out clay.
@@ -49,7 +53,7 @@ def _ramp(tree, x, y, source, entries, interp='CONSTANT'):
     tree.links.new(source, n.inputs[0])
     return n.outputs[0]
 
-def _world(scene, style):
+def _world(scene, style, sky=None, turn=0., strength=1.):
     w = bpy.data.worlds.new(style.title()+' • Sky')
     w[_TAG+'sky'] = True
     if not w.node_tree:
@@ -57,6 +61,20 @@ def _world(scene, style):
     tree = w.node_tree
     tree.nodes.clear()
     coord = _node(tree,'TexCoord',-950,0)
+    if sky:
+        spin = _node(tree,'Mapping',-745,0)
+        spin.inputs['Rotation'].default_value[2] = radians(turn)
+        photo = _node(tree,'TexEnvironment',-545,0)
+        photo.image = bpy.data.images.load(str(sky),check_existing=True)
+        bg = _node(tree,'Background',0,0)
+        bg.inputs['Strength'].default_value = strength
+        out = _node(tree,'OutputWorld',235,0)
+        tree.links.new(coord.outputs['Generated'],spin.inputs[0])
+        tree.links.new(spin.outputs[0],photo.inputs[0])
+        tree.links.new(photo.outputs[0],bg.inputs['Color'])
+        tree.links.new(bg.outputs[0],out.inputs['Surface'])
+        scene.world = w
+        return
     split = _node(tree,'SeparateXYZ',-745,0)
     remap = _node(tree,'MapRange',-545,0)
     remap.inputs[1].default_value = -.55
@@ -231,7 +249,7 @@ def _clay(tree, p, scale):
     link(normal,p.inputs['Normal'])
 
 def _variant(original, style, scale):
-    if style in ('cinematic','neon') or original.get('keep_look') or not original.node_tree:
+    if style in ('cinematic','neon','realistic') or original.get('keep_look') or not original.node_tree:
         return original
     tree = original.node_tree
     out = next((n for n in tree.nodes if n.type=='OUTPUT_MATERIAL' and n.is_active_output),None)
@@ -296,12 +314,155 @@ def restore(scene):
     for k in ('view_transform','look','exposure','gamma'):
         setattr(scene.view_settings,k,scene[_TAG+k])
         del scene[_TAG+k]
+    if _TAG+'film' in scene:
+        old = scene.compositing_node_group
+        scene.compositing_node_group = scene[_TAG+'film'] or None
+        del scene[_TAG+'film']
+        if old and old.get(_TAG+'lens') and not old.users:
+            bpy.data.node_groups.remove(old)
+        scene.eevee.use_raytracing, scene.render.use_motion_blur = map(bool, scene[_TAG+'real'])
+        scene.eevee.taa_render_samples = scene[_TAG+'samples']
+        del scene[_TAG+'real'], scene[_TAG+'samples']
     if _TAG+'rays' in scene:
         scene.eevee.shadow_ray_count = scene[_TAG+'rays']
         del scene[_TAG+'rays']
 
-def apply(scene, style, target=(0,0,1), scale=1.0, *, light_stops=None, light_angle=0.):
-    """Install a look on a new or working scene. Reapply to switch. Returns area lights."""
+def lens(scene, *, distortion=.018, fringe=.006, glow=.12, vignette=.32, noise=.05):
+    """Real-camera flaws, added after rendering: bent edges, color fringes, glow, dark corners and film noise.
+    The realistic look installs this. Call again to adjust. Zero turns an effect off."""
+    amounts = (distortion,fringe,glow,vignette,noise)
+    if not all(isfinite(a) and 0 <= a <= 1 for a in amounts):
+        raise ValueError('Use lens amounts from 0 to 1')
+    old = scene.compositing_node_group
+    tree = bpy.data.node_groups.new('Camera lens','CompositorNodeTree')
+    tree[_TAG+'lens'] = True
+    tree.interface.new_socket('Image',in_out='OUTPUT',socket_type='NodeSocketColor')
+    def node(kind, x, y, label=''):
+        n = tree.nodes.new(kind)
+        n.location, n.label = (x,y), label
+        return n
+    def math(op, a, b, x, y, c=None, vector=False):
+        n = node('ShaderNodeVectorMath' if vector else 'ShaderNodeMath',x,y)
+        n.operation = op
+        for i, value in enumerate(v for v in (a,b,c) if v is not None):
+            if isinstance(value,bpy.types.NodeSocket):
+                tree.links.new(value,n.inputs[i])
+            else:
+                n.inputs[i].default_value = value
+        return next(o for o in n.outputs if o.enabled)
+    image = node('CompositorNodeRLayers',-1400,0).outputs['Image']
+    if glow:
+        n = node('CompositorNodeGlare',-1150,0,'Glow')
+        n.inputs['Type'].default_value = 'Bloom'
+        n.inputs['Strength'].default_value, n.inputs['Threshold'].default_value = glow, 1.
+        tree.links.new(image,n.inputs['Image'])
+        image = n.outputs['Image']
+    if distortion or fringe:
+        n = node('CompositorNodeLensdist',-900,0,'Bent edges')
+        n.inputs['Distortion'].default_value, n.inputs['Dispersion'].default_value = distortion, fringe
+        n.inputs['Fit'].default_value = True
+        tree.links.new(image,n.inputs['Image'])
+        image = n.outputs['Image']
+    where = node('CompositorNodeImageCoordinates',-900,-400)
+    tree.links.new(image,where.inputs['Image'])
+    if vignette:
+        middle = math('SUBTRACT',where.outputs['Normalized'],(.5,.5,.5),-700,-250,vector=True)
+        far = node('ShaderNodeSeparateXYZ',-520,-250)
+        tree.links.new(middle,far.inputs[0])
+        radius = math('ADD',math('MULTIPLY',far.outputs[0],far.outputs[0],-340,-200),
+                      math('MULTIPLY',far.outputs[1],far.outputs[1],-340,-350),-160,-250)
+        shade = math('SUBTRACT',1.,math('MULTIPLY',radius,2*vignette,0,-250),160,-250)
+        image = math('MULTIPLY',image,shade,340,0,vector=True)
+    if noise:
+        clock = node('CompositorNodeSceneTime',-900,-650)
+        grain = node('ShaderNodeTexWhiteNoise',-700,-600,'Film noise')
+        grain.noise_dimensions = '4D'
+        tree.links.new(where.outputs['Pixel'],grain.inputs['Vector'])
+        tree.links.new(clock.outputs['Frame'],grain.inputs['W'])
+        speck = math('SUBTRACT',grain.outputs['Value'],.5,-500,-600)
+        # Noise follows brightness, with a little left in the shadows.
+        lit = math('MULTIPLY',image,math('MULTIPLY_ADD',speck,2.4*noise,-300,-600,1.),520,0,vector=True)
+        image = math('ADD',lit,math('MULTIPLY',speck,.05*noise,-300,-800),700,0,vector=True)
+    out = node('NodeGroupOutput',900,0)
+    tree.links.new(image,out.inputs[0])
+    scene.compositing_node_group = tree
+    scene.render.use_compositing = True
+    if old and old.get(_TAG+'lens') and not old.users:
+        bpy.data.node_groups.remove(old)
+    return tree
+
+def mist(scene, density=.02, target=(0,0,1), size=(14,14,5), color=(.80,.86,.92), patches=.6):
+    """A box of drifting haze that catches light. Keep the camera inside or close to it. Returns the box."""
+    if not isfinite(density) or density < 0 or min(size) <= 0 or not 0 <= patches <= 1:
+        raise ValueError('Use a density of 0 or more, a positive size and patches from 0 to 1')
+    x,y,z = (s/2 for s in size)
+    corners = [(a*x,b*y,c*z) for a in (-1,1) for b in (-1,1) for c in (-1,1)]
+    mesh = bpy.data.meshes.new('Mist')
+    mesh.from_pydata(corners,[],[(0,1,3,2),(4,6,7,5),(0,4,5,1),(2,3,7,6),(0,2,6,4),(1,5,7,3)])
+    box = bpy.data.objects.new('Mist',mesh)
+    scene.collection.objects.link(box)
+    box.location, box.display_type, box['keep_look'] = target, 'WIRE', True
+    mat = bpy.data.materials.new('Mist')
+    if not mat.node_tree:
+        mat.use_nodes = True
+    tree = mat.node_tree
+    tree.nodes.clear()
+    out = _node(tree,'OutputMaterial',400,0)
+    fog = _node(tree,'VolumePrincipled',150,0)
+    fog.inputs['Color'].default_value, fog.inputs['Anisotropy'].default_value = (*color,1), .35
+    coord = _node(tree,'TexCoord',-800,0)
+    cloud = _node(tree,'TexNoise',-600,0)
+    cloud.inputs['Scale'].default_value, cloud.inputs['Detail'].default_value = .45, 3
+    level = _node(tree,'MapRange',-350,0)
+    for name, value in (('From Min',.35),('From Max',.65),('To Min',density*(1-patches)),('To Max',density*(1+patches))):
+        level.inputs[name].default_value = value
+    tree.links.new(coord.outputs['Object'],cloud.inputs['Vector'])
+    tree.links.new(cloud.outputs[0],level.inputs['Value'])
+    tree.links.new(level.outputs[0],fog.inputs['Density'])
+    tree.links.new(fog.outputs[0],out.inputs['Volume'])
+    mesh.materials.append(mat)
+    scene.eevee.volumetric_end = max(scene.eevee.volumetric_end, 2*max(size))
+    scene.eevee.use_volumetric_shadows = True
+    return box
+
+def handheld(camera, first, last, amount=1., *, seed=0, offset=0, fps=None):
+    """Layer small camera-operator movement over finished camera keys. Pass offset=shot['offset'] to carry it
+    across a cut. An amount of 1 suits a calm operator and 3 suits running."""
+    if last < first or not isfinite(amount) or amount < 0:
+        raise ValueError('Expected first <= last and an amount of 0 or more')
+    scene = next((s for s in camera.users_scene if s.camera==camera), camera.users_scene[0])
+    fps = fps or scene.render.fps/scene.render.fps_base
+    def drift(channel, t):
+        # Slow sway, breathing and a faint tremor. Unrelated rates keep it from repeating.
+        return sum(size*sin(6.28318*rate*(1+.13*channel)*t + 1.7*channel*(k+1) + 2.399*seed*(k+2))
+                   for k,(rate,size) in enumerate(((.21,.55),(.53,.28),(1.27,.13),(3.1,.035))))
+    frame, subframe = scene.frame_current, scene.frame_subframe
+    try:
+        for f in range(first,last+1):
+            scene.frame_set(f)
+            t = (f-first+offset)/fps
+            aim = camera.rotation_euler.to_matrix() if camera.rotation_mode!='QUATERNION' else camera.rotation_quaternion.to_matrix()
+            shake = Matrix.Rotation(radians(.45)*amount*drift(0,t),3,'X') @ Matrix.Rotation(radians(.5)*amount*drift(1,t),3,'Y') \
+                @ Matrix.Rotation(radians(.35)*amount*drift(2,t),3,'Z')
+            turn = aim @ shake @ aim.transposed()  # Blender applies the delta outside the keyed rotation.
+            if camera.rotation_mode=='QUATERNION':
+                camera.delta_rotation_quaternion = turn.to_quaternion()
+            else:
+                camera.delta_rotation_euler = turn.to_euler(camera.rotation_mode)
+            camera.delta_location = [.012*amount*drift(3+i,t) for i in range(3)]
+            for path in ('delta_location','delta_rotation_quaternion' if camera.rotation_mode=='QUATERNION' else 'delta_rotation_euler'):
+                camera.keyframe_insert(path,frame=f)
+    finally:
+        scene.frame_set(frame,subframe=subframe)
+    return camera
+
+def apply(scene, style, target=(0,0,1), scale=1.0, *, light_stops=None, light_angle=0., sky=None, sky_turn=0., sky_strength=1.):
+    """Install a look on a new or working scene. Reapply to switch. Returns area lights.
+    The realistic look accepts sky, a panorama such as polyhaven.sky('id'), which then does most of the lighting."""
+    if sky and style != 'realistic':
+        raise ValueError('Only the realistic style uses a photographed sky')
+    if not isfinite(sky_turn) or not isfinite(sky_strength) or sky_strength < 0:
+        raise ValueError('Expected a finite sky_turn in degrees and a sky_strength of 0 or more')
     if style not in STYLES or not isfinite(scale) or scale <= 0:
         raise ValueError(f'Expected one of {STYLES} and positive scale')
     roles = ('key','fill','rim','edge')[:len(_RIGS[style][2])]
@@ -328,7 +489,15 @@ def apply(scene, style, target=(0,0,1), scale=1.0, *, light_stops=None, light_an
     if hasattr(scene.eevee,'shadow_ray_count'):
         scene[_TAG+'rays'] = scene.eevee.shadow_ray_count
         scene.eevee.shadow_ray_count = 2
-    _world(scene,style)
+    if style == 'realistic':
+        e = scene.eevee
+        scene[_TAG+'film'] = scene.compositing_node_group or False
+        scene[_TAG+'real'] = [e.use_raytracing, scene.render.use_motion_blur]
+        scene[_TAG+'samples'] = e.taa_render_samples
+        e.use_raytracing = scene.render.use_motion_blur = True
+        e.taa_render_samples = max(48,e.taa_render_samples)
+        lens(scene)
+    _world(scene,style,sky,sky_turn,sky_strength)
     for layer in scene.view_layers:  # Objects just added have no world size yet.
         layer.update()
     variants = {}
@@ -354,6 +523,8 @@ def apply(scene, style, target=(0,0,1), scale=1.0, *, light_stops=None, light_an
                     ob[_TAG+'size'] = _size(ob)
     lights = []
     for role, (pos, watts, color, size) in zip(roles,_RIGS[style][2]):
+        if sky:  # The photographed sky lights the set. These only shape the subject.
+            watts *= {'key': .3, 'fill': 0, 'rim': .3}[role]
         spec = (orbit @ Vector(pos), watts * 2**stops.get(role, 0), color, size)
         lights.append(_light(scene, style.title()+' • '+role.title(), target, scale, spec))
     return lights

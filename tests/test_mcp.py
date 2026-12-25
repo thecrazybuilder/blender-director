@@ -14,7 +14,7 @@ import studio
 
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
-PRODUCTION = {"create_film", "read_project_file", "write_project_file", "start_render", "stop_render"}
+PRODUCTION = {"add_asset", "create_film", "read_project_file", "write_project_file", "start_render", "stop_render"}
 
 
 class Server(unittest.TestCase):
@@ -100,7 +100,7 @@ class Server(unittest.TestCase):
 
     def test_guides_are_readable_without_file_access(self):
         self.assertIn("write_project_file", self.call("read_guide")["text"])
-        for topic in ("direction", "production", "looks", "actors", "example"):
+        for topic in ("direction", "production", "looks", "actors", "rigging", "example"):
             self.assertGreater(len(self.call("read_guide", topic=topic)["text"]), 500)
         self.assertIn("topic", self.call("read_guide", topic="../../README"))
 

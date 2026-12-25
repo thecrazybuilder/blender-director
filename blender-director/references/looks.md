@@ -19,10 +19,45 @@ scene.frame_set(1)
 | `clay` | Warm studio, soft dents, thumbprints, fine grain, clear contact shadows | For a handmade feel, hold character poses for two frames at 24 fps while keeping the camera smooth. |
 | `ink` | Sepia paper, graded charcoal shadows, dark contours | Separate silhouettes by brightness. Check that eyes and dark clothes remain legible. |
 | `neon` | Indigo world, cyan key, rose and blue rims | Use for night scenes. Keep skin readable and use luminous accents sparingly. |
+| `realistic` | Natural light, reflections, motion blur, lens flaws, film noise | Build the set from [scanned models, surfaces and skies](#realistic-sets). |
 
 `apply(scene, style, target=(0,0,1), scale=1.0)` sets Eevee, view transform, world and area lights. Aim at the center of the action. One unit of scale suits a 2 m performer. Doubling scale doubles light distances and sizes and quadruples power. Adjust the returned lights in key, fill, rim, optional edge order. It creates no camera, geometry, or floor. Stage contact shadows with a real receiving surface.
 
 Cel, clay and ink use object-level copies of simple, opaque Principled materials. Clay marks are the same size on every object, stay put as it moves or deforms, and grow with `scale`. Set `scale` to match the size of the set. Connected textures, custom graphs, transmissive, emissive and node-animated shaders generally retain their original shading. Cel and ink accents use surface normals, so flat faces may lack a drawn outer line. Set `obj['keep_look'] = True` or `mat['keep_look'] = True` before applying to exempt an object, light or material. Existing editable lights are hidden for rendering unless exempted. Invoke `looks.restore(scene)` to remove the preset or reapply to switch looks. Restore before reordering slots or authoring permanent material edits. Keep a source file.
+
+## Realistic sets
+
+`realistic` uses natural light, reflections, motion blur and the small flaws of a real camera. It looks real only when the objects do, so build the set from scans.
+
+```python
+import bpy, looks, polyhaven
+
+def build(scene, shot, film):
+    bpy.ops.mesh.primitive_plane_add(size=12)
+    polyhaven.cover(bpy.context.object, 'wood_floor_worn')
+    chair = polyhaven.model(scene, 'painted_wooden_chair_02', location=(0, 1, 0), turn=-25)
+    looks.apply(scene, shot['style'], target=(0, 1, .6), sky=polyhaven.sky('abandoned_workshop'))
+    looks.mist(scene, density=.02, target=(0, 0, 1.6), size=(8, 8, 3.2))
+    cam = looks.camera(scene, target=(0, 1, .7), lens=35, height=2.2)
+    looks.handheld(cam, scene.frame_start, scene.frame_end, offset=shot['offset'])
+```
+
+Find and save each asset before building, with `find_assets` and `add_asset` or on the command line. `D` is this skill's scripts folder.
+
+```sh
+python3 "$D/polyhaven.py" search "wooden chair"
+python3 "$D/polyhaven.py" search "worn wood floor" --kind texture
+python3 "$D/polyhaven.py" add work/film painted_wooden_chair_02
+```
+
+- `polyhaven.model(scene, id, location, turn, scale, part)` places a scan at real size and returns an empty that moves all of it. Animate or parent the empty. Some assets hold several objects side by side. `part` keeps the ones whose name contains that text.
+- `polyhaven.cover(mesh, id, turn, size)` lays a surface over a mesh at real size. Scale and shape the mesh first.
+- `polyhaven.sky(id)` lights the set with a photographed place. It also shows behind the set, so use 4k when the camera sees it. `sky_turn` rotates it and `sky_strength` dims it. For a dark room use about .1 and light it with your own lamps, or build walls that block the sky.
+- `looks.mist(scene, density, target, size)` fills a box with uneven haze. Start at .02. Beams need a strong spotlight and more haze, and too much haze flattens the picture.
+- `looks.lens(scene, distortion, fringe, glow, vignette, noise)` adjusts the camera flaws. Keep them subtle.
+- `looks.handheld(camera, first, last, amount, seed, offset)` adds an operator's small movements after all camera keys are set. Leave it out for a tripod or a smooth crane.
+
+Use 1k for most objects and 2k for surfaces close to the camera. Assets are CC0, free for any use. They are saved with their details in the film and packed into `project.zip`. Real-world size makes mistakes obvious, so check each object against a 1.7 m person. The built-in actor is stylized and looks out of place in a realistic set. Prefer objects, places, machines and animals, or a detailed character file from the user.
 
 ## Compose around the action
 

@@ -1,8 +1,8 @@
 """Synthetic translation, occlusion and ambiguity checks for local reference tracks."""
 from io import BytesIO
 import json
+import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,8 +10,11 @@ import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "blender-director" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+import media
 import track_refs
 from reference_motion import Guide
+
+media.share()
 
 
 def picture(*markers, light=0):
@@ -67,7 +70,7 @@ class TrackingTests(unittest.TestCase):
                 track_refs.track("unused", {"pin": [20, 20]}, **params)
 
 
-@unittest.skipUnless(shutil.which("ffmpeg"), "Requires FFmpeg")
+@unittest.skipUnless(os.getenv(media.SHARED), "Requires FFmpeg")
 class ClipTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -75,7 +78,7 @@ class ClipTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.clip = self.root / "motion test.mkv"
         data = b"".join(picture((12+i*2, 18+i)) for i in range(12))
-        subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray",
+        subprocess.run([media.ffmpeg(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray",
                         "-s", "96x64", "-r", "12", "-i", "pipe:0",
                         "-c:v", "ffv1", str(self.clip)], input=data, check=True)
 

@@ -1,7 +1,7 @@
 """Exercise the actual frame journal and encoder without launching Blender."""
 import json
+import os
 from pathlib import Path
-import shutil
 import struct
 import subprocess
 import sys
@@ -12,7 +12,10 @@ from unittest.mock import patch
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender-director" / "scripts"))
+import media
 import preview
+
+media.share()
 
 
 def png(value):
@@ -52,7 +55,7 @@ class Recovery(unittest.TestCase):
         settings = dict(self.cfg, reused_frames=6-len(todo))
         (temp / "settings.json").write_text(json.dumps(settings))
 
-    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    @unittest.skipUnless(os.getenv(media.SHARED), "requires FFmpeg")
     def test_repair_first_last_truncated_changed_and_encode(self):
         def first_pass_loses_frames(temp):
             self.render(temp)
@@ -83,7 +86,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual(len(attempts), 2)
         self.assertEqual(self.calls[1], [22])
 
-    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+    @unittest.skipUnless(os.getenv(media.SHARED), "requires FFmpeg")
     def test_valid_replacement_after_preflight(self):
         ffmpeg = preview.ffmpeg
         def replace_then_encode(*args):

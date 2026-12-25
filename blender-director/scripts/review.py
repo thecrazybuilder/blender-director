@@ -4,10 +4,13 @@ import argparse
 import heapq
 import json
 import subprocess
+import sys
 from collections import deque
 from fractions import Fraction
 from pathlib import Path
 from statistics import median
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import media  # noqa: E402
 
 # 5x7 bitmap glyphs drawn directly in the RGB strip, independent of fonts and FFmpeg drawtext.
 GLYPHS = {
@@ -18,14 +21,13 @@ GLYPHS = {
     "6": (14,16,16,30,17,17,14), "7": (31,1,2,4,8,8,8),
     "8": (14,17,17,14,17,17,14), "9": (14,17,17,15,1,1,14)
 }
-FF = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-threads", "3", "-filter_threads", "1"]
+FF = ("-threads", "3", "-filter_threads", "1")
 LIMIT = 120
 
 
 def probe(movie):
     movie = Path(movie).resolve(strict=True)
-    streams = json.loads(subprocess.check_output([
-        "ffprobe", "-v", "error", "-of", "json", "-show_streams", str(movie)]))["streams"]
+    streams = media.probe(movie)["streams"]
     v = next((s for s in streams if s["codec_type"] == "video"), None)
     if not v:
         raise ValueError(f"No video stream in {movie}")
@@ -54,7 +56,7 @@ def tiles(movie, indices, fps, w, h):
         first = frames[0]
         seek = max(0, (first - .25) / fps)
         expression = "+".join(f"eq(n,{f-first})" for f in frames)
-        args = [*FF, "-ss", f"{seek:.9f}", "-i", str(movie), "-map", "0:v:0",
+        args = [*media.command(*FF), "-ss", f"{seek:.9f}", "-i", str(movie), "-map", "0:v:0",
                 "-vf", f"select='{expression}',scale={w}:{h}:flags=area,format=rgb24",
                 "-frames:v", str(len(frames)), "-fps_mode", "passthrough", "-threads:v", "1", "-f", "rawvideo", "pipe:1"]
         raw = subprocess.check_output(args)
@@ -104,7 +106,7 @@ def sheet(movie, frames, start=1, width=320, columns=3):
                         for sub in range(scale):
                             pos = ((y+h+5+row*scale+sub)*W + dx)*3
                             pixels[pos:pos+3*scale] = color * scale
-    return subprocess.check_output([*FF, "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+    return subprocess.check_output([*media.command(*FF), "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
         "-i", "pipe:0", "-frames:v", "1", "-c:v", "mjpeg", "-pix_fmt", "yuvj444p", "-q:v", "2",
         "-f", "image2pipe", "pipe:1"], input=pixels)
 
@@ -128,7 +130,7 @@ def scan(movie, cuts=(), start=1):
         if first is not None and (k == "black_runs" or last - first + 1 >= max(3, round(.75 * fps))):
             keep(k, last - first + 1, first, last)
 
-    cmd = [*FF, "-i", str(movie), "-map", "0:v:0", "-vf", "scale=40:24:flags=area,format=gray",
+    cmd = [*media.command(*FF), "-i", str(movie), "-map", "0:v:0", "-vf", "scale=40:24:flags=area,format=gray",
            "-fps_mode", "passthrough", "-threads:v", "1", "-f", "rawvideo", "pipe:1"]
     history = deque(maxlen=12)
     f, size = start - 1, 40*24

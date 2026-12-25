@@ -4,8 +4,10 @@ import argparse, ast, subprocess, json, os, sys, tempfile, shutil, re, hashlib, 
 from functools import lru_cache
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE))
+import media
 GENERATED = {'scenes','cache','progress','deliveries'}
-STYLES = ('cinematic','cel','clay','ink','neon','custom')
+STYLES = ('cinematic','cel','clay','ink','neon','realistic','custom')
 def add_homebrew():
     """Desktop apps on macOS often start without Homebrew's folders on PATH."""
     if sys.platform!='darwin':return
@@ -26,6 +28,7 @@ def blender_binary():
 
 add_homebrew()
 BLENDER=blender_binary()
+media.share()
 
 def require_blender():
     binary=shutil.which(BLENDER)
@@ -190,6 +193,13 @@ def check_helpers(root,f,s):
                 raise ValueError(f"{path.name} imports {name}, but your {name}.py has the same name as a built-in module and would be ignored. "
                                  f"To fix it, rename yours, for example to film_{name}.py.")
 
+def downloads(root,f,s):
+    """Saved Poly Haven assets that this shot mentions, so adding one leaves other finished shots alone."""
+    notes=sorted((root/'assets'/'polyhaven').glob('[!.]*/asset.json'))
+    if not notes:return []
+    text=json.dumps([s,f.get('continuity')])+''.join(p.read_text(encoding='utf-8',errors='replace') for p in _stage_code(root,f,s))
+    return [('polyhaven/'+n.parent.name,digest(n)) for n in notes if n.parent.name in text]
+
 def recipe(root,f,s):
     # Absolute checkout paths and filesystem timestamps differ across fresh workers.
     # Keep each declared name in the recipe, and hash the bytes that name resolves to.
@@ -198,8 +208,9 @@ def recipe(root,f,s):
         stage=s.get('script','stage.py')
         deps.append(('stage/'+stage,digest(root/stage)))
         modules=('stage_runner.py','actors.py','looks.py','motion.py','acting.py','sound.py',
-                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py')
+                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','rigs.py')
         deps.extend(('tool/'+x,digest(HERE/x)) for x in modules if (HERE/x).exists())
+        deps.extend(downloads(root,f,s))
     shot,film=stage_inputs(root,f,s)
     return hashobj([shot,{k:v for k,v in film.items() if k not in ('mix','score')},deps])
 
@@ -239,8 +250,8 @@ def cache(root,f,s,final,width):
     return root/'cache'/('final' if final else 'draft')/s['id']/h[:20]
 
 def probe(p):
-    return json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries',
-        'stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames,duration,channels,time_base,sample_rate','-of','json',str(p)]))['streams']
+    keep=('codec_type','codec_name','width','height','avg_frame_rate','nb_frames','duration','channels','time_base','sample_rate')
+    return [{k:s[k] for k in keep if k in s} for s in media.probe(p)['streams']]
 
 def verify(p,n,fps,decode=False):
     from fractions import Fraction
@@ -248,7 +259,7 @@ def verify(p,n,fps,decode=False):
     v=next(t for t in streams if t['codec_type']=='video')
     if int(v.get('nb_frames',0))!=n or abs(float(v['duration'])-n/fps)>.51/fps or abs(float(Fraction(v['avg_frame_rate']))-fps)>.01 or v['codec_name']!='h264':
         raise ValueError(f'Unexpected video length, rate or codec in {p}: {v}')
-    if decode:run('ffmpeg','-v','error','-xerror','-i',p,'-f','null','-')
+    if decode:run(*media.command('-i',p,'-f','null','-'))
     return v
 
 def ready(d,renderer=None):
@@ -332,7 +343,7 @@ def assemble(root,f,final,width,dest):
                 # Keep the streams homogeneous when some clips have dialogue and others are silent.
                 if len(with_audio)!=len(paths) and s['id'] in with_audio:
                     pure=td/(s['id']+'.video.mp4')
-                    run('ffmpeg','-v','error','-xerror','-i',p,'-map','0:v:0','-an','-c:v','copy',pure)
+                    run(*media.command('-i',p,'-map','0:v:0','-an','-c:v','copy',pure))
                     p=pure
                 # Local, generated cache paths only. Force exact shot length, ignoring audio padding.
                 escaped=p.as_posix().replace("'","'\\''")
@@ -348,7 +359,7 @@ def assemble(root,f,final,width,dest):
                     n=round((s['offset']+s['frames'])*48000/fps)-round(s['offset']*48000/fps)
                     wav=p.parent/'mix.wav'
                     if wav.exists():
-                        data=subprocess.check_output(['ffmpeg','-v','error','-i',str(wav),'-ar','48000','-ac','2','-f','s24le','-'])
+                        data=subprocess.check_output(media.command('-i',wav,'-ar','48000','-ac','2','-f','s24le','-'))
                         if abs(len(data)//6-n)>2:raise ValueError(f'Audio duration mismatch in {wav}')
                         w.writeframesraw(data[:n*6].ljust(n*6,b'\0'))
                     else:
@@ -358,7 +369,7 @@ def assemble(root,f,final,width,dest):
                             n-=size
             audio.append(path)
         if f.get('score'):audio.append(root/f['score'])
-        args=['ffmpeg','-v','error','-xerror','-f','concat','-safe','0','-i',listing]
+        args=[*media.command(),'-f','concat','-safe','0','-i',listing]
         for p in audio:args+=['-i',p]
         args+=['-map','0:v:0','-c:v','copy','-video_track_timescale',fps*1000]
         if audio:

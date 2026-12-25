@@ -1,7 +1,7 @@
 """Exercise the review editor using tiny local videos with known event times."""
 import json
+import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,20 +9,23 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "blender-director" / "scripts"))
 import compare_clips
+import media
+
+media.share()
 
 
 def pulse(path, fps, first, length, size, sar):
     # Turn from dark to bright at the anchor, then return to dark.
     pixels = b"".join(bytes([208 if first <= i < first + length else 16]) * (size[0]*size[1])
                       for i in range(first + fps))
-    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray",
+    subprocess.run([media.ffmpeg(), "-nostdin", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray",
                     "-s", f"{size[0]}x{size[1]}", "-framerate", str(fps), "-i", "pipe:0",
                     "-f", "lavfi", "-i", "anullsrc=r=48000", "-vf", "setsar="+sar,
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path)],
                    input=pixels, check=True)
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+@unittest.skipUnless(os.getenv(media.SHARED), "requires FFmpeg")
 class Clips(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -44,12 +47,11 @@ class Clips(unittest.TestCase):
         self.assertEqual(report["reference"]["start"], 1.5)
         self.assertEqual(report["reference"]["end"], 3.5)
         self.assertEqual(report["draft"]["start"], 1)
-        streams = json.loads(subprocess.check_output([
-            "ffprobe", "-v", "error", "-of", "json", "-show_streams", str(out)]))["streams"]
+        streams = media.probe(out)["streams"]
         self.assertEqual(len(streams), 1)
         self.assertEqual((streams[0]["width"], streams[0]["height"], streams[0]["nb_frames"]),
                          (240, 96, "30"))
-        raw = subprocess.check_output(["ffmpeg", "-nostdin", "-v", "error", "-i", str(out),
+        raw = subprocess.check_output([media.ffmpeg(), "-nostdin", "-v", "error", "-i", str(out),
                                        "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"])
         for x in (96, 216):
             lit = [i for i, px in enumerate(raw[48*240 + x::240*96]) if px > 100]
@@ -67,7 +69,7 @@ class Clips(unittest.TestCase):
 
     def test_audio_overhang_cannot_extend_missing_video(self):
         short = self.root / "one-second-picture.mkv"
-        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi",
+        subprocess.run([media.ffmpeg(), "-nostdin", "-v", "error", "-f", "lavfi",
                         "-i", "color=red:d=1:s=80x60:r=30", "-f", "lavfi", "-i", "anullsrc=d=5",
                         "-c:v", "libx264", "-c:a", "pcm_s16le", str(short)], check=True)
         out = self.root / "overrun.mp4"

@@ -2,14 +2,13 @@
 import array
 import math
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import wave
 
 import bpy
 from mathutils import Vector
-import actors
+import actors, media
 
 # Each tuple controls jaw opening, rounded lips and horizontal spread.
 MOUTHS = {'REST': (0,0,0), 'M': (0,.12,0), 'A': (.94,0,.09),
@@ -104,13 +103,8 @@ def _pcm(path):
             rate,channels = w.getframerate(),w.getnchannels()
             samples.frombytes(w.readframes(w.getnframes()))
     except (wave.Error,EOFError):
-        ffmpeg = shutil.which('ffmpeg') or next((f for f in ('/opt/homebrew/bin/ffmpeg','/usr/local/bin/ffmpeg')
-                                               if Path(f).is_file()),None)
-        if not ffmpeg:
-            raise RuntimeError('Supply 16-bit PCM WAV or install FFmpeg to decode this voice file.')
         rate,channels = 12000,1
-        samples.frombytes(subprocess.check_output([ffmpeg,'-v','error','-nostdin','-i',str(path),
-                           '-vn','-ar',str(rate),'-ac','1','-f','s16le','pipe:1']))
+        samples.frombytes(subprocess.check_output(media.command('-i',path,'-vn','-ar',rate,'-ac','1','-f','s16le','pipe:1')))
     if sys.byteorder!='little':
         samples.byteswap()
     if not samples:

@@ -4,9 +4,9 @@
 
 Read-only by default. --produce adds tools that write stage code and render it, which runs that code on
 this computer. --config prints an entry to paste into an MCP client and exits.
-Speaks the current stateless protocol and the earlier initialize handshake. Standard library only.
+Speaks the current stateless protocol and the earlier initialize handshake. Needs only the standard library and FFmpeg.
 """
-import base64, json, math, sys, os, shutil, subprocess, threading
+import base64, json, math, sys, os, shutil, subprocess, tempfile, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.dont_write_bytecode=True
@@ -14,7 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 if sys.platform=='darwin':
     # Desktop launches sometimes omit Homebrew. Prefer explicitly configured tools.
     os.environ['PATH']=os.pathsep.join([os.environ.get('PATH',os.defpath),'/opt/homebrew/bin','/usr/local/bin'])
-import director, audit, review, find_refs, studio
+import director, media, audit, review, rig_check, find_refs, studio, polyhaven
 FLAGS={a for a in sys.argv[1:] if a.startswith('--')}
 PLACES=[a for a in sys.argv[1:] if not a.startswith('--')]
 if FLAGS-{'--produce','--config'} or len(PLACES)>1:raise SystemExit(__doc__)
@@ -45,7 +45,7 @@ def tool(name,description,properties,required,*,external=False,**hints):
         'annotations':{'readOnlyHint':True,'destructiveHint':False,'openWorldHint':external,**hints}})
 tool('read_guide','Read how to make a film with these tools. Start with topic "start". Other topics cover direction, stage code, actors, looks, motion, sound and review.',
     {'topic':{'type':'string','enum':list(GUIDES),'default':'start'}},[])
-tool('check_setup','Check that Blender and FFmpeg are installed, and show the workspace folder and whether production is enabled.',{},[])
+tool('check_setup','Check that Blender is installed, and show the workspace folder and whether production is enabled.',{},[])
 tool('list_films','List film projects in the workspace, most recently planned first.',{'limit':{'type':'integer','minimum':1,'maximum':200,'default':50}},[])
 tool('render_status','Report progress, errors, finished shots and the exported movie for a film. Use wait_seconds to pause until the next shot finishes instead of polling.',
     {'film':film_arg,'wait_seconds':{'type':'integer','minimum':0,'maximum':45,'default':0}},['film'])
@@ -55,6 +55,8 @@ tool('film_timeline','Read a Blender Director film.json. Return sequence names, 
     {'path':path_arg,'offset':integer,'limit':integer},['path'])
 tool('inspect_animation','Inspect a trusted saved Blender shot. Optional checks include reference travel and timing, motion of named landmarks, plant, contact, overlap, in_frame, screen_contact, framing and tangency for characters or objects.',
     {'path':path_arg,'first':integer,'last':integer,'step':integer,'rules':{'type':'object'}},['path'])
+tool('check_rig','Test the skeleton of a character in a trusted saved Blender shot. Bends every joint to a hard pose, reports skin that stretches, pinches, follows the wrong bone or comes apart, and returns pictures of the hardest poses. Use it on every new character before animating.',
+    {'path':path_arg,'rig':{'type':'string','description':'Skeleton name. The most detailed character by default'}},['path'])
 tool('review_frames','View numbered frames from a local rendered animation as a single contact sheet. Use a frame list in playback order. Default first label 1.',
     {'path':path_arg,'frames':{'type':'array','items':integer},'start':integer,'columns':integer,'width':integer},['path','frames'])
 tool('video_info','Check picture dimensions, duration, frame rate, frame count and sound streams on a local rendered film.',
@@ -64,7 +66,13 @@ tool('find_motion_references','Find local motion studies or use online=true for 
       'provider':{'type':'string','enum':['youtube','commons'],'default':'youtube'},
       'urls':{'type':'array','items':text,'maxItems':10},
       'limit':{'type':'integer','minimum':1,'maximum':30}},['query'],external=True)
+tool('find_assets','Search Poly Haven for free scanned models, surface textures and photographed skies, for realistic sets. Results come from Poly Haven. Use short, generic words such as "wooden chair", not details of a private brief.',
+    {'query':{'type':'string','maxLength':120},'kind':{'type':'string','enum':list(polyhaven.KINDS),'default':'model'},
+     'limit':{'type':'integer','minimum':1,'maximum':30,'default':10}},['query'],external=True)
 if PRODUCE:
+    tool('add_asset','Download a Poly Haven asset into a film, checked and with its license details. Returns the line of stage code that uses it. Assets are CC0. Use 1k for most objects and 2k for large or close ones.',
+        {'film':film_arg,'id':{'type':'string','description':'An id from find_assets','maxLength':100},
+         'resolution':{'type':'string','enum':list(polyhaven.RESOLUTIONS),'default':'1k'}},['film','id'],external=True,readOnlyHint=False,idempotentHint=True)
     tool('create_film','Create a new film folder with a film.json timing plan of evenly spaced shots. Never replaces an existing film. Set example=true for a ready-to-render five-second demonstration.',
         {'folder':{'type':'string','description':'New folder name inside '+str(ROOT)},'seconds':number,'shot_seconds':number,
          'fps':{'type':'integer','minimum':1,'maximum':120,'default':24},'size':{'type':'string','description':'Even pixels, for example 1920x1080','default':'1920x1080'},
@@ -94,7 +102,7 @@ def check(value,schema,name):
 
 def arguments(name,a):
     if name not in SCHEMAS:
-        hidden=name in ('create_film','read_project_file','write_project_file','start_render','stop_render')
+        hidden=name in ('add_asset','create_film','read_project_file','write_project_file','start_render','stop_render')
         raise ValueError(f'{name} needs production mode. Ask the user to add --produce to this server\'s arguments.' if hidden else f'Unknown tool {name}')
     schema=SCHEMAS[name]
     if not isinstance(a,dict):raise ValueError('arguments must be an object')
@@ -116,10 +124,10 @@ def setup():
         except (OSError,IndexError,subprocess.TimeoutExpired):return None
     blender=shutil.which(director.BLENDER)
     found=dict(blender=version([blender,'--version']) if blender else None,
-               ffmpeg=version(['ffmpeg','-version']),ffprobe=version(['ffprobe','-version']))
+               ffmpeg=version([os.getenv(media.SHARED) or 'ffmpeg','-version']))
     missing=[k for k,v in found.items() if not v]
     return dict(**found,workspace=str(ROOT),production=PRODUCE,ready=not missing,
-                **({'fix':f"Missing {', '.join(missing)}. Install Blender 5.2 or newer and FFmpeg, then restart this app. If Blender is installed elsewhere, set BLENDER_BIN in this server's environment."} if missing else {}))
+                **({'fix':' '.join([*(['Install Blender 5.2 or newer from blender.org, then restart this app. If Blender is installed elsewhere, set BLENDER_BIN in this server\'s environment.'] if not found['blender'] else []),*([media.MISSING] if not found['ffmpeg'] else [])])} if missing else {}))
 def call(name,a):
     a=arguments(name,a)
     film=studio.film_folder(ROOT,a['film']) if 'film' in a else None
@@ -134,6 +142,8 @@ def call(name,a):
         answer=dict(film=folder.relative_to(ROOT).as_posix(),folder=str(folder),shots=len(f['shots']),
                     frames=sum(s['frames'] for s in f['shots']),fps=f['fps'],
                     next='Call start_render.' if a['example'] else 'Edit film.json to give each shot its action and length, then write stage.py.')
+    elif name=='find_assets':answer=polyhaven.search(a['query'],a['kind'],a['limit'])
+    elif name=='add_asset':answer=polyhaven.add(film,a['id'],a['resolution'])
     elif name=='read_project_file':answer=studio.read(film,a['name'])
     elif name=='write_project_file':answer=studio.write(film,a['name'],a['content'],a['replace'])
     elif name=='start_render':
@@ -168,6 +178,12 @@ def call(name,a):
     elif name=='inspect_animation':
         p=file(a,['.blend'])
         answer=audit.inspect(p,a.get('first'),a.get('last'),a.get('rules'),a.get('step',1),timeout=100)
+    elif name=='check_rig':
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)/'poses.jpg'
+            answer=rig_check.inspect(file(a,['.blend']),out,a.get('rig'),timeout=100)
+            picture={'type':'image','mimeType':'image/jpeg','data':base64.b64encode(out.read_bytes()).decode()}
+        return [{'type':'text','text':json.dumps(answer,allow_nan=False,ensure_ascii=False)},picture]
     else:
         p=file(a,['.mov','.mp4','.mkv','.m4v','.webm','.ogv','.gif'])
         if name=='review_frames':

@@ -1,6 +1,6 @@
 # Production workflow
 
-Use Python 3.11+, Blender 5.2 or newer, FFmpeg and FFprobe installed on the computer. Blender Director checks BLENDER_BIN and PATH, then the standard install location on macOS and Windows. Background Blender may need permission to use the GPU outside a sandbox. It uses --factory-startup and --disable-autoexec. Work with baked motion in saved files. Use Blender's Python to execute your own trusted stage code. Never run unreviewed scene scripts.
+Use Python 3.11+, Blender 5.2 or newer and FFmpeg. The MCP server brings its own FFmpeg. For the scripts alone, install FFmpeg or run `python3 -m pip install imageio-ffmpeg`. Blender Director checks BLENDER_BIN and PATH, then the standard install location on macOS and Windows. Background Blender may need permission to use the GPU outside a sandbox. It uses --factory-startup and --disable-autoexec. Work with baked motion in saved files. Use Blender's Python to execute your own trusted stage code. Never run unreviewed scene scripts.
 
 ## Quick start
 
@@ -44,6 +44,7 @@ Keep motion studies in the local work area, separate from the delivery. List any
 ## Plan and cache
 
 - Use distinct stable shot IDs, for example s010b. Order in the shots array is the edit. For a 60-minute plan use --seconds 3600 --shot 10 --fps 24. This creates 360 editable placeholders covering 86,400 frames in 60 groups. Only production of the planned scenes yields the film. Include a real story breakdown, cast sheets, continuity, blocking, sample shots and sequence reviews. A planning pass does not generate content.
+- Assets saved with polyhaven.py do not need to be declared. A shot rebuilds when an asset named in its stage code changes, and all of them are packed into project.zip. See [realistic sets](looks.md#realistic-sets).
 - Global fields include title, width, height, integer fps (1–120), style, continuity, assets and shots. Set the dimensions to even numbers. Paths are relative to film.json. Give helpers names that differ from the modules in scripts/. List imported helpers, linked models and dependencies in assets at film or shot level. Changes to declared dependencies invalidate cached renders. Keep simulation caches baked and include their files as dependencies. Undeclared external changes can leave stale results.
 - Each shot can have its own script filename (default stage.py), sequence, action, style, assets, local start, and arbitrary stage-specific data. For pre-authored shots use e.g. `{"id":"s040","blend":"source/take.blend","start":49,"frames":72}`. The saved scene supplies the actual style and fps. This mode does not call stage.py. Match resolution and frame rate across inputs. For stills with deliberate holds maintain exact frame counts.
 - Shot audio defaults to the scene mix. Set mute to true or supply audio as a full-scene replacement aligned to that scene's first frame. Global mix replaces all shot audio. Global score plays continuously above the selected audio, starting at time zero. Pre-balance the stems. End padding or trimming matches film duration. Use a full-length WAV or FLAC for continuous dialogue or music. A short score will leave silence after it ends.

@@ -10,11 +10,11 @@
 | `examples/` | Complete films to build |
 | `tests/` | Unit tests and checks with real Blender |
 
-`companion.py` is the MCP server and `studio.py` holds its production tools. `director.py` plans, builds and assembles films. `job.py` runs long renders. The server and runner use only Python's standard library.
+`companion.py` is the MCP server and `studio.py` holds its production tools. `director.py` plans, builds and assembles films. `job.py` runs long renders. `media.py` finds FFmpeg and reads video details. The server's only dependency is `imageio-ffmpeg`, which supplies FFmpeg. Everything else is Python's standard library.
 
 ## Tests
 
-The unit tests need Python 3.11 or newer and FFmpeg:
+The unit tests need Python 3.11 or newer and either FFmpeg or `imageio-ffmpeg`:
 
 ```sh
 python3 -m unittest discover -s tests
@@ -26,6 +26,9 @@ These checks need Blender 5.2 or newer and do not render:
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/test_performance.py
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_checks.py
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_references.py
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_realistic.py
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_rigs.py
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_characters.py
 python3 tests/blender_batch.py
 ```
 

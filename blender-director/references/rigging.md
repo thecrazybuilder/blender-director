@@ -1,0 +1,118 @@
+# Rig any character
+
+Use `rigs` to give your own model a skeleton that bends smoothly: a person, an animal, a creature with a tail, a robot or a walking plant. The [built-in actor](actors.md) already has one. Balls, vehicles and most props need no skeleton. Animate those directly.
+
+Work in meters, Z up, ground at zero. The character faces −Y with its left on +X. Angles in this module are degrees.
+
+## Model, plan, bind, pose
+
+```python
+import bpy, looks, rigs
+from mathutils import Vector
+
+def material(name, color):
+    m = bpy.data.materials.new(name)
+    m.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (*color, 1)
+    return m
+
+def ball(at, size, mat):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=20, location=at)
+    ob = bpy.context.object
+    ob.scale = size
+    ob.data.materials.append(mat)
+    return ob
+
+def limb(a, b, r1, r2, mat):
+    a, b = Vector(a), Vector(b)
+    bpy.ops.mesh.primitive_cone_add(vertices=24, radius1=r1, radius2=r2, depth=(b-a).length, location=(a+b)/2,
+                                    rotation=(b-a).to_track_quat("Z", "Y").to_euler())
+    ob = bpy.context.object
+    ob.data.materials.append(mat)
+    return ob
+
+def make_cat(scene):
+    fur, black = material("Fur", (.35, .33, .36)), material("Black", (.01, .01, .01))
+    plan = rigs.animal(length=.45, height=.30, width=.10, tail=.32, head=.11)
+    at = lambda bone, end=False: plan[bone][2 if end else 1]        # Start or end of a bone.
+    parts = [ball((0, .08, .25), (.065, .14, .07), fur), ball((0, -.12, .25), (.065, .11, .075), fur),
+             limb(at("neck"), at("head"), .05, .045, fur), ball(at("head")+Vector((0, -.03, .01)), (.065, .065, .06), fur),
+             ball(at("head")+Vector((0, -.088, -.010)), (.028, .026, .020), fur)]
+    for side in (".L", ".R"):
+        for leg, r in (("front", .024), ("hind", .032)):
+            hip, knee, ankle = (at(f"{leg}{side} {part}") for part in ("thigh", "shin", "foot"))
+            toes = at(f"{leg}{side} foot", True)
+            parts += [ball(hip, (r*1.2, r*1.6, r*1.7), fur), limb(hip, knee, r*1.2, r*.8, fur), ball(knee, (r*.8,)*3, fur),
+                      limb(knee, ankle, r*.8, .014, fur), ball(ankle, (.015,)*3, fur), limb(ankle, toes, .014, .016, fur),
+                      ball(toes, (.018, .026, .015), fur)]
+        x = .035 if side == ".L" else -.035
+        base = at("head")+Vector((x, -.02, .05))
+        tip = base+Vector((x*.3, 0, .06))
+        plan.chain("ear"+side, "head", [base, (base+tip)/2, tip])     # Add your own chains before binding.
+        parts.append(limb(base, tip, .026, .003, fur))
+    for i in range(1, 5):
+        parts += [limb(at(f"tail{i}"), at(f"tail{i}", True), .017, .016, fur), ball(at(f"tail{i}", True), (.0165,)*3, fur)]
+    body = rigs.fuse(scene, "Cat", parts, detail=.006)               # One smooth body. Colors carry over.
+    face = [ball(at("head")+Vector((x, -.084, .028)), (.010, .007, .013), black) for x in (.028, -.028)]
+    face.append(ball(at("head")+Vector((0, -.115, -.004)), (.007, .005, .005), black))
+    return rigs.Rig("Cat", scene, plan, [body, *face])
+
+def build(scene, shot, film):
+    bpy.ops.mesh.primitive_plane_add(size=20)
+    cat = make_cat(scene)
+    last = scene.frame_end
+    for f in range(1, last+1):
+        pose = cat.walk((0, .45, 0), (0, -.30, 0), (f-1)/(last-1))
+        nod, tilt, turn = pose["turn"]["head"]
+        pose["turn"]["head"] = nod, tilt, turn+35*rigs.ease((f-24)/12)   # Looks to its left.
+        cat.pose(f, **pose)
+    cat.finish()
+    looks.camera(scene, target=(0, 0, .2), azimuth=60, elevation=8, height=.9)
+    looks.apply(scene, shot["style"], target=(0, 0, .2), scale=.4)
+```
+
+1. **Plan the joints.** `rigs.person(height, shoulders, hips)` and `rigs.animal(length, height, width, tail, head)` return a plan that fits those sizes. A plan is a dictionary of `{bone: (parent, start, end)}`, so print it to see every name and position. Build the model around those points, or fit the plan to a finished model with `plan.move(bone, start, end)`.
+2. **Model in the plan's pose.** Limbs should run through the middle of their body parts and stand clear of the body.
+3. **Fuse the soft body.** `rigs.fuse(scene, name, parts, detail)` merges overlapping closed shapes into one smooth skin with no seams at the joints. `detail` is the size of the smallest feature in meters. Leave out eyes, teeth, glasses and hard armor.
+4. **Bind.** `rigs.Rig(name, scene, plan, parts)` attaches every mesh with smooth weights. Overlapping clothes follow the body under them. Small separate pieces stay rigid. For a robot or a hat, name the bone: `hard={helmet: "head"}`.
+5. **Test.** Run the [pose test](#test-the-joints) before animating.
+
+Imported models work too. Convert them to meshes, apply their scale, remove any old skeleton and pass all their parts to `Rig`.
+
+## Plan a custom creature
+
+```python
+plan = rigs.Plan()
+plan.bone("body", None, (0, .2, .5), (0, -.2, .5))                       # One bone has no parent.
+plan.bone("head", "body", (0, -.2, .5), (0, -.45, .6))
+plan.leg("leg.L", "body", hip=(.1, 0, .45), knee=(.2, -.03, .3), ankle=(.15, 0, .05), toe=(.15, -.1, 0))
+plan.leg("leg.R", "body", hip=(-.1, 0, .45), knee=(-.2, -.03, .3), ankle=(-.15, 0, .05), toe=(-.15, -.1, 0))
+plan.arm("claw.L", "body", shoulder=(.1, -.2, .5), elbow=(.25, -.25, .4), wrist=(.2, -.45, .4), fingertips=(.18, -.55, .4))
+plan.chain("trunk", "head", [(0, -.45, .6), (0, -.5, .5), (0, -.52, .38), (0, -.52, .25)])
+```
+
+The knee or elbow must be slightly bent, because that sets which way it folds. Any number of legs works. Use a chain for a tail, ear, trunk, tentacle, wing or long neck. Its links are named `trunk1`, `trunk2` and so on. A name ending in `.L` gives `ear1.L`.
+
+## Pose
+
+`rig.pose(frame, at, yaw, turn, reach, foot, curve)` keys the whole character. Everything is optional, and `None` as the frame previews without keying.
+
+- `at` is where the character stands. Its z lifts or lowers the body while the feet stay down, for a crouch or a breath. `yaw` is the heading. A positive yaw turns toward +X.
+- `turn={"head": (nod, tilt, turn)}` adds degrees to any bone. A positive nod looks down, a positive turn looks to the character's left, and a positive tilt leans to its left.
+- `reach={"front.L": point}` puts a limb at a world point. Legs take the ground point under the ankle, and arms take the wrist. Give a leg the same point on every frame to plant it. Feet without a point stand under the body and move with it.
+- `foot={"hind.L": 20}` lifts a heel while the toes stay down. Heels also lift by themselves when a leg is too short to reach.
+- `curve={"tail": (nod, tilt, turn)}` bends a whole chain by that total.
+- `rig.walk(start, end, u, gait="walk")` returns these settings for a straight walk, with `u` from 0 to 1. Use `gait="trot"` for a faster animal. Change the result before posing, for example to turn the head. A person's step takes about .5 s.
+- `rig.misses` lists limbs that could not reach as (frame, limb, meters).
+- `rig.finish()` ends the bake. Pose every frame, in order.
+
+To blink, key the z scale of separate eye objects down to .1 for two frames. Offset the tail, ears and head a few frames behind the body so they follow through.
+
+## Test the joints
+
+Use the `check_rig` tool on a finished shot's scene, or run:
+
+```sh
+python3 scripts/rig_check.py scenes/s010.blend --out poses.png
+```
+
+It bends every joint to a hard pose and measures the skin. `passed` is false when skin stretches, pinches or follows the wrong bone, when parts come apart or when points follow no bone. Each entry in `problems` says what to change. It also returns pictures of the hardest poses. Always look at them, because a joint can pass and still look wrong for the character. Fix the model or plan, not the animation.

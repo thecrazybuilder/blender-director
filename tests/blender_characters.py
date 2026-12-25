@@ -1,0 +1,173 @@
+"""Rig characters made from plain shapes, walk them, and prove the pose test finds broken rigs."""
+from pathlib import Path
+import sys
+import tempfile
+
+import bpy
+import numpy as np
+from mathutils import Vector
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/"blender-director/scripts"))
+import rig_check  # noqa: E402
+import rigs  # noqa: E402
+
+
+def fresh():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    return bpy.context.scene
+
+
+def ball(at, size):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=12, location=at)
+    bpy.context.object.scale = size
+    return bpy.context.object
+
+
+def tube(a, b, r):
+    a, b = Vector(a), Vector(b)
+    bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=r, depth=(b-a).length, location=(a+b)/2,
+                                        rotation=(b-a).to_track_quat("Z", "Y").to_euler())
+    return bpy.context.object
+
+
+def model(scene, plan, thick, detail=.012):
+    """A plain body around a plan, with separate eyes."""
+    parts = []
+    for name, (_, a, b) in plan.items():
+        r = thick*(1.7 if name in ("pelvis", "spine", "chest", "head") else .55 if "foot" in name or "tail" in name else .8)
+        parts += [tube(a, b, r), ball(a, (r, r, r)), ball(b, (r, r, r))]
+    body = rigs.fuse(scene, "Body", parts, detail)
+    _, a, b = plan["head"]
+    middle = (a+b)/2
+    face = middle.y-1.7*thick if abs(b.z-a.z) > abs(b.y-a.y) else b.y-1.5*thick
+    eyes = [ball((s*.6*thick, face, middle.z+.3*thick), (.4*thick,)*3) for s in (1, -1)]
+    for i, eye in enumerate(eyes):
+        eye.name = f"Eye {i}"
+    return body, eyes
+
+
+def points(ob):
+    graph = bpy.context.evaluated_depsgraph_get()
+    return rig_check._points(ob, graph)
+
+
+def binds():
+    for plan, thick in ((rigs.animal(), .055), (rigs.person(), .06)):
+        scene = fresh()
+        body, eyes = model(scene, plan, thick)
+        rig = rigs.Rig("Test", scene, plan, [body, *eyes])
+        rest = points(body)
+        total = [sum(g.weight for g in v.groups) for v in body.data.vertices]
+        assert min(total) > .99 and max(total) < 1.01
+        assert max(len(v.groups) for v in body.data.vertices) <= 4
+        head = eyes[0].vertex_groups["head"].index
+        assert all(any(g.group == head and g.weight > .5 for g in v.groups) for v in eyes[0].data.vertices)
+        rig.pose(None)
+        bpy.context.view_layer.update()
+        assert np.abs(points(body)-rest).max() < 1e-4, "The rest pose moved the model"
+
+
+def walks():
+    for plan, gaits in ((rigs.animal(), ("walk", "trot")), (rigs.person(), ("walk",))):
+        for gait in gaits:
+            for start, end in (((0, 1, 0), (0, -1.6, 0)), ((0, 0, 0), (2, -1, 0)), ((0, 0, 0), (0, -.15, 0))):
+                scene = fresh()
+                rig = rigs.Rig("Walker", scene, plan)
+                legs = [n for n, spec in plan.limbs.items() if spec["planted"]]
+                size, before, steps = rig.leg_length(legs[0]), None, 120
+                for i in range(steps+1):
+                    pose = rig.walk(start, end, i/steps, gait)
+                    tr = rig.pose(None, **pose)
+                    now = {}
+                    for leg in legs:
+                        ankle, turned = tr[f"{leg} foot"]
+                        bone = plan[f"{leg} foot"]
+                        toes = Vector((*bone[2].xy, min(bone[2].z, 0)))
+                        now[leg] = ankle+turned @ (toes-bone[1]), pose["reach"][leg].z < 1e-6
+                    at = tr[rig.root][0]
+                    assert sum(down for _, down in now.values()) >= (2 if gait == "walk" and len(legs) == 4 else 1)
+                    if before:
+                        for leg in legs:
+                            if now[leg][1] and before[0][leg][1]:
+                                assert (now[leg][0]-before[0][leg][0]).length < 1e-4, (gait, leg, i, "slid")
+                        assert (at-before[1]).length < .10*size, (gait, i, "lurched")
+                    before = now, at.copy()
+                assert not [m for m in rig.misses if m[2] > .02*size], (gait, end, rig.misses[:4])
+                # Both ends stand at rest, facing along the path.
+                home = rig.pose(None, at=end, yaw=pose["yaw"])
+                last = rig.pose(None, **rig.walk(start, end, 1, gait))
+                assert max((home[n][0]-last[n][0]).length for n in home) < .01, (gait, end, "did not settle")
+
+
+def guide():
+    """The code in the rigging guide runs as written, and directions mean what it says."""
+    text = (ROOT/"blender-director/references/rigging.md").read_text(encoding="utf-8")
+    blocks = [part.split("```")[0] for part in text.split("```python\n")[1:]]
+    stage, creature = ({"rigs": rigs} for _ in range(2))
+    exec(blocks[0], stage)
+    scene = fresh()
+    scene.frame_end = 48
+    stage["build"](scene, {"style": "clay"}, {})
+    assert scene.camera and len([o for o in scene.objects if o.type == "ARMATURE"]) == 1
+    exec(blocks[1], creature)
+    plan = creature["plan"]
+    assert plan.chains["trunk"] == ["trunk1", "trunk2", "trunk3"]
+    rig = rigs.Rig("Creature", fresh(), plan)
+    goal = Vector((.25, -.4, .45))
+    tr = rig.pose(1, turn={"head": (30, 0, 0)}, reach={"claw.L": goal}, curve={"trunk": (-60, 0, 0)})
+    assert (tr["claw.L hand"][0]-goal).length < 1e-4 and not rig.misses
+    ahead = Vector((0, -1, 0))
+    assert (tr["head"][1] @ ahead).z < -.4                                      # Down.
+    assert (rig.pose(2, turn={"head": (0, 0, 30)})["head"][1] @ ahead).x > .4   # Its left.
+    assert (rig.pose(3, turn={"head": (0, 30, 0)})["head"][1] @ rigs.Z).x > .4  # Leans to its left.
+    rig.finish()
+    for wrong in (dict(turn={"hed": (0, 0, 0)}), dict(reach={"trunk": goal}), dict(curve={"tail": (0, 0, 0)})):
+        try:
+            rig.pose(1, **wrong)
+        except ValueError as error:
+            assert "Use:" in str(error)
+        else:
+            raise AssertionError(wrong)
+    import motion
+    roles = motion.bones(rigs.Rig("Person", fresh(), rigs.person()).rig)
+    assert {"pelvis", "head", "thigh.L", "shin.R", "foot.L", "upper_arm.R", "forearm.L", "hand.R"} <= set(roles), roles
+
+
+def catches():
+    """Break a good rig in each way the pose test should notice."""
+    def build(harm=None):
+        scene = fresh()
+        plan = rigs.animal()
+        body, eyes = model(scene, plan, .055, .016)
+        rig = rigs.Rig("Test", scene, plan, [body, *eyes], hard={eyes[0]: "chest"} if harm == "eye" else None)
+        if harm == "loose":
+            for group in body.vertex_groups:
+                group.remove(list(range(60)))
+        elif harm == "rigid":  # Every point follows one bone.
+            for v in body.data.vertices:
+                best = max(v.groups, key=lambda g: g.weight).group
+                for g in list(v.groups):
+                    body.vertex_groups[g.group].add((v.index,), float(g.group == best), "REPLACE")
+        elif harm == "thin":
+            for mod in body.modifiers:
+                mod.use_deform_preserve_volume = False
+        rig.pose(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            blend, out = Path(tmp)/"rig.blend", Path(tmp)/"sheet.png"
+            bpy.ops.wm.save_as_mainfile(filepath=str(blend))
+            answer = rig_check.evaluate(str(blend), None, str(out), tmp)
+            assert out.stat().st_size > 20000
+        return answer
+    good = build()
+    assert good["passed"], good["problems"]
+    assert good["joints_tested"] > 15 and len(good["pictures"]) == 8
+    for harm, words in (("loose", "do not follow"), ("rigid", "stretches"), ("thin", "pinches"), ("eye", "comes away")):
+        answer = build(harm)
+        assert not answer["passed"] and any(words in p for p in answer["problems"]), (harm, answer["problems"], answer["measurements"][:3])
+
+
+if __name__ == "__main__":
+    for test in (binds, walks, guide, catches):
+        test()
+        print("Passed", test.__name__, flush=True)

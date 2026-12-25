@@ -4,27 +4,27 @@ The [README](../README.md#setup) has the short version. This page has the detail
 
 ## Install the programs
 
-You need Blender 5.2 or newer, FFmpeg and uv. uv downloads the server and a suitable Python, so there is nothing else to install.
+You need Blender 5.2 or newer and uv. uv downloads the server, a suitable Python and FFmpeg for video, so there is nothing else to install.
 
 Mac, with [Homebrew](https://brew.sh):
 
 ```sh
-brew install ffmpeg uv && brew install --cask blender
+brew install uv && brew install --cask blender
 ```
 
 Windows:
 
 ```sh
-winget install BlenderFoundation.Blender Gyan.FFmpeg astral-sh.uv
+winget install BlenderFoundation.Blender astral-sh.uv
 ```
 
-Ubuntu and other Linux systems with apt and snap:
+Ubuntu and other Linux systems with snap:
 
 ```sh
-sudo apt install ffmpeg && sudo snap install blender --classic && curl -LsSf https://astral.sh/uv/install.sh | sh
+sudo snap install blender --classic && curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-You can also download them yourself: [Blender](https://www.blender.org/download/), [FFmpeg](https://ffmpeg.org/download.html) with FFprobe, H.264 and AAC, and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+You can also download them yourself: [Blender](https://www.blender.org/download/) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ## Apps
 
@@ -60,7 +60,7 @@ Ask the AI to run `check_setup`. It reports what is missing.
 
 ## Steps for an AI agent
 
-1. Check for Blender 5.2 or newer, `ffmpeg`, `ffprobe` and `uvx`. Blender can also be at `/Applications/Blender.app` on macOS or in `C:\Program Files\Blender Foundation` on Windows. For anything missing, show the user the [install command](#install-the-programs) and run it once they agree.
+1. Check for Blender 5.2 or newer and `uvx`. Blender can also be at `/Applications/Blender.app` on macOS or in `C:\Program Files\Blender Foundation` on Windows. For anything missing, show the user the [install command](#install-the-programs) and run it once they agree.
 2. Tell the user that `--produce` lets the AI run Python code on their computer, and ask whether they want it. Without it the server is read-only.
 3. Add the entry from the README to the MCP settings of the app the user is using. Keep their existing entries.
 4. If Blender is anywhere else and not on PATH, set `BLENDER_BIN` to its program in the entry's `env`.
@@ -68,7 +68,7 @@ Ask the AI to run `check_setup`. It reports what is missing.
 
 ## Without uv
 
-Download the repository and use Python 3.11 or newer. This prints settings with the correct paths for your computer:
+Download the repository and use Python 3.11 or newer. Install FFmpeg, or run `python3 -m pip install imageio-ffmpeg`. This prints settings with the correct paths for your computer:
 
 ```sh
 python3 blender-director/scripts/companion.py ~/Films --produce --config

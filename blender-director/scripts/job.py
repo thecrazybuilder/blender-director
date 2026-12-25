@@ -9,6 +9,7 @@ import time
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import director as d
+import polyhaven
 from preview import lock_output
 import review
 
@@ -44,6 +45,8 @@ def collect(root, plan):
     for name in project_inputs(plan):
         src = local_file(root, name)
         files[src.relative_to(root).as_posix()] = d.digest(src)
+    for name in polyhaven.paths(root):
+        files[name] = d.digest(local_file(root, name))
     return files
 
 
