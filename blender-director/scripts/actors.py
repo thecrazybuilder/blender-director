@@ -5,6 +5,8 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 from math import sin, cos, pi, sqrt, exp, atan2, acos
+import json
+from pathlib import Path
 import random
 from rigs import Keyed, ease, fused, relax, solve_ik
 V = Vector
@@ -28,13 +30,14 @@ def basis(y,x=X):
     x.normalize()
     return Matrix((x,y,x.cross(y))).transposed()
 
+RELAXED=1.80  # Turn of a hanging hand from palm forward to palm inward and slightly back.
 PALETTE=dict(
     skin='af6449', lip='894034', blush='bc654b', shadow='733525', liner='321d26',
     hair='2b1924', curl='39202a', lightcurl='472531', iris='66341e',
     eye='fff4df', pupil='1f1420', glint='ffffff', gold='f2ae4c',
     jacket='f6a337', seam='ce602d', rib='923e2e', lining='fcda8c',
     pants='244555', trim='315c68', dark='193241', shirt='fff0cf',
-    sole='ca9b6a', leather='9b4835', sock='ecd8b2'
+    sole='ca9b6a', leather='9b4835', sock='ecd8b2', nail='c98a6d'
 )
 
 class Surface:
@@ -73,11 +76,11 @@ class Surface:
         self.lathe(mat,p,[(r[2]*sin(t),r[0]*cos(t),r[1]*cos(t)) for t in
                          [pi*(i/m-.5)*.996 for i in range(m+1)]],n,rot)
     def skin(self,mat,points,faces,weights):
-        """Add a finished mesh with {bone: weight per vertex}."""
+        """Add a finished mesh with {bone: weight per vertex}. mat is one name or one per face."""
         k=len(self.verts)
         self.verts.extend(map(V,points.tolist()))
         self.faces.extend(tuple(k+i for i in f) for f in faces)
-        self.ids.extend([mat]*len(faces))
+        self.ids.extend([mat]*len(faces) if isinstance(mat,str) else mat)
         self.skins.append((k,weights))
     def hose(self,mat,path,r,n=9,weights=None):
         p=[V(q) for q in path]
@@ -284,55 +287,152 @@ def _clothes(g):
     for j in range(2):
         g.hose('shirt',[c+rr@V((x,-.014,-.004-.006*j)) for x in [-.021+.006*j,.021-.006*j]],.0025)
 
+def _refine(points,faces,*values):
+    """Split every face into four and round the result, keeping its thickness."""
+    n=len(points); size=np.array([len(f) for f in faces])
+    corner=np.concatenate([np.array(f) for f in faces]); after=np.concatenate([np.roll(f,-1) for f in faces])
+    face=np.repeat(np.arange(len(faces)),size)
+    low,high=np.minimum(corner,after),np.maximum(corner,after)
+    edges,edge=np.unique(low*n+high,return_inverse=True)
+    ends=np.stack((edges//n,edges%n),1); degree=np.bincount(ends.ravel(),minlength=n)
+    def add(where,what,count): return np.stack([np.bincount(where,column,count) for column in what.T],1)
+    def split(v):
+        middle=add(face,v[corner],len(faces))/size[:,None]
+        half=(v[ends].sum(1)+add(edge,middle[face],len(edges)))/4
+        around=add(corner,middle[face],n)/degree[:,None]
+        beside=add(ends.ravel(),np.repeat(v[ends].mean(1),2,0),n)/degree[:,None]
+        return (around+2*beside+v*(degree[:,None]-3))/degree[:,None],half,middle
+    aim=2*points-split(points)[0]
+    before=np.empty(len(corner),int); start=0
+    for k in size: before[start:start+k]=edge[np.roll(np.arange(start,start+k),1)]; start+=k
+    new=[tuple(f) for f in np.stack((corner,n+edge,n+len(edges)+face,n+before),1).tolist()]
+    return np.concatenate(split(aim)),new,*(np.concatenate(split(v)) for v in values)
+
 def _hand(g,s,side):
-    """Palm, fingers and thumb as one skin, modeled open and slightly spread."""
-    wrist=V((.208*s,0,.812))
-    shape=Surface(); shape.use('')
-    shape.lathe('skin',wrist,[(-.099,.030,.0125),(-.094,.0385,.0165),(-.080,.0425,.0195,-.001),(-.060,.0415,.0215,-.001),
-        (-.038,.0360,.0220),(-.016,.0295,.0225),(.002,.0275,.0230),(.013,.0262,.0222),(.022,.0215,.0185),(.028,.0135,.0120),(.031,.0040,.0035)],28)
-    shape.oval('skin',wrist+V((s*.022,-.010,-.046)),(.0165,.0150,.030),ry(-.42*s))
-    shape.oval('skin',wrist+V((-s*.024,-.007,-.056)),(.0135,.0135,.030))
-    chains=[(name,[wrist+V((s*q[0],q[1],q[2])) for q in joints],r) for name,(joints,r) in DIGITS.items()]
-    for name,joints,r in chains:
-        path=[]; radii=[]
-        start=joints[0]+(joints[0]-joints[1])*(.0 if name=='thumb' else .32)
-        spine=[start,*joints]
-        lengths=[0.]
-        for a,b in zip(spine,spine[1:]): lengths.append(lengths[-1]+(b-a).length)
-        for i in range(23):
-            d=lengths[-1]*i/22
-            k=min(sum(d>=l for l in lengths[1:]),len(spine)-2)
-            path.append(lerp(spine[k],spine[k+1],(d-lengths[k])/(lengths[k+1]-lengths[k])))
-            # A touch wider at each joint, narrower toward the tip.
-            swell=sum(exp(-((d-l)/.0055)**2) for l in lengths[1:-1])
-            radii.append(r*(1.01-.18*i/22+.060*swell))
-        shape.hose('skin',path,radii,14)
-        shape.oval('skin',path[-1],radii[-1]*1.0,n=14)
-    points,faces,edges=fused(shape.verts,shape.faces,.0029)
-    points=relax(points,edges,4,.5)
-    near=[]; along=[]
-    for name,joints,r in chains:
+    """One continuous skin from hand.json. Knuckles bend inside the palm, above the web, as in a real hand."""
+    points=np.array(HAND['points'])/10000.; faces=HAND['faces']; names=list(DIGITS)
+    owns=np.zeros((len(points),len(names)))
+    for f,digit in zip(faces,HAND['digits']):
+        if digit>=0: owns[list(f),digit]=1
+    along=[]; near=[]
+    for joints,_ in DIGITS.values():
         best=np.full(len(points),9.); t=np.zeros(len(points)); far=0.
         for a,b in zip(joints,joints[1:]):
-            a,d=np.array(a),np.array(b-a); size=np.linalg.norm(d); d=d/size
+            a,d=np.array(a),np.array(b)-np.array(a); size=np.linalg.norm(d); d=d/size
             u=(points-a)@d
             if far: u=np.maximum(u,0)
-            q=np.linalg.norm(points-a-np.minimum(u,size+.02)[:,None]*d,axis=1)
+            q=np.linalg.norm(points-a-np.clip(u,0 if far else -.02,size+.02)[:,None]*d,axis=1)
             closer=q<best
             best=np.where(closer,q,best); t=np.where(closer,far+u,t); far+=size
-        near.append(best/r); along.append(t)
-    own=np.argmin(near,0)
-    parts=[]; palm=np.ones(len(points))
-    for i,(name,joints,r) in enumerate(chains):
-        thumb=name=='thumb'
-        w=(own==i)*step(*((-.004,.022) if thumb else (-.006,.009)),along[i])*(1-step(1.25,2.1,near[i]))
-        w=np.clip(relax(w,edges,5),0,1); w[w<.01]=0
-        one=(joints[1]-joints[0]).length; two=one+(joints[2]-joints[1]).length
-        b,c=step(one-.007,one+.007,along[i]),step(two-.006,two+.006,along[i])
-        parts.append((w,{name+side:1-b,name+'b'+side:b*(1-c),name+'c'+side:b*c}))
-        palm=palm-w
-    total=np.maximum(1-palm,1)  # Neighboring fingers can share a little skin at the web.
-    g.skin('skin',points,faces,_mix((np.clip(palm,0,1),{'hand'+side:1.}),*((w/total,v) for w,v in parts)))
+        near.append(np.maximum(best,.002)); along.append(t)
+    # The thumb carries the soft mound at its root. The palm's edge follows whichever knuckles are nearest.
+    thumb=names.index('thumb'); palm=owns.sum(1)==0
+    mound=np.where(palm,step(-.004,.030,along[thumb])*(1-step(.012,.030,near[thumb])),owns[:,thumb]*step(-.012,.018,along[thumb]))
+    share=np.array(near).T**-3.; share[:,thumb]=0
+    share=np.where(palm[:,None],share,owns); share[:,thumb]=0
+    share/=np.maximum(share.sum(1),1e-9)[:,None]
+    amount=np.stack([share[:,i]*step(-.009,.016,along[i]) for i in range(len(names))],1)*(1-mound)[:,None]
+    amount[:,thumb]=mound
+    edges=np.array(sorted({tuple(sorted(e)) for f in faces for e in zip(f,f[1:]+f[:1])}))
+    amount=np.clip(relax(amount,edges,2),0,1)
+    bend=np.stack([step(sum(sizes[:k+1])-.0075,sum(sizes[:k+1])+.0075,along[i]) for i,sizes in
+                   enumerate([[(V(b)-V(a)).length for a,b in zip(j,j[1:])] for j,_ in DIGITS.values()]) for k in (0,1)],1)
+    points,faces,amount,bend=_refine(points,faces,amount,bend)
+    amount=np.clip(amount,0,1); amount/=np.maximum(amount.sum(1),1)[:,None]; bend=np.clip(bend,0,1)
+    points=points*(s,1,1)+(.208*s,0,.812)
+    if s<0: faces=[f[::-1] for f in faces]
+    # The wrist bends as skin does, and its top stays inside the cuff.
+    cuff=step(.830,.842,points[:,2])
+    parts=[(1-amount.sum(1),{'hand'+side:1-cuff,'forearm_twist'+side:cuff})]
+    for i,name in enumerate(names):
+        b,c=bend[:,2*i],bend[:,2*i+1]
+        parts.append((amount[:,i],{name+side:1-b,name+'b'+side:b*(1-c),name+'c'+side:b*c}))
+    g.skin('skin',points,faces,_mix(*parts))
+    for name,(joints,_) in DIGITS.items():
+        a,b=(V((s*q[0],q[1],q[2])) for q in joints[2:]); wide=.0080 if name=='thumb' else .0050 if name=='digit3' else .0061
+        along_bone=(b-a).normalized(); up=V((s*.95,.10,.30)) if name=='thumb' else V((0,1,0))
+        up=(up-along_bone*up.dot(along_bone)).normalized(); middle=a.lerp(b,.58)
+        local=points-(.208*s,0,.812)-np.array(middle); near=np.linalg.norm(local-np.outer(local@np.array(up),up),axis=1)<.0032
+        turn=Matrix((along_bone.cross(up),up,along_bone)).transposed()
+        g.use(name+'c'+side)
+        g.oval('nail',V((.208*s,0,.812))+middle+up*(float((local@np.array(up))[near].max())-.0010),(wide,.0021,wide*1.28),turn,n=16)
+
+# A foot seen from above, from heel to toe as fractions of its length: inner edge, outer edge.
+FOOT=((0,-.004,.004),(.02,-.052,.052),(.07,-.100,.100),(.15,-.126,.126),(.26,-.133,.138),(.40,-.130,.160),(.54,-.146,.186),
+      (.68,-.176,.200),(.78,-.182,.191),(.86,-.170,.168),(.92,-.145,.128),(.965,-.107,.071),(.99,-.066,.016),(1,-.036,-.018))
+HEEL,LENGTH,BALL=.068,.264,V((0,-.112,.018))
+def _outline(n=52,grow=0.):
+    """The foot's outline for a left shoe, evenly spaced and smooth, moved outward by grow."""
+    ends=[(outer,t) for t,_,outer in FOOT]+[(inner,t) for t,inner,_ in reversed(FOOT)]
+    path=np.array([(x*LENGTH,HEEL-LENGTH*t) for x,t in ends]); path=np.concatenate((path,path[:1]))
+    far=np.concatenate(([0],np.cumsum(np.linalg.norm(np.diff(path,axis=0),axis=1))))
+    fine=np.linspace(0,far[-1],400,endpoint=False); q=np.stack([np.interp(fine,far,path[:,k]) for k in (0,1)],1)
+    for _ in range(140): q=q*.5+(np.roll(q,1,0)+np.roll(q,-1,0))*.25
+    along=np.roll(q,-1,0)-np.roll(q,1,0); along/=np.linalg.norm(along,axis=1)[:,None]
+    q=q+grow*np.stack((-along[:,1],along[:,0]),1)  # Heel to toe down the outside, so this points outward.
+    return q[np.linspace(0,400,n,endpoint=False).astype(int)]
+def _spring(y): return .011*step(-.120,-.200,y)  # The toe of a shoe curves up from the floor.
+def _foot_skin(p,side):
+    toe=step(-.094,-.130,p[:,1]); shin=.75*step(.092,.150,p[:,2])
+    return {'foot'+side:(1-toe)*(1-shin),'toe'+side:toe,'shin'+side:(1-toe)*shin}
+
+def _shoe(g,s,side):
+    """A sneaker on its own last, so left and right differ. The sole flexes at the ball of the foot."""
+    stations,inner,outer=np.array(FOOT).T
+    line=lambda y:LENGTH*np.interp((HEEL-y)/LENGTH,stations,(inner+outer)/2)
+    def add(mat,points,faces):
+        points=np.array(points); weights=_foot_skin(points,side)
+        if s<0: faces=[tuple(f)[::-1] for f in faces]
+        g.skin(mat,points*(s,1,1)+(.096*s,0,0),faces,weights)
+    def made(build):
+        shape=Surface(); shape.use(''); build(shape)
+        return np.array(shape.verts),shape.faces
+    def band(mat,rows):
+        rings=[]
+        for z,grow,width in rows:
+            q=_outline(grow=grow); q[:,0]=line(q[:,1])+(q[:,0]-line(q[:,1]))*width
+            rings.append([V((x,y,z+_spring(y))) for x,y in q])
+        add(mat,*made(lambda shape:shape.join(rings,mat)))
+    band('sole',[(0,-.003,.03),(0,-.003,.4),(0,-.003,.8),(0,-.003,1),(.0025,.0005,1),(.0085,.0010,1),(.0095,-.004,1)])
+    band('shirt',[(.0080,-.004,1),(.0085,.0002,1),(.0170,.0022,1),(.0255,.0014,1),(.0280,-.0010,1),(.0280,-.006,1)])
+    band('seam',[(.0190,-.004,1),(.0190,.0026,1),(.0205,.0029,1),(.0220,.0024,1),(.0220,-.004,1)])
+    size=.0036; top=((0,.050),(.10,.072),(.30,.090),(.42,.092),(.52,.0835),(.62,.0745),(.72,.0665),(.82,.0605),(.90,.0565),(.96,.0490),(1,.0390))
+    def body(shape):
+        rings=[]
+        for u in (.012,.04,.08,.14,.22,.31,.40,.49,.58,.67,.75,.82,.88,.93,.965,.988):
+            low,high=(LENGTH*np.interp(u,stations,edge) for edge in (inner,outer))
+            c,w,h=(low+high)/2,(high-low)/2-.0025,np.interp(u,*zip(*top))-.020
+            rings.append([V((c+w*np.sign(cos(q))*abs(cos(q))**.78,HEEL-LENGTH*u,.020+h*max(0.,sin(q))**.86)) for q in np.linspace(0,2*pi,36,endpoint=False)])
+        shape.join(rings,'leather')
+        shape.lathe('leather',(0,0,0),[(.030,.0350,.080,-.014),(.055,.0365,.077,-.013),(.075,.0370,.070,-.009),(.092,.0370,.0605,-.003),(.108,.0375,.0525,.003),(.124,.0385,.0475,.006),(.140,.0395,.0460,.007)],32)
+    points,faces,edges=fused(*made(body),size)
+    points=relax(points,edges,11)
+    # Move nearby points onto each color's border so the edges are clean.
+    across=points[:,0]-line(points[:,1])
+    cap=points[:,1]+.146+6*across**2
+    points[:,1]-=np.where(abs(cap)<.55*size,cap,0)
+    gap=abs(across)-(.0165+.10*np.clip(points[:,1]+.115,0,1)); opening=(points[:,1]<-.012)&(points[:,2]>.05)
+    points[:,0]-=np.where(opening&(abs(gap)<.55*size)&(cap>size),np.sign(across)*gap,0)
+    middle=np.array([points[list(f)].mean(0) for f in faces]); across=middle[:,0]-line(middle[:,1])
+    cap=middle[:,1]+.146+6*across**2; gap=abs(across)-(.0165+.10*np.clip(middle[:,1]+.115,0,1))
+    points[:,2]+=_spring(points[:,1])
+    add(['shirt' if c<0 else 'lining' if w<0 and -.122<q[1]<-.012 and q[2]>.05 else 'leather' for c,w,q in zip(cap,gap,middle)],points,faces)
+    def on_top(x,y):
+        near=(np.hypot(points[:,0]-x,points[:,1]-y)<.0065)&(points[:,2]>.045)
+        return float(points[near,2].mean())
+    # Trim covers the joins between the tongue, the sides and the toe cap.
+    def trim(mat,edge,order,r):
+        slot=np.digitize(order[edge],np.linspace(order[edge].min(),order[edge].max(),15))
+        add(mat,*made(lambda shape:shape.hose(mat,[points[edge][slot==k].mean(0) for k in np.unique(slot)],r,7)))
+    across=points[:,0]-line(points[:,1]); low=points[:,2]-_spring(points[:,1])
+    gap=abs(across)-(.0165+.10*np.clip(points[:,1]+.115,0,1)); cap=points[:,1]+.146+6*across**2
+    for sign in (1,-1): trim('leather',(abs(gap)<.0004)&(sign*across>0)&(points[:,1]>-.124)&(points[:,1]<-.012)&(low>.05)&(low<.134),points[:,1]+points[:,2],.0024)
+    trim('shirt',(abs(cap)<.0004)&(low>.026),np.arctan2(across,low-.026),.0021)
+    for i in range(5):
+        y=-.111+i*.0165; c=line(y); wide=.0205+.10*(y+.115)
+        path=[(c+wide*u,y+.004*u*u,on_top(c+wide*u,y+.004*u*u)+.0014) for u in np.linspace(-1,1,11)]
+        add('shirt',*made(lambda shape:shape.hose('shirt',path,.0031,8)))
+    add('seam',*made(lambda shape:shape.lathe('seam',(0,.007,0),[(.131,.0385,.0450),(.134,.0425,.0490),(.140,.0440,.0505),(.146,.0425,.0490),(.149,.0385,.0450)],32)))
 
 def _limbs(g,s,side):
     x=.096*s
@@ -344,17 +444,8 @@ def _limbs(g,s,side):
     g.oval('dark',(x+s*.080,-.007,.748),(.022,.070,.028))
     g.use('shin'+side)
     g.lathe('dark',(x,0,0),[(.17,.057,.057),(.178,.064,.062),(.208,.064,.062),(.215,.058,.055)])
-    g.lathe('sock',(x,0,0),[(.065,.052,.052),(.142,.052,.051),(.193,.051,.05)])
-    g.lathe('seam',(x,0,0),[(.15,.052,.052),(.161,.052,.052)])
-    g.use('foot'+side)
-    g.lathe('sole',(x,0,0),[(.000,.059,.119,-.061),(.005,.064,.129,-.063),(.015,.068,.135,-.063),(.026,.068,.136,-.063)])
-    g.lathe('shirt',(x,0,0),[(.018,.067,.135,-.063),(.024,.069,.137,-.063),(.041,.068,.135,-.063),(.046,.066,.133,-.063)])
-    g.lathe('leather',(x,0,0),[(.04,.064,.130,-.062),(.058,.063,.126,-.061),(.075,.062,.115,-.053),(.092,.062,.091,-.034),(.116,.061,.074,-.016),(.137,.059,.063,-.005),(.141,.053,.059,-.003)])
-    g.oval('shirt',(x,-.131,.055),(.055,.064,.031))
-    for i in range(4):
-        y=-.122+i*.016;z=.085+i*.011
-        g.line('shirt',(x-.031,y,z-.006),(x,y-.012,z+.008),(x+.031,y,z-.006),.0036)
-    g.oval('jacket',(x+s*.057,-.024,.086),(.007,.023,.023),n=14)
+    g.lathe('sock',(x,0,0),[(.090,.033,.036),(.142,.034,.037,.003),(.170,.036,.038),(.205,.040,.041)])
+    _shoe(g,s,side)
     x=.208*s
     g.use('upper_arm'+side)
     for h,r in [(1.185,.083),(1.216,.085)]:
@@ -365,15 +456,13 @@ def _limbs(g,s,side):
     _hand(g,s,side)
 
 SIDES=((1,'.L'),(-1,'.R'))
-def _finger(u,base,length,spread):
-    side=(spread,-.05); down=sqrt(1-spread**2-.05**2)
-    return [(u+side[0]*d,side[1]*d,base-down*d) for d in (0.,.43*length,.72*length,length)]
+HAND=json.loads((Path(__file__).resolve().parent/'hand.json').read_text(encoding='utf-8'))
 # Joints from knuckle to fingertip for a left hand, measured from the wrist, with each finger's radius.
-DIGITS={'digit0':(_finger(.0308,-.0900,.071,.16),.0095),
-        'digit1':(_finger(.0104,-.0935,.079,.05),.0098),
-        'digit2':(_finger(-.0102,-.0915,.073,-.06),.0095),
-        'digit3':(_finger(-.0296,-.0850,.057,-.17),.0086),
-        'thumb':([(.021,-.011,-.030),(.0445,-.019,-.060),(.0585,-.024,-.0855),(.0670,-.0275,-.1055)],.0118)}
+DIGITS={'digit0':([(.0271,.0052,-.0827),(.0315,.0008,-.1223),(.0332,-.0035,-.1470),(.0347,-.0070,-.1702)],.0111),
+        'digit1':([(.0080,.0059,-.0840),(.0089,.0058,-.1280),(.0095,.0007,-.1558),(.0098,-.0038,-.1797)],.0110),
+        'digit2':([(-.0119,.0052,-.0816),(-.0139,.0048,-.1226),(-.0145,.0003,-.1489),(-.0152,-.0031,-.1714)],.0106),
+        'digit3':([(-.0295,.0051,-.0774),(-.0344,.0027,-.1089),(-.0355,-.0001,-.1284),(-.0363,-.0019,-.1470)],.0090),
+        'thumb':([(.0200,-.0070,-.0240),(.0442,-.0161,-.0456),(.0578,-.0256,-.0738),(.0710,-.0326,-.0962)],.0154)}
 # Directions of the thumb's three parts when it lies across a closed fist.
 THUMB=((.30,-.62,-.72),(-.30,-.72,-.62),(-.95,-.12,-.30))
 SPLAY={name:atan2(j[1][0]-j[0][0],j[0][2]-j[1][2]) for name,(j,r) in DIGITS.items()}
@@ -392,6 +481,7 @@ def _skeleton():
         bone('thigh'+k,'pelvis',(x,0,.93),(x,0,.496))
         bone('shin'+k,'thigh'+k,(x,0,.496),(x,0,.084))
         bone('foot'+k,'shin'+k,(x,0,.084),(x,-.173,.084))
+        bone('toe'+k,'foot'+k,(x,BALL.y,BALL.z),(x,-.190,BALL.z))
         x=.208*s
         bone('clavicle'+k,'chest',(s*.035,0,1.375),(x,0,1.365))
         bone('upper_arm'+k,'clavicle'+k,(x,0,1.365),(x,0,1.067))
@@ -424,7 +514,7 @@ def _helpers(rig):
     hidden.is_visible=False
     rig.pose.bones['eyes']['bend_axis']=[0,0,0]
     for s,k in SIDES:
-        for name,x in (('forearm',-1),('shin',1),*((d+part,-1) for d in DIGITS if d!='thumb' for part in ('','b','c'))):
+        for name,x in (('forearm',-1),('shin',1),('toe',-1),*((d+part,-1) for d in DIGITS if d!='thumb' for part in ('','b','c'))):
             rig.pose.bones[name+k]['bend_axis']=[x,0,0]  # For the pose test.
         for name in MIDDLE:
             for part in ('_half','_root'):
@@ -518,7 +608,7 @@ class Human(Keyed):
         self.pose(None)
 
     def pose(self,frame,hips=(0,0,.91),yaw=0.,left_foot=None,right_foot=None,
-             left_hand=None,right_hand=None,look=None,foot_yaws=None,foot_pitch=(0.,0.),
+             left_hand=None,right_hand=None,look=None,foot_yaws=None,foot_pitch=(0.,0.),foot_roll=(0.,0.),
              hand_rot=(None,None),curl=(.56,.56),blink=0.,lean=.035,tilt=0.,
              twist=0.,hip_roll=0.,elbow_poles=(None,None),head_tilt=0.,head_nod=0.,
              wrist_follow=(0.,0.),shoulders=((0,0,0),(0,0,0)),
@@ -545,16 +635,20 @@ class Human(Keyed):
         for idx,(s,k) in enumerate(SIDES):
             hip=p+pelvis@(X*(s*.096))
             base=rz(foot_yaws[idx] if foot_yaws is not None else yaw+s*.082)
-            rfoot=base@rx(foot_pitch[idx])
+            flat=base@rx(foot_pitch[idx]); roll=foot_roll[idx]
+            rfoot=flat@rx(roll)
             foot=(left_foot,right_foot)[idx]
             if foot is None: foot=ground+face@(s*.124*X)
-            ankle=V(foot)+Z*.084
+            # A positive roll lifts the heel over the ball while the toes stay flat. A negative one lifts the toes.
+            pivot=(BALL if roll>0 else V((0,HEEL-.010,0)))-Z*.084
+            ankle=V(foot)+Z*.084+flat@pivot-rfoot@pivot
             knee,target=solve_ik(hip,ankle,base@V((s*.092,-1,0)),.434,.412)
             if (target-ankle).length>.0001: self.clamps.append((frame,'foot'+k,(target-ankle).length))
             lat=base@X
             for key,a,b in [('thigh',hip,knee),('shin',knee,target)]:
                 tr[key+k]=(a,basis(b-a,lat)@basis(-Z).transposed())
             tr['foot'+k]=(target,rfoot)
+            tr['toe'+k]=(target+rfoot@(BALL-Z*.084),flat if roll>0 else rfoot)
             socket=V((s*.208,0,.19))+V(shoulders[idx])
             goal=(left_hand,right_hand)[idx]
             if goal is None: goal=rib+chest@socket+face@V((s*.082,-.117,-.507))
@@ -578,7 +672,7 @@ class Human(Keyed):
                 tr[key+k]=(a,basis(b-a,axis)@basis(-Z).transposed())
             hand=hand_rot[idx]
             if hand is None:
-                hand=basis(wrist-elbow,face@X)@basis(-Z).transposed()@rz(-s*1.26)
+                hand=basis(wrist-elbow,face@X)@basis(-Z).transposed()@rz(-s*RELAXED)
             elif wrist_follow[idx]>0:
                 # Follow the arm's direction while keeping the requested palm roll.
                 aim=hand@(-Z)
@@ -587,12 +681,14 @@ class Human(Keyed):
                     hand=aim.rotation_difference(guided.normalized()).to_matrix()@hand
             tr['hand'+k]=(wrist,hand)
             grip=clamp(curl[idx])
-            grip*=.55+.45*grip  # The first half of the range covers relaxed hands.
+            grip*=.42+.58*grip  # The first half of the range covers relaxed hands.
             for j,(name,(joints,_)) in enumerate(DIGITS.items()):
                 at=[V((s*q[0],q[1],q[2])) for q in joints]
                 point,turned=wrist+hand@at[0],hand
                 # Spread fingers draw together as they close. The thumb swings across them.
-                turns=(ry(s*SPLAY[name]*grip)@rx(-grip*(1.18+.05*j)),rx(-grip*(1.42+.03*j)),rx(-grip*.92))
+                # A resting hand curls more toward the little finger. A fist closes them all.
+                fold=grip*(1+(1-grip)*(-.62,-.12,.24,.42,0)[j])
+                turns=(rz(s*grip**2*(-.13,0,.10,.24,0)[j])@ry(s*SPLAY[name]*grip)@rx(-fold*1.46),rx(-fold*1.78),rx(-fold*1.12))
                 for i,(part,a,b) in enumerate(zip(('','b','c'),at,at[1:])):
                     if name=='thumb':
                         closed=(b-a).rotation_difference(V((s*THUMB[i][0],*THUMB[i][1:])))
@@ -619,7 +715,11 @@ def walk(start,end,u,steps=None,end_yaw=None):
     def placement(i,s):
         angle=yaw+(turn if i>=n-2 else 0)
         return on_path(i+1)+rz(angle)@(X*(s*.112)),angle+s*.087
-    soles=[]; toe=[]; angle=[]
+    soles=[]; toe=[]; angle=[]; roll=[]
+    # The heel lands first and the foot leaves the floor from its toes. Short closing steps stay flatter.
+    stride=clamp(delta.length/(n-1)/.28)
+    push=lambda step: .44*stride if 0<step<n else 0.
+    land=lambda step: .25*stride if 0<=step<n-1 else 0.
     for i,(s,side) in enumerate(SIDES):
         j=k if i==k%2 else k-1
         a,az=placement(j-2,s)
@@ -628,7 +728,9 @@ def walk(start,end,u,steps=None,end_yaw=None):
         lift=.077*weight**1.45 if i==k%2 else 0.
         soles.append(lerp(a,b,f)+Z*lift)
         angle.append(lerp(az,bz,f))
-        toe.append(.13*sin(2*pi*phase)*weight if i==k%2 else 0.)
+        toe.append(.13*max(0.,sin(2*pi*phase))*weight if i==k%2 else 0.)
+        roll.append(push(k)*(1-ease(phase/.42))-land(k)*ease((phase-.5)/.42) if i==k%2 else
+                    push(k+1)*ease((phase-.56)/.44)-land(k-1)*(1-ease(phase/.20)))
     # Constant speed through the body of the walk. Ease in and settle.
     along=t-.5
     if t<1: along=.5*t*t
@@ -636,15 +738,15 @@ def walk(start,end,u,steps=None,end_yaw=None):
     fade=ease(t)*ease(n-t)
     travel_yaw=yaw+turn*ease((t-(n-2.25))/2.25)
     sway=-.035*sin(pi*t)
-    hips=on_path(along)+rz(travel_yaw)@(X*sway)+Z*(.908-.019*fade+.016*weight**2*fade)
+    hips=on_path(along)+rz(travel_yaw)@(X*sway)+Z*(.908-.006*fade+.013*weight**2*fade)
     swing=cos(pi*t)*fade
     params=dict(hips=hips,yaw=travel_yaw,left_foot=soles[0],right_foot=soles[1],
-                foot_yaws=angle,foot_pitch=toe,lean=.040+.046*fade,
+                foot_yaws=angle,foot_pitch=toe,foot_roll=roll,lean=.040+.046*fade,
                 twist=.105*swing,hip_roll=.045*sin(pi*t),tilt=.036*sin(pi*t))
     # Palm targets follow shoulder counter-rotation and relaxed elbows.
     for i,(s,side) in enumerate(SIDES):
-        reach=s*.178*swing
-        params[('left_hand','right_hand')[i]]=hips+rz(travel_yaw)@V((s*.304,-.14-reach,-.053+.049*swing**2+.025*reach))
+        ahead=s*swing
+        params[('left_hand','right_hand')[i]]=hips+rz(travel_yaw)@V((s*.300,-.088-.180*ahead,-.064+.060*max(0.,ahead)**2))
     return params
 
 def reach(pose,side,point,amount,rotation=None,grip=0.):
@@ -661,7 +763,7 @@ def reach(pose,side,point,amount,rotation=None,grip=0.):
     out['curl']=curls
     if rotation is not None:
         pair=list(pose.get('hand_rot',(None,None)))
-        start=pair[idx] or rz(pose.get('yaw',0.)-s*1.26)
+        start=pair[idx] or rz(pose.get('yaw',0.)-s*RELAXED)
         pair[idx]=start.to_quaternion().slerp(rotation.to_quaternion(),a).to_matrix()
         out['hand_rot']=pair
     return out
@@ -681,7 +783,7 @@ def wave(pose,side,amount,phase):
     angles=list(pose.get('hand_rot',(None,None)))
     i=0 if side=='left' else 1
     # Open outward from the wrist, then let the fingertips trail the forearm.
-    angles[i]=rot@ry(-s*k*(pi+.36*sin(2*pi*phase-.57)))@rx(-.32*sin(pi*k)-.10*k)@rz(-s*(1-k)*1.26)
+    angles[i]=rot@ry(-s*k*(pi+.36*sin(2*pi*phase-.57)))@rx(-.32*sin(pi*k)-.10*k)@rz(-s*(1-k)*RELAXED)
     out['hand_rot']=angles
     follow=list(pose.get('wrist_follow',(0.,0.)))
     follow[i]=.88-.56*k

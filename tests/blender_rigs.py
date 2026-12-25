@@ -36,7 +36,7 @@ def skin():
     assert min(total) > .97 and max(total) < 1.03, (min(total), max(total))
     used = {names[g.group] for v in actor.body.data.vertices for g in v.groups}
     for side in (".L", ".R"):
-        assert {n+side for n in ("clavicle", "upper_arm_half", "upper_arm_root", "forearm_twist", "thigh_root", "thumbc", "digit3c")} <= used
+        assert {n+side for n in ("clavicle", "upper_arm_half", "upper_arm_root", "forearm_twist", "thigh_root", "thumbc", "digit3c", "toe")} <= used
 
 
 def sweep():
@@ -113,6 +113,46 @@ def takeover():
     assert np.linalg.norm(one-two, axis=1)[keep].max() < .035, np.linalg.norm(one-two, axis=1)[keep].max()
 
 
-for check in (skin, sweep, bends, takeover):
+def hands():
+    """A resting hand curls more toward the little finger. A fist brings the fingertips back to the palm."""
+    actor = actors.Human("A", fresh())
+    def turn(name):
+        return actor.rig.pose.bones[name+".L"].matrix_basis.to_quaternion().angle
+    actor.pose(None, curl=(.5, .5))
+    resting = [turn(f"digit{i}b") for i in range(4)]
+    assert resting == sorted(resting) and resting[3] > 1.5*resting[0], resting
+    actor.pose(None, curl=(1, 1))
+    bpy.context.view_layer.update()
+    bones = actor.rig.pose.bones
+    for i in range(4):
+        tip = bones["hand.L"].matrix.inverted() @ bones[f"digit{i}c.L"].tail
+        knuckle = bones["hand.L"].matrix.inverted() @ bones[f"digit{i}.L"].head
+        assert (tip-knuckle).length < .040, (i, (tip-knuckle).length)
+
+
+def feet():
+    """The heel lands first, the toes leave last, and whatever touches the floor stays where it is."""
+    actor = actors.Human("A", fresh())
+    actor.rig.data.pose_position = "REST"
+    rest = points(actor.body)
+    actor.rig.data.pose_position = "POSE"
+    parts = {(s, part): np.flatnonzero((rest[:, 2] < .003) & (s*rest[:, 0] > 0) & where) for s in (1, -1)
+             for part, where in (("heel", rest[:, 1] > .045), ("toe", (rest[:, 1] < -.132) & (rest[:, 1] > -.145)))}
+    frames = []
+    for f in range(73):
+        actor.pose(None, **actors.walk((0, .8, 0), (0, -.8, 0), f/72, steps=6))
+        frames.append(points(actor.body))
+    assert not actor.clamps, actor.clamps[:3]
+    assert min(p[:, 2].min() for p in frames) > -.003, "The shoes sink into the floor"
+    for (s, part), ids in parts.items():
+        path = np.array([p[ids].mean(0) for p in frames])
+        down = path[:, 2] < rest[ids, 2].mean()+.0015
+        slide = np.linalg.norm(np.diff(path[:, :2], axis=0), axis=1)[down[1:] & down[:-1]]
+        assert len(slide) > 12 and slide.max() < .001, (s, part, len(slide), slide.max())
+    lift = [np.array([p[parts[1, part], 2].mean() for p in frames])[24:48] for part in ("heel", "toe")]
+    assert max(lift[0]) > .05 and max(lift[1]) > .05, [max(x) for x in lift]
+
+
+for check in (skin, sweep, bends, hands, feet, takeover):
     check()
     print("Passed", check.__name__)
