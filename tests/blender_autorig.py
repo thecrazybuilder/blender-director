@@ -237,6 +237,38 @@ def low_hands():
                 assert share > .6, f"{finger}{side} has only {share:.2f} of its own skin"
 
 
+def lifted_arms():
+    """The sides of the body and the clothes on them stay when arms go up that hung close to them."""
+    scene = fresh()
+    mesh, _ = body(scene, 76)
+    vest = rigs.fuse(scene, "Vest", [tube((0, 0, 1.02), (0, 0, 1.24), .142)], .008)
+    make = autorig._plan
+
+    def bare(*known):                                   # Without the hints about the flanks, which come from a coarser look.
+        plan = make(*known)
+        plan.ribs.clear()
+        return plan
+    autorig._plan = bare
+    try:
+        rig = autorig.person("Hero", scene, [mesh, vest])
+    finally:
+        autorig._plan = make
+    low, pit = rig.plan["spine"][1].z, rig.plan["arm.L upper"][1].z-.20
+    side = [abs(at.x) < .15 and low < at.z < pit for ob in rig.parts for at in (ob.matrix_world @ v.co for v in ob.data.vertices)]
+    assert sum(side) > 300, sum(side)
+
+    def seen():
+        bpy.context.view_layer.update()
+        graph = bpy.context.evaluated_depsgraph_get()
+        return [ob.matrix_world @ v.co for ob in rig.parts for v in ob.evaluated_get(graph).data.vertices]
+    rig.pose(None)
+    before = seen()
+    for way, turn in (("front", (-90, 0, 0)), ("side", (0, -110, 0))):
+        rig.pose(None, turn={"arm.L upper": turn, "arm.R upper": (turn[0], -turn[1], 0)})
+        moved = max((a-b).length for a, b, own in zip(before, seen(), side) if own)
+        assert moved < .02, f"arms to the {way} drag the body by {100*moved:.0f} cm"
+
+
 def files():
     """The example in the guide, with a file that has an old skeleton, a prop, long hair and glowing materials."""
     scene = fresh()
@@ -319,7 +351,7 @@ def refuses():
 
 if __name__ == "__main__":
     chosen = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
-    for test in (finds, moves, dressed, cloth, low_hands, files, refuses):
+    for test in (finds, moves, dressed, cloth, low_hands, lifted_arms, files, refuses):
         if not chosen or test.__name__ in chosen:
             test()
             print("Passed", test.__name__, flush=True)

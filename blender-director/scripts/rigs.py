@@ -433,10 +433,10 @@ def _cover(points, center):
     return len(np.unique((turn/(2*pi)*24).astype(int) % 24))/24
 
 
-def drapes(points, tris, piece, legs, levels):
-    """Which points belong to cloth that hangs around the legs. A trouser leg wraps one leg, a skirt wraps
-    both and a coat tail wraps none. Legs are lines of points from hip to foot."""
-    out = np.zeros(len(points))
+def rings(points, tris, piece, lines, levels):
+    """Slice a surface at some heights and tell which lines its outline runs around there. Lines are points from
+    top to bottom. Returns a column for each line, and which points lie near a slice."""
+    out, found = np.zeros((len(points), len(lines)), bool), np.zeros(len(points), bool)
     sides = np.sort(np.concatenate((tris[:, :2], tris[:, 1:], tris[:, ::2])), 1)
     keys, side = np.unique(sides[:, 0].astype(np.int64)*len(points)+sides[:, 1], return_inverse=True)
     a, b = np.divmod(keys, len(points))
@@ -452,20 +452,30 @@ def drapes(points, tris, piece, legs, levels):
         number = np.full(len(keys), -1)
         number[nodes] = np.arange(len(nodes))
         hit = cut[side]
-        lines = number[side[hit.sum(1) == 2][hit[hit.sum(1) == 2]].reshape(-1, 2)]
-        curve = _pieces(len(nodes), lines)
-        centers = [np.array([np.interp(level, leg[::-1, 2], leg[::-1, i]) for i in (0, 1)]) for leg in legs]
+        joins = number[side[hit.sum(1) == 2][hit[hit.sum(1) == 2]].reshape(-1, 2)]
+        curve = _pieces(len(nodes), joins)
+        centers = [np.array([np.interp(level, line[::-1, 2], line[::-1, i]) for i in (0, 1)]) for line in lines]
         steps = np.linspace(0, 1, 7)[:, None, None]
-        dense = spots[lines[:, 0]]*(1-steps)+spots[lines[:, 1]]*steps
-        hangs = np.zeros(curve.max()+1, bool)
-        for c in range(len(hangs)):
-            at = dense[:, curve[lines[:, 0]] == c].reshape(-1, 3)
-            hangs[c] = len(at) > 0 and sum(_cover(at, center) > .75 for center in centers) != 1
+        dense = spots[joins[:, 0]]*(1-steps)+spots[joins[:, 1]]*steps
+        around, real = np.zeros((curve.max()+1, len(lines)), bool), np.zeros(curve.max()+1, bool)
+        for c in range(len(around)):
+            at = dense[:, curve[joins[:, 0]] == c].reshape(-1, 3)
+            if len(at):
+                around[c], real[c] = [_cover(at, center) > .75 for center in centers], True
         near = np.flatnonzero(nearest == k)
         for part in np.array_split(near, len(near)*len(nodes)//4000000+1):
             far = ((points[part, None]-spots[None])**2).sum(2)+1e6*(piece[part, None] != piece[a[nodes]][None])
-            out[part] = hangs[curve[far.argmin(1)]]*(far.min(1) < 1e6)
-    return out
+            own = curve[far.argmin(1)]
+            found[part] = real[own] & (far.min(1) < 1e6)
+            out[part] = around[own] & found[part, None]
+    return out, found
+
+
+def drapes(points, tris, piece, legs, levels):
+    """Which points belong to cloth that hangs around the legs. A trouser leg wraps one leg, a skirt wraps
+    both and a coat tail wraps none. Legs are lines of points from hip to foot."""
+    around, found = rings(points, tris, piece, legs, levels)
+    return (found & (around.sum(1) != 1)).astype(float)
 
 
 def _root(label, k):
@@ -685,22 +695,26 @@ class Rig(Keyed):
                     w *= ((1-full)/np.maximum(1-has, 1e-6))[:, None]
                     w[:, head] = full
                 return w
+        skins = []
         for ob, at in soft:
-            w = weigh(at, normals=_normals(at, triangles([tuple(f.vertices) for f in ob.data.polygons])))
             # Imported models repeat points along texture seams. Treat each spot as one point so seams stay closed.
+            tris = triangles([tuple(f.vertices) for f in ob.data.polygons])
             spots, same = np.unique(np.round(at/(1e-5*max(np.ptp(whole, axis=0)))).astype(int), axis=0, return_inverse=True)
-            same = same.ravel()
+            same, first = same.ravel(), np.unique(same, return_index=True)[1]
             split = len(spots) < len(at)
-            if split:
-                full, first = at, np.unique(same, return_index=True)[1]
-                at, w = at[first], w[first]
             edges = _mesh_points(ob.data, "vertices", ob.data.edges, 2, int)
             edges = np.unique(np.sort(same[edges], 1), axis=0) if split and len(edges) else edges
+            skins.append((ob, at, tris, same, first, split, edges, _pieces(len(spots) if split else len(at), edges)))
+        sides = self._sides([(at[first], same[tris], piece) if split else (at, tris, piece) for _, at, tris, same, first, split, _, piece in skins])
+        for ob, at, tris, same, first, split, edges, piece in skins:
+            w = weigh(at, normals=_normals(at, tris))
+            if split:
+                full, at, w, tris = at, at[first], w[first], same[tris]
+            if sides:
+                w = sides(w, at, tris, piece)
             if len(edges):
                 w = relax(w, edges, 2, .5)
-            piece = _pieces(len(at), edges)
-            tris = triangles([tuple(f.vertices) for f in ob.data.polygons])
-            w = self._drape(w, at, self._hanging(at, same[tris] if split else tris, edges, piece, w[:, arms].sum(1)), names)
+            w = self._drape(w, at, self._hanging(at, tris, edges, piece, w[:, arms].sum(1)), names)
             loose = np.zeros(len(at))
             if piece.max() or len(soft) > 1:
                 order, stiff = np.argsort(piece, kind="stable"), []
@@ -720,7 +734,8 @@ class Rig(Keyed):
                             w[np.ix_(own, arms)] = 0
                             w[own] /= np.maximum(w[own].sum(1, keepdims=True), 1e-6)
                 for own in _touching(at, stiff, small):  # A flower and its leaves stay together.
-                    w[own] = weigh(at[own].mean(0)[None])[0]
+                    middle = at[own].mean(0)[None]
+                    w[own] = (sides(weigh(middle), middle) if sides else weigh(middle))[0]
             if arms and w[:, arms].sum(1).max() > .5:
                 covers.append(ob)
             elif loose.max() > .1:
@@ -755,6 +770,79 @@ class Rig(Keyed):
                 for i in np.flatnonzero((keep[:, column] == bone) & (top[:, column] > 0)).tolist():
                     group.add((i,), float(top[i, column]), "REPLACE")
         self._attach(ob)
+
+    def _sides(self, soft):
+        """Tell arms from the side of the body they hang against. What runs around an arm belongs to it, and what runs
+        around the spine does not follow it. Returns a function that corrects the weights of a mesh, or None."""
+        arms = [spec["bones"] for spec in self.limbs.values() if "palm" in spec]
+        trunk = [n for n in ("neck", "chest", "spine", self.root) if n in self.plan]
+        if len(arms) != 2 or len(trunk) < 3:
+            return None
+        lines = [np.array([self.plan[n][1] for n in bones]+[self.plan[bones[2]][2]]) for bones in arms]
+        spine = np.array([self.plan[n][1] for n in trunk])
+        top, low = min(line[0][2] for line in lines), max(max(line[-1][2] for line in lines), spine[-1][2])
+        size = np.linalg.norm(lines[0][0]-lines[0][2])
+        if top-low < .4*size or any((np.diff(line[:, 2]) >= 0).any() for line in (*lines, spine)):
+            return None                                 # The arms are held out.
+        names, levels = list(self.joints), np.linspace(low, top, 22)[:-1]
+        family = [[i for i, n in enumerate(names) if bones[0] in self._above(n)] for bones in arms]
+        rest = [i for i in range(len(names)) if i not in family[0]+family[1]]
+
+        def owners(at, tris, piece):
+            around, found = rings(at, tris, piece, [*lines, spine], levels)
+            found &= at[:, 2] > low
+            return [found & around[:, k] & (around.sum(1) == 1) for k in range(3)]
+        # The armhole runs up the gap between body and arm to the armpit, where the outlines meet, and on to the shoulder.
+        gaps = [[], []]
+        for at, tris, piece in soft:
+            *sleeves, body = owners(at, tris, piece)
+            nearest = np.abs(at[:, 2][:, None]-levels).argmin(1)
+            for k, own in enumerate(sleeves):
+                wide = np.abs(at[:, 0]-spine[0][0])
+                side = body & ((at[:, 0] > spine[0][0]) == (lines[k][0][0] > spine[0][0]))
+                if own.any() and side.any() and len(np.unique(nearest[own & np.isin(nearest, nearest[side])])) > len(gaps[k]):
+                    gaps[k] = [(levels[i], (wide[side & (nearest == i)].max()+wide[own & (nearest == i)].min())/2)
+                               for i in range(len(levels)) if (side & (nearest == i)).any() and (own & (nearest == i)).any()]
+        if min(map(len, gaps)) < 2 or min(gap[-1][0] for gap in gaps) < low+.1*size:
+            return None
+
+        def correct(w, at, tris=None, piece=None):
+            out = w.copy()
+
+            def move(own, keep, bones, amount):
+                """Give points to some bones. What the others lose goes to the nearest of these."""
+                if own.any():
+                    far = np.stack([_segment(at[own], np.array(self.plan[n][1]), np.array(self.plan[n][2])) for n in bones], 1)
+                    near = 1/np.maximum(far, 1e-6)**4
+                    new = np.zeros((own.sum(), len(names)))
+                    new[:, keep] = out[np.ix_(own, keep)]
+                    new[:, [names.index(n) for n in bones]] += (1-new.sum(1))[:, None]*near/near.sum(1, keepdims=True)
+                    out[own] = out[own]*(1-amount[own, None])+new*amount[own, None]
+            *sleeves, body = [np.zeros(len(at), bool)]*3 if tris is None else owners(at, tris, piece)
+            for line, gap, bones, own, mine in zip(lines, gaps, arms, sleeves, family):
+                pit, joint = gap[-1][0], line[0]
+                high, wide = np.array([*gap, (max(joint[2], pit+.02*size), max(gap[-1][1], abs(joint[0]-spine[0][0])+.09*size))]).T
+                here = ((at[:, 0] > spine[0][0]) == (joint[0] > spine[0][0])) & ((at[:, 2] > line[1][2]) | body) & ~own
+                fade = np.clip((pit-at[:, 2])/(.13*size), 0, 1)
+                fade = fade*fade*(3-2*fade)
+                soft = np.interp(at[:, 2], (pit-.13*size, pit, joint[2]), (.012*size, .035*size, .12*size))
+                most = np.clip((np.abs(at[:, 0]-spine[0][0])-np.interp(at[:, 2], high, wide))/(2*soft)+.5, 0, 1)
+                most = np.where(body & (at[:, 2] < pit), np.minimum(most, .5*(1-fade)), most)
+                most = most*most*(3-2*most)
+                share, blade = out[:, mine].sum(1), self.plan[bones[0]][0]
+                over = share > most
+                move(here & over, rest, trunk if blade in trunk else [*trunk, blade], np.where(over, 1-most/np.maximum(share, 1e-6), 0))
+                move(own, mine, bones[:2], fade)
+            return out
+        return correct
+
+    def _above(self, name):
+        """A bone and everything it hangs from."""
+        out = []
+        while name:
+            out.append(name)
+            name = self.plan[name][0]
+        return out
 
     def _legs(self):
         """The bones of two legs, their lines from hip to ankle and the middle of the hips and ankles."""
