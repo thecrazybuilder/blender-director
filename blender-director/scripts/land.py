@@ -8,7 +8,7 @@ from math import ceil, cos, hypot, pi, radians, sin
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Matrix, Quaternion, Vector as V
+from mathutils import Quaternion, Vector as V
 from mathutils.bvhtree import BVHTree
 
 MOST = 1_500_000                                        # Points of one object
