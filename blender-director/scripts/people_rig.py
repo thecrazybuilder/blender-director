@@ -197,7 +197,10 @@ def _material(kind, note, color=None):
                                                 "tongue": .35, "shoes": .5}.get(kind, .8)
     if kind in ("hair", "beard", "brows", "lashes"):
         shader.inputs["Specular IOR Level"].default_value = .25
-        if cover and kind in ("hair", "beard") and not .75 < _grain(cover.image) < 1.35:       # The shine breaks up along the strands.
+        curly = cover and kind in ("hair", "beard") and .75 < _grain(cover.image) < 1.35
+        if curly:                                       # Curls scatter light. A shine would show the pieces the hair is made of.
+            shader.inputs["Roughness"].default_value, shader.inputs["Specular IOR Level"].default_value = 1., .04
+        elif cover and kind in ("hair", "beard"):       # The shine breaks up along the strands.
             gray, strands = nodes.new("ShaderNodeRGBToBW"), nodes.new("ShaderNodeBump")
             strands.inputs["Strength"].default_value, strands.inputs["Distance"].default_value = .5, .001
             link(cover.outputs["Color"], gray.inputs[0])
@@ -354,8 +357,8 @@ class Person(rigs.Rig):
         along /= np.maximum(np.linalg.norm(along, axis=1, keepdims=True), 1e-12)
         area = np.linalg.norm(np.cross(a, b), axis=1)/2*(np.abs(turn) > 1e-9)
         tree, middle = BVHTree.FromPolygons(points.tolist(), corners.tolist()), np.array([0, points[:, 1].mean(), np.quantile(points[:, 2], .7)])
-        steps, rings, ties, shades = 10, [], [], []
-        for k in chance.choice(len(area), int(min(4200, 60000*area.sum()/size**2)), p=area/area.sum()):
+        steps, rings, ties, shades = 7 if curly else 10, [], [], []
+        for k in chance.choice(len(area), int(min(9000 if curly else 4200, 60000*area.sum()/size**2)), p=area/area.sum()):
             u, v = sorted(chance.random(2))
             spot = p[k].T @ (u, v-u, 1-v)
             out = (spot-middle)/np.linalg.norm(spot-middle)
@@ -406,7 +409,7 @@ class Person(rigs.Rig):
         shader, shade = next(m for m in mat.node_tree.nodes if m.type == "BSDF_PRINCIPLED"), mat.node_tree.nodes.new("ShaderNodeAttribute")
         shade.attribute_name = "Shade"
         mat.node_tree.links.new(shade.outputs["Color"], shader.inputs["Base Color"])
-        shader.inputs["Roughness"].default_value = .38
+        shader.inputs["Roughness"].default_value = .8 if curly else .38
         data.materials.append(mat)
         ob = bpy.data.objects.new("Loose hair", data)
         self.scene.collection.objects.link(ob)
