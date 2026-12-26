@@ -1,5 +1,5 @@
 """Build bodies with known joints, hide the answer and prove that autorig finds them again."""
-from math import cos, radians, sin
+from math import cos, pi, radians, sin
 import os
 from pathlib import Path
 import sys
@@ -179,6 +179,45 @@ def dressed():
     assert len(before) == len(hair.data.vertices)
 
 
+def cloth():
+    """A lifted leg leaves the other thigh alone, and the middle of a skirt hangs from the hips."""
+    scene = fresh()
+    mesh, _ = body(scene, 0)
+    bpy.ops.object.select_all(action="DESELECT")
+    for ob in (*(tube((s*.0345, 0, .80), (s*.0345, 0, .60), .034) for s in (1, -1)), mesh):
+        cut = ob.modifiers.new("Cut", "REMESH") if ob != mesh else None
+        if cut:                                                                  # Trouser legs that press together.
+            cut.mode, cut.voxel_size = "VOXEL", .008
+            bpy.context.view_layer.objects.active = ob
+            bpy.ops.object.modifier_apply(modifier=cut.name)
+        ob.select_set(True)
+        bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.join()
+    rings, around = 24, 48
+    spots = [((.185+.05*i/rings)*sin(2*pi*k/around), (.16+.05*i/rings)*cos(2*pi*k/around), 1.02-.50*i/rings)
+             for i in range(rings+1) for k in range(around)]
+    quads = [(i*around+k, i*around+(k+1) % around, (i+1)*around+(k+1) % around, (i+1)*around+k) for i in range(rings) for k in range(around)]
+    data = bpy.data.meshes.new("Skirt")
+    data.from_pydata(spots, [], quads)
+    skirt = bpy.data.objects.new("Skirt", data)
+    scene.collection.objects.link(skirt)
+    rig = autorig.person("Hero", scene, [mesh, skirt])
+    legs, skirt = (next(ob for ob in rig.parts if ("Skirt" in ob.name) == wears) for wears in (False, True))
+
+    def shapes(**pose):
+        rig.pose(None, **pose)
+        bpy.context.view_layer.update()
+        graph = bpy.context.evaluated_depsgraph_get()
+        return [[ob.matrix_world @ v.co for v in ob.evaluated_get(graph).data.vertices] for ob in (legs, skirt)]
+    rest, up = shapes(), shapes(reach={"leg.L": (.12, -.40, .40)})
+    other = [(p-q).length for p, q in zip(rest[0], up[0]) if p.x < -.006 and .35 < p.z < .80 and abs(p.x) < .25]
+    lifted = [(p-q).length for p, q in zip(rest[0], up[0]) if .02 < p.x < .16 and .45 < p.z < .60]
+    assert len(other) > 300 and max(other) < .05 and min(lifted) > .1, (max(other), min(lifted))
+    hem = {k: (rest[1][rings*around+k]-up[1][rings*around+k]).length for k in range(around)}
+    middle, side = max(hem[0], hem[around//2]), max(hem[k] for k in range(around//8, 3*around//8))
+    assert middle < .10 and side > 2*middle, (middle, side)
+
+
 def files():
     """The example in the guide, with a file that has an old skeleton, a prop, long hair and glowing materials."""
     scene = fresh()
@@ -261,7 +300,7 @@ def refuses():
 
 if __name__ == "__main__":
     chosen = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
-    for test in (finds, moves, dressed, files, refuses):
+    for test in (finds, moves, dressed, cloth, files, refuses):
         if not chosen or test.__name__ in chosen:
             test()
             print("Passed", test.__name__, flush=True)

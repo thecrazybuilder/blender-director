@@ -164,10 +164,21 @@ def animal(length=.9, height=.6, width=.22, tail=.4, head=.24):
 
 # Skin
 
+
 def _mesh_points(mesh, attribute, items, n, kind=float):
     out = np.empty(len(items)*n, kind)
     items.foreach_get(attribute, out)
     return out.reshape(-1, n) if n > 1 else out
+
+
+def _normals(points, tris):
+    """Outward directions at the points of a surface."""
+    a, b, c = (points[tris[:, i]] for i in range(3))
+    face, out = np.cross(b-a, c-a), np.zeros_like(points)
+    for i in range(3):
+        for k in range(3):
+            out[:, k] += np.bincount(tris[:, i], face[:, k], len(points))
+    return out/np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
 
 
 def fused(verts, faces, size):
@@ -297,7 +308,7 @@ class Field:
     Heat spreads from the bones through a grid of cells, so an arm resting beside the body does not
     pull it, and overlapping parts move together. Open, overlapping and separate shapes all work."""
 
-    def __init__(self, points, faces, heads, tails, cells=26000):
+    def __init__(self, points, faces, heads, tails, cells=26000, apart=None):
         tris = triangles(faces)
         low, high = points.min(0), points.max(0)
         size = max(high-low)/40
@@ -316,9 +327,9 @@ class Field:
         self.centers = self.low+(cell+.5)*self.h
         steps = np.array([(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)])
         near = np.stack([self.index[tuple((cell+s).T)] for s in steps], 1)
-        self.weights = self._heat(near, heads, tails)
+        self.weights = self._heat(near, heads, tails, apart)
 
-    def _heat(self, near, heads, tails):
+    def _heat(self, near, heads, tails, apart):
         n, bones = len(near), len(heads)
         label, far = np.full(n, -1), np.full(n, np.inf)
         length = np.linalg.norm(tails-heads, axis=1)
@@ -349,6 +360,9 @@ class Field:
         if len(lost):
             all_far = np.stack([_segment(self.centers[lost], heads[b], tails[b]) for b in range(bones)])
             label[lost], far[lost] = all_far.argmin(0), all_far.min(0)
+        if apart is not None:  # No heat passes between parts that only touch, such as two thighs or a hand on a hip.
+            near = np.where((near >= 0) & ~apart[label[:, None], label[near]], near, -1)
+        self.label, self.apart = label, apart
         fixed = np.zeros((n, bones), np.float32)
         fixed[np.arange(n), label] = 1
         pull = (1.6*self.h**2/np.maximum(far, .7*self.h)**2)[:, None].astype(np.float32)
@@ -366,8 +380,19 @@ class Field:
                 break
         return w[:n]
 
-    def at(self, points):
+    def _side(self, points, normals):
+        """The bone just under the skin, which tells two touching parts apart."""
+        best, found = np.full(len(points), -1), np.zeros(len(points), bool)
+        for deep in (.9, .5, 1.4, .1):
+            cell = ((points-normals*deep*self.h-self.low)/self.h).astype(int)
+            i = self.index[tuple(np.clip(cell, 0, np.array(self.index.shape)-1).T)]
+            new = ~found & (i >= 0)
+            best[new], found = self.label[i[new]], found | new
+        return best
+
+    def at(self, points, normals=None):
         """Weights for points on or near the body."""
+        side = self._side(points, normals) if normals is not None and self.apart is not None else None
         spot = (points-self.low)/self.h-.5
         base = np.floor(spot).astype(int)
         part = spot-base
@@ -376,6 +401,8 @@ class Field:
         for corner in np.ndindex(2, 2, 2):
             i = self.index[tuple(np.clip(base+corner, 0, top).T)]
             share = np.where(np.array(corner), part, 1-part).prod(1)*(i >= 0)
+            if side is not None:
+                share[(side >= 0) & self.apart[side, self.label[i]]] = 0
             out += share[:, None]*self.weights[i]
             total += share
         for i in np.flatnonzero(total < 1e-6):
@@ -397,6 +424,47 @@ def _pieces(n, edges):
             if (label == old).all():
                 break
     return np.unique(label, return_inverse=True)[1]
+
+
+def _cover(points, center):
+    """How much of the way around a center a set of points reaches, from 0 to 1."""
+    turn = np.arctan2(points[:, 1]-center[1], points[:, 0]-center[0])
+    return len(np.unique((turn/(2*pi)*24).astype(int) % 24))/24
+
+
+def drapes(points, tris, piece, legs, levels):
+    """Which points belong to cloth that hangs around the legs. A trouser leg wraps one leg, a skirt wraps
+    both and a coat tail wraps none. Legs are lines of points from hip to foot."""
+    out = np.zeros(len(points))
+    sides = np.sort(np.concatenate((tris[:, :2], tris[:, 1:], tris[:, ::2])), 1)
+    keys, side = np.unique(sides[:, 0].astype(np.int64)*len(points)+sides[:, 1], return_inverse=True)
+    a, b = np.divmod(keys, len(points))
+    side = side.ravel().reshape(3, -1).T                # The three sides of each triangle.
+    nearest = np.abs(points[:, 2][:, None]-np.array(levels)).argmin(1)
+    for k, level in enumerate(levels):
+        za, zb = points[a, 2]-level, points[b, 2]-level
+        cut = (za < 0) != (zb < 0)
+        if not cut.any():
+            continue
+        nodes = np.flatnonzero(cut)
+        spots = points[a[nodes]]+(points[b[nodes]]-points[a[nodes]])*(za[nodes]/(za[nodes]-zb[nodes]))[:, None]
+        number = np.full(len(keys), -1)
+        number[nodes] = np.arange(len(nodes))
+        hit = cut[side]
+        lines = number[side[hit.sum(1) == 2][hit[hit.sum(1) == 2]].reshape(-1, 2)]
+        curve = _pieces(len(nodes), lines)
+        centers = [np.array([np.interp(level, leg[::-1, 2], leg[::-1, i]) for i in (0, 1)]) for leg in legs]
+        steps = np.linspace(0, 1, 7)[:, None, None]
+        dense = spots[lines[:, 0]]*(1-steps)+spots[lines[:, 1]]*steps
+        hangs = np.zeros(curve.max()+1, bool)
+        for c in range(len(hangs)):
+            at = dense[:, curve[lines[:, 0]] == c].reshape(-1, 3)
+            hangs[c] = len(at) > 0 and sum(_cover(at, center) > .75 for center in centers) != 1
+        near = np.flatnonzero(nearest == k)
+        for part in np.array_split(near, len(near)*len(nodes)//4000000+1):
+            far = ((points[part, None]-spots[None])**2).sum(2)+1e6*(piece[part, None] != piece[a[nodes]][None])
+            out[part] = hangs[curve[far.argmin(1)]]*(far.min(1) < 1e6)
+    return out
 
 
 def _root(label, k):
@@ -578,11 +646,12 @@ class Rig(Keyed):
             heads, tails = (np.array([self.plan[n][i] for n in names]) for i in (1, 2))
             whole = np.concatenate(points)
             ribs = [(names.index(n), *ends) for n, *ends in self.plan.ribs]
-            field = Field(whole, faces, *(np.array([*ends, *(rib[i] for rib in ribs)]) for i, ends in ((1, heads), (2, tails))))
+            field = Field(whole, faces, *(np.array([*ends, *(rib[i] for rib in ribs)]) for i, ends in ((1, heads), (2, tails))),
+                          apart=self._apart([*names, *(names[rib[0]] for rib in ribs)]))
             for extra, (bone, *_) in enumerate(ribs, len(names)):
                 field.weights[:, bone] += field.weights[:, extra]
             field.weights = field.weights[:, :len(names)]
-            small = .13*max(np.ptp(whole, axis=0))
+            small = .11*max(np.ptp(whole, axis=0))
             hands = self._hands(whole, faces, field, names, heads, tails)
             moving = [i for i, n in enumerate(names) if any(n in bones for bones in self.curl.values())
                       or any(n == spec.get("toes") for spec in self.limbs.values())]
@@ -595,9 +664,9 @@ class Rig(Keyed):
             head = names.index("head") if arms and "head" in names else None
             hair, covers = [], []
 
-            def weigh(points, face=True):
+            def weigh(points, face=True, normals=None):
                 """Fingers lie so close together that hands get a finer grid of their own."""
-                w = field.at(points)
+                w = field.at(points, normals)
                 for family, fine in hands:
                     total = w[:, family].sum(1)
                     own = total > .02
@@ -616,7 +685,7 @@ class Rig(Keyed):
                     w[:, head] = full
                 return w
         for ob, at in soft:
-            w = weigh(at)
+            w = weigh(at, normals=_normals(at, triangles([tuple(f.vertices) for f in ob.data.polygons])))
             # Imported models repeat points along texture seams. Treat each spot as one point so seams stay closed.
             spots, same = np.unique(np.round(at/(1e-5*max(np.ptp(whole, axis=0)))).astype(int), axis=0, return_inverse=True)
             same = same.ravel()
@@ -629,6 +698,8 @@ class Rig(Keyed):
             if len(edges):
                 w = relax(w, edges, 2, .5)
             piece = _pieces(len(at), edges)
+            tris = triangles([tuple(f.vertices) for f in ob.data.polygons])
+            w = self._drape(w, at, same[tris] if split else tris, edges, piece, names)
             loose = np.zeros(len(at))
             if piece.max() or len(soft) > 1:
                 order, stiff = np.argsort(piece, kind="stable"), []
@@ -678,6 +749,60 @@ class Rig(Keyed):
             for ob, loose in hair:
                 self._clear(ob, loose, covers, .03*small)
         return self
+
+    def _drape(self, w, at, tris, edges, piece, names):
+        """Hang skirts and coat tails from the hips. Their sides follow the legs and their middle does not."""
+        legs = [spec["bones"] for spec in self.limbs.values() if spec["planted"]]
+        if len(legs) != 2 or not len(edges):
+            return w
+        lines = [np.array([self.plan[bones[0]][1], self.plan[bones[1]][1], self.plan[bones[2]][1]]) for bones in legs]
+        hip, foot = np.mean([line[0] for line in lines], 0), np.mean([line[2] for line in lines], 0)
+        long, top = hip[2]-foot[2], self.plan[legs[0][0]][0]
+        high = np.full(piece.max()+1, -np.inf)
+        np.maximum.at(high, piece, at[:, 2])
+        start = hip[2]-.16*long                         # Below the crotch.
+        hangs = drapes(at, tris, piece, lines, np.linspace(start, foot[2], 12))*(high[piece] > hip[2]+.05*long)
+        part = _pieces(len(at), edges[hangs[edges].min(1) > 0])
+        high = np.full(part.max()+1, -np.inf)
+        np.maximum.at(high, part, at[:, 2])             # Cloth hangs down from the hips without a break. A strap on a boot does not.
+        hangs *= high[part] > start-.06*long
+        if hangs.max() < .5:
+            return w
+        fade = np.clip((hip[2]-at[:, 2])/(.16*long), 0, 1)
+        hangs = relax(hangs[:, None], edges, 12, .5)[:, 0]*fade*fade*(3-2*fade)
+        out, root = w.copy(), names.index(top)
+        for line, bones in zip(lines, legs):
+            s = 1 if line[0][0] >= hip[0] else -1
+            own = (at[:, 0] >= hip[0]) == (s > 0)
+            family = [names.index(n) for n in bones[:2]]
+            wide = np.interp(at[:, 2], line[::-1, 2], np.abs(line[::-1, 0]-hip[0]))
+            u = np.clip(np.abs(at[:, 0]-hip[0])/np.maximum(1.25*wide, 1e-6), 0, 1)
+            share = .06+.79*u*u*(3-2*u)
+            drop = np.clip((line[1][2]-at[:, 2])/(.12*long)+.5, 0, 1)
+            new = np.zeros_like(w)
+            new[:, family[0]], new[:, family[1]], new[:, root] = share*(1-drop), share*drop, 1-share
+            out[own] = (w*(1-hangs[:, None])+new*hangs[:, None])[own]
+        return out
+
+    def _apart(self, names):
+        """Which bones are too far from each other along the skeleton to share skin. Hair on a shoulder still does."""
+        def line(n):
+            out = [n]
+            while self.plan[out[-1]][0]:
+                out.append(self.plan[out[-1]][0])
+            return out
+        lines = {n: line(n) for n in set(names)}
+        limb = {spec["bones"][0] for spec in self.limbs.values()}
+        loose = {n for n in lines if not limb.intersection(lines[n])}
+
+        def far(a, b):
+            if a in loose and b in loose or {"head", "neck"}.intersection((a, b)):
+                return False
+            shared = next((n for n in lines[a] if n in lines[b]), None)
+            up, down = (lines[n].index(shared) if shared else 9 for n in (a, b))
+            return up+down > 2 or a != b and a in limb and b in limb
+        table = {(a, b): far(a, b) for a in lines for b in lines}
+        return np.array([[table[a, b] for b in names] for a in names])
 
     def _clear(self, ob, loose, covers, gap):
         """Slide long hair along the outside of clothes when an arm lifts them."""

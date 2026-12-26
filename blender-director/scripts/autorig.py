@@ -511,7 +511,9 @@ def _plan(body, spine, sides, size):
         plan.limbs["leg"+end]["home"] = V((s*min(abs(ankle.x), 1.1*abs(hip.x)+.008*size), ankle.y, 0))
         shoulder, elbow, wrist, fingers = (point(k) for k in ("shoulder", "elbow", "wrist", "fingers"))
         ribs = [V(q*[s, 1, 1])*size for q in side["ribs"]]
-        plan.ribs += [("chest" if a.z > at["chest"].z else "spine", a, b) for a, b in zip(ribs, ribs[1:])]
+        for a, b in zip(ribs, ribs[1:]):                # The belt belongs to the hips.
+            z = (a.z+b.z)/2
+            plan.ribs.append(("chest" if z > at["chest"].z else "spine" if z > at["waist"].z else "pelvis", a, b))
         if side["digits"]:  # The hand bone ends at the knuckles.
             fingers = V(np.mean([digit["root"] for digit in side["digits"][1:]], axis=0)*[s, 1, 1])*size
         plan.bone("shoulder"+end, "chest", V((.22*shoulder.x, shoulder.y, shoulder.z)), shoulder)
