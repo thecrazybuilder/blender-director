@@ -23,6 +23,7 @@ MOST = 48                                        # Pictures on a sheet
 def _inside(cfg):
     """Runs in Blender, with the scene open."""
     import bpy
+    import fabric
     import faults
     import looks
     import preview
@@ -38,7 +39,13 @@ def _inside(cfg):
     r.use_sequencer, r.use_persistent_data = False, True
     r.image_settings.media_type, r.image_settings.file_format, r.image_settings.color_mode = "IMAGE", "PNG", "RGB"
 
+    ready, cloth = scene.frame_start-1, [0, 0]
+
     def draw(frame, name):
+        nonlocal ready
+        before = time.time()
+        ready, worked = fabric.ready(scene, cfg["frames"], frame, ready)
+        cloth[:] = cloth[0]+time.time()-before, cloth[1]+worked
         scene.frame_set(frame)
         r.filepath = str(Path(cfg["out"])/name)
         before = time.time()
@@ -46,15 +53,17 @@ def _inside(cfg):
         return time.time()-before
     for k, frame in enumerate(cfg["frames"]):
         times.append(draw(frame, f"{k:03d}.png"))
+    fabric.rest(scene)                           # The checks jump between frames, and cloth cannot.
     seen = faults.inspect(scene, cfg["frames"], [str(Path(cfg["out"])/f"{k:03d}.png") for k in range(len(times))], cfg["style"])
     # The first frame also pays for loading the scene.
-    result = dict(faults=seen, size=size, engine=r.engine, seconds=min(times[1:] or times), first=times[0])
+    cloth = cloth[0]/cloth[1] if cloth[1] else 0
+    result = dict(faults=seen, size=size, engine=r.engine, seconds=min(times[1:] or times)+cloth, first=times[0])
     if result["seconds"] > SLOW and r.engine == "BLENDER_EEVEE" and not cfg["engine"] and looks.works_in_cycles(scene):
         looks.engine(scene, "cycles")
         if not cfg["final"]:
             preview.draft(scene)
         draw(cfg["frames"][0], "other.png")
-        result["cycles"] = draw(cfg["frames"][-1], "other.png")
+        result["cycles"] = draw(cfg["frames"][-1], "other.png")+cloth
     (Path(cfg["out"])/"result.json").write_text(json.dumps(result))
 
 

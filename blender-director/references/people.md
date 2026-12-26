@@ -65,6 +65,25 @@ def build(scene, shot, film):
 - `mira.where('eyes', f)` is the point between the eyes on a frame you have posed. Aim cameras, lights and the gaze of others at it. `mira.where('arm.R', f)` is the right hand, `'leg.L'` the left foot, and any bone name its joint. Works on every rig.
 - `mira.scale`, `mira.details` and `mira.joints` give sizes and positions for sets and props.
 
-Strands swing by themselves once every frame is posed and `finish` was called. For wind set `mira.wind = lambda t: (3+2*math.sin(2*t), 0, 0)` before `finish`, in meters per second squared. Clothes follow the body and do not simulate wind. For close-ups, check the hands, the eyes and where clothes meet the skin in a still. Skin looks best with soft light from one side, a weaker fill and a rim light, as in the `realistic` and `cinematic` looks.
+Strands swing by themselves once every frame is posed and `finish` was called. For wind set `mira.wind = lambda t: (3+2*math.sin(2*t), 0, 0)` before `finish`, in meters per second squared. It moves the clothes too. For close-ups, check the hands, the eyes and where clothes meet the skin in a still. Skin looks best with soft light from one side, a weaker fill and a rim light, as in the `realistic` and `cinematic` looks.
+
+## Cloth
+
+Shirts, trousers, skirts and dresses fold, swing and trail behind by themselves. The saved scene shows them plain. Quick tests, drafts and final renders work the cloth out right before they draw, about a third of a second for a frame and person, and the same frames always get the same folds. Judge clothes in those pictures, not in the open scene. Use `people.person(scene, 'mira', cloth=False)` for a crowd or somebody far away.
+
+```python
+import fabric
+
+cape = ...                                                                 # A mesh behind the person, who stands straight at the center.
+fabric.hang(cape, 'top', on=(mira, 'chest'), kind='wool', wind=lambda t: (0, 3, 0))
+fabric.hang(flag, 'left', kind='silk', wind=lambda t: (5+3*math.sin(2*t), 1, 0))
+fabric.hang(curtain, 'top', loose=.25)                                     # More cloth than its width, so it falls in folds.
+fabric.hang(blanket, None, touches=[bed, pillow])                          # Falls and stays on them.
+```
+
+- The mesh needs a point every 2 to 5 cm. `kind` is silk, cotton, wool, canvas or leather. Something thin and light such as a scarf is silk.
+- `held` is the edge that does not fall: top, left, right, corners, nothing, a vertex group, or a rule such as `lambda p: p.z > 1.4`. Move or animate the object to move the held edge.
+- Hang a cape before the first `pose`. It keeps off the body by itself.
+- Cloth needs movement before the shot to settle. It gets 14 frames of it. A person walks on at the speed of the first two frames, so begin a shot in the middle of a movement and not with a jump from another place.
 
 All parts are CC0 from the [MakeHuman community](https://static.makehumancommunity.org), free for any use. The file `NAME.json` keeps the choices, so the person can be made again.

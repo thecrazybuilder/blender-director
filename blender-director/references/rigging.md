@@ -33,7 +33,7 @@ def build(scene, shot, film):
 - The model needs a head, two arms and two legs, standing straight with its arms away from its sides. A T-pose or A-pose is best. It may face any way, have any size and carry an old skeleton, which is replaced. The character ends up at the center of the scene, facing −Y.
 - An error says what is wrong with an unsuitable model, for example one that is sitting or has its arms against its body. Pick another model or change its pose in Blender. Four-legged animals need a [plan](#model-plan-bind-pose).
 - Hands that are modeled with separate fingers get finger bones for `grip`. Other hands stay in one piece.
-- Long hair slides over clothes. Loose skirts, capes and very baggy trousers follow the nearest bones, so check them in motion.
+- Long hair slides over clothes. Loose skirts, capes and very baggy trousers follow the nearest bones, so check them in motion. A separate cape or scarf can be [real cloth](people.md#cloth).
 - Use only models you have the right to use, and keep their license with the film.
 - Building takes about 5 to 20 seconds for each character. Run the [pose test](#test-the-joints) once and look at its pictures.
 

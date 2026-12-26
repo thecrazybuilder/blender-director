@@ -572,17 +572,20 @@ class Keyed:
                 if key == "eyes":
                     b.keyframe_insert("scale", frame=frame, group=key)
 
+    def _curves(self):
+        """All animation curves of the skeleton."""
+        ad = self.rig.animation_data
+        for layer in ad.action.layers if ad and ad.action else ():
+            for strip in layer.strips:
+                bag = strip.channelbag(ad.action_slot)
+                yield from bag.fcurves if bag else ()
+
     def finish(self):
         """Use linear interpolation for densely baked motion."""
-        ad = self.rig.animation_data
-        if ad and ad.action:
-            for layer in ad.action.layers:
-                for strip in layer.strips:
-                    bag = strip.channelbag(ad.action_slot)
-                    for fc in bag.fcurves if bag else ():
-                        for pt in fc.keyframe_points:
-                            pt.interpolation = "LINEAR"
-                        fc.update()
+        for fc in self._curves():
+            for pt in fc.keyframe_points:
+                pt.interpolation = "LINEAR"
+            fc.update()
         self.scene.frame_set(self.scene.frame_start)
         return self
 

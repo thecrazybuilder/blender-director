@@ -466,10 +466,12 @@ def paths(film):
 
 # Inside Blender. The stage runner starts in the film folder.
 
-def person(scene, name, film=None):
-    """Bring in a saved person, standing at the center and facing -Y. See references/people.md for posing."""
+def person(scene, name, film=None, cloth=True):
+    """Bring in a saved person, standing at the center and facing -Y. See references/people.md for posing.
+
+    Clothes fold and swing in the picture. Use cloth=False for people far away or in a crowd, which saves about a third of a second a frame."""
     from people_rig import Person
-    return Person(scene, name, Path(film or Path.cwd()) / FOLDER)
+    return Person(scene, name, Path(film or Path.cwd()) / FOLDER, cloth)
 
 
 def main():

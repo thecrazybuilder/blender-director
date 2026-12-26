@@ -19,6 +19,7 @@ from mathutils.kdtree import KDTree
 from mathutils.bvhtree import BVHTree
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import autorig  # noqa: E402
+import fabric  # noqa: E402
 import looks  # noqa: E402
 import media  # noqa: E402
 import people  # noqa: E402
@@ -241,12 +242,14 @@ def _material(kind, note, color=None):
 
 
 CLOTH = ("top", "bottom", "full", "hat", "gloves")
+FABRICS = {"leather": "leather", "jeans": "canvas", "knit": "wool", "sweater": "wool", "suit": "wool", "coat": "wool", "jacket": "wool",
+           "dress": "silk", "skirt": "silk", "gown": "silk", "blouse": "silk"}
 
 
 class Person(rigs.Rig):
     """A rigs.Rig with a face. pose() also takes look, attention, face and blink."""
 
-    def __init__(self, scene, name, home):
+    def __init__(self, scene, name, home, cloth=True):
         note = home/f"{name}.json"
         if not note.is_file():
             known = [p["name"] for p in people.saved(home.parents[1])]
@@ -351,14 +354,18 @@ class Person(rigs.Rig):
                 self.hair = ob
                 self._loose(ob, w, tones[0] if tones else np.array([.03, .018, .01]), size, _grain(bpy.data.images.load(str(fit.picture()), check_existing=True)))
         skin = [[a for a, _ in faces[k]] for k in groups["body"]]
-        cloth = [(at, rigs.triangles([[a for a, _ in f] for f in own])) for (part, _), at, (_, own) in zip(fits, placed, meshes) if part["kind"] in CLOTH]
+        covers = [(at, rigs.triangles([[a for a, _ in f] for f in own])) for (part, _), at, (_, own) in zip(fits, placed, meshes) if part["kind"] in CLOTH]
         hats = [(at, rigs.triangles([[a for a, _ in f] for f in own])) for (part, _), at, (_, own) in zip(fits, placed, meshes) if part["kind"] == "hat"]
         if grown:
-            self._strands(grown, strands.Head(world, skin, joint, size, cloth, hats), used, tones[0])
+            self._strands(grown, strands.Head(world, skin, joint, size, covers, hats), used, tones[0])
         if details.get("beard"):
-            strands.build(scene, self.rig, strands.Head(world, skin, joint, size, cloth, hats), details["beard"]["cut"], _linear(details["beard"]["color"]), name="Beard")
+            strands.build(scene, self.rig, strands.Head(world, skin, joint, size, covers, hats), details["beard"]["cut"], _linear(details["beard"]["color"]), name="Beard")
         if skirts:
             self._push(skirts, world, [faces[k] for k in groups["body"]], order, size)
+        self.under = None
+        if cloth:
+            soft = [(self.wears[part["id"]], part, fit, at) for (part, fit), at in zip(fits, placed) if part["kind"] in ("top", "bottom", "full")]
+            self.under = fabric.under(self, world, skin, self.shares, size)
         self._face(home, moving, body.shape)
         for ob in (self.body, *self.wears.values()):    # Rounder outlines in the picture, fast in the viewport.
             smooth = ob.modifiers.new("Smooth", "SUBSURF")
@@ -366,6 +373,12 @@ class Person(rigs.Rig):
             first = next((i for i, m in enumerate(ob.modifiers) if m.type == "SHRINKWRAP"), None)
             if first is not None:                       # Finer cloth wraps around a thigh better.
                 ob.modifiers.move(len(ob.modifiers)-1, first)
+        if cloth:
+            tops = [at for ob, part, fit, at in soft if part["kind"] == "top"]
+            for ob, part, fit, at in soft:
+                fabric.wear(self, ob, self.under, size, part["kind"] == "bottom", np.linalg.norm(at-fit.carry(world), axis=1),
+                            next((kind for word, kind in FABRICS.items() if word in part["id"]), "cotton"),
+                            np.vstack(tops) if tops and part["kind"] == "bottom" else None)
 
     def _strands(self, grown, head, used, color):
         """Real hair that grows from the scalp. The skin below it is a little darker, as between real strands."""
@@ -402,7 +415,14 @@ class Person(rigs.Rig):
             runs = np.split(frames, np.flatnonzero(np.diff(frames) > 1)+1)
             for run in runs:
                 strands.swing(self.strands, run.tolist(), *([self.swings[f][k] for f in run.tolist()] for k in (0, 1)), self.scene.render.fps, self.long, self.wind)
-        return super().finish()
+        soft = [ob for ob in self.wears.values() if ob.get("fabric")]
+        if soft and self.wind:
+            fabric.blow(soft, self.wind, self.scene)
+        super().finish()
+        for fc in self._curves() if soft else ():               # Cloth settles while the person already moves on at the same speed.
+            if fc.data_path == f'pose.bones["{self.root}"].location':
+                fc.extrapolation = "LINEAR"
+        return self
 
     def _loose(self, hair, weights, color, size, grain, seed=4):
         """Single strands that lie over the hair and stray from it, so that it catches light and its outline is not a hard edge."""

@@ -191,6 +191,7 @@ def deserted(parent):
 
 def render(args, temp):
     import bpy
+    import fabric
     bpy.ops.wm.open_mainfile(filepath=str(args.blend), load_ui=False, use_scripts=False)
     if bpy.app.autoexec_fail:
         raise RuntimeError("Scene relies on disabled scripts or drivers. Use a baked copy.")
@@ -264,7 +265,7 @@ def render(args, temp):
     r.image_settings.color_mode = "RGB"
     r.image_settings.compression = 15
     checksums = read_log(cache)
-    reused, parent = 0, os.getppid()
+    reused, parent, soft, ready = 0, os.getppid(), any(ob.get("fabric") for ob in s.objects), 0
     with (cache / "frames.log").open("a", buffering=1) as log:
         log.write("\n")
         for frame in range(first, last + 1):
@@ -275,6 +276,9 @@ def render(args, temp):
                 continue
             if deserted(parent):
                 raise SystemExit("Stopped, because the program that asked for this render has ended. Finished frames are kept.")
+            if soft and not ready:                      # Always from the start of the shot, so that folds match when a render is resumed.
+                print("Working out the cloth", flush=True)
+                ready = fabric.settle(s, s.frame_start, last)
             s.frame_set(frame)
             tmp = frame_path(temp, frame)
             r.filepath = str(tmp)
