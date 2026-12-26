@@ -865,14 +865,16 @@ class Creature(Faced):
                     spots = [spots[0], *((a+2*b+c)/4 for a, b, c in zip(spots, spots[1:], spots[2:])), spots[-1]]
                 return spots
             size = [o["thick"]*r*(.30+.70*sin(pi*(.10+.78*(1-i/14)))**.8) for i in range(15)]
-            points, faces = _tube(line(), size)
+            # A friendly arch at rest. The outer end hangs lower, or it seems to rise when the camera looks down at a round head.
+            rest = dict(inner=.08, outer=-.34)
+            points, faces = _tube(line(**rest), size)
             ob = _object(self.scene, f"{self.rig.name.split(' •')[0]} • brow{e['bone'][3:]}", points, faces if sign > 0 else [f[::-1] for f in faces], [mat])
             ob.shape_key_add(name="Basis")
             keys = {}
-            for name, change in {"up": dict(up=.38), "down": dict(up=-.22, inner=-.62, outer=.12, pinch=.22), "inner-up": dict(inner=.62, outer=-.22, pinch=.10),
+            for name, change in {"up": dict(up=.38), "down": dict(up=-.22, inner=-.70, outer=.44, pinch=.22), "inner-up": dict(inner=.62, outer=-.22, pinch=.10),
                                  "extern-up": dict(outer=.45)}.items():
                 key = ob.shape_key_add(name=name, from_mix=False)
-                key.data.foreach_set("co", np.array([tuple(p) for p in _tube(line(**change), size)[0]]).ravel())
+                key.data.foreach_set("co", np.array([tuple(p) for p in _tube(line(**{**rest, **{k: rest.get(k, 0)+v for k, v in change.items()}}), size)[0]]).ravel())
                 key.slider_max = 1.5
                 keys[name] = key
             self.attach(ob, place=Matrix.Identity(4))
@@ -920,7 +922,7 @@ class Creature(Faced):
             e["eye"].rotation_euler = (Matrix.Rotation(radians(-e["turn"]), 3, "Z") @ rigs.rotation((nod, 0, side))).to_euler("XYZ", e["eye"].rotation_euler)
             shut, slit, wide = min(1., get("closure")), min(1., get("slit")), min(1.2, get("opened-up"))
             cheek = min(1., amounts.get("mouth-corner-puller", 0.))
-            high, low = -14+92*e["open"]+24*wide-20*slit, -44-8*wide+16*slit+12*cheek
+            high, low = -14+92*e["open"]+24*wide-20*slit*(1-cheek), -44-8*wide+16*slit+16*cheek     # Cheeks push up the lower lid of a smile.
             meet = -20+6*cheek
             high, low = max(high+(meet-high)*shut, meet), min(low+(meet-low)*shut, meet)
             lean = e["sign"]*(20*get("inner-up", "eyebrows")-24*get("down", "eyebrows"))*(1-shut)
@@ -930,7 +932,7 @@ class Creature(Faced):
             key(e["eye"], "rotation_euler")
         for b in self.brows:
             for name, slider in b["keys"].items():
-                slider.value = min(1.5, amounts.get(f"eyebrows-{b['side']}-{name}", 0.))
+                slider.value = min(1.5, amounts.get(f"eyebrows-{b['side']}-{name}", 0.)+(.35*amounts.get("mouth-corner-puller", 0.) if name == "up" else 0.))
                 key(slider, "value")
         if self.jaw:
             self.jaw[0].rotation_euler = radians(self.jaw[1]*min(1.2, amounts.get("mouth-open", 0.)*1.6)), 0, 0
