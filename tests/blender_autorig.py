@@ -218,6 +218,25 @@ def cloth():
     assert middle < .10 and side > 2*middle, (middle, side)
 
 
+def low_hands():
+    """Hands that hang lower than the crotch keep their fingers. They are no coat tails."""
+    scene = fresh()
+    mesh, _ = body(scene, 72)
+    rig = autorig.person("Hero", scene, [mesh])
+    crotch = rig.plan["leg.L thigh"][1].z
+    assert rig.plan["middle2.L"][1].z < .85*crotch, "the test needs lower hands"
+    ob = rig.parts[0]
+    names = [g.name for g in ob.vertex_groups]
+    at = [ob.matrix_world @ v.co for v in ob.data.vertices]
+    for side in (".L", ".R"):
+        for finger in ("thumb", "index", "middle", "ring", "pinky"):
+            _, a, b = rig.plan[f"{finger}2{side}"]
+            near = sorted(range(len(at)), key=lambda i: (at[i]-(a+b)/2).length)[:12]
+            for i in near:
+                share = sum(g.weight for g in ob.data.vertices[i].groups if names[g.group][:-3] == finger and names[g.group].endswith(side))
+                assert share > .6, f"{finger}{side} has only {share:.2f} of its own skin"
+
+
 def files():
     """The example in the guide, with a file that has an old skeleton, a prop, long hair and glowing materials."""
     scene = fresh()
@@ -300,7 +319,7 @@ def refuses():
 
 if __name__ == "__main__":
     chosen = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
-    for test in (finds, moves, dressed, cloth, files, refuses):
+    for test in (finds, moves, dressed, cloth, low_hands, files, refuses):
         if not chosen or test.__name__ in chosen:
             test()
             print("Passed", test.__name__, flush=True)

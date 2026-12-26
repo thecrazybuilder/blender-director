@@ -700,7 +700,7 @@ class Rig(Keyed):
                 w = relax(w, edges, 2, .5)
             piece = _pieces(len(at), edges)
             tris = triangles([tuple(f.vertices) for f in ob.data.polygons])
-            w = self._drape(w, at, self._hanging(at, same[tris] if split else tris, edges, piece), names)
+            w = self._drape(w, at, self._hanging(at, same[tris] if split else tris, edges, piece, w[:, arms].sum(1)), names)
             loose = np.zeros(len(at))
             if piece.max() or len(soft) > 1:
                 order, stiff = np.argsort(piece, kind="stable"), []
@@ -762,8 +762,9 @@ class Rig(Keyed):
         lines = [np.array([self.plan[bones[0]][1], self.plan[bones[1]][1], self.plan[bones[2]][1]]) for bones in legs]
         return legs, lines, np.mean([line[0] for line in lines], 0), np.mean([line[2] for line in lines], 0)
 
-    def _hanging(self, at, tris, edges, piece):
-        """How much each point belongs to a skirt or a coat tail, from 0 to 1. None if nothing hangs."""
+    def _hanging(self, at, tris, edges, piece, arms=None):
+        """How much each point belongs to a skirt or a coat tail, from 0 to 1. None if nothing hangs.
+        Hands can hang as low as a skirt, so give the share of the arms in the weights if it is known."""
         if sum(spec["planted"] for spec in self.limbs.values()) != 2 or not len(edges):
             return None
         _, lines, hip, foot = self._legs()
@@ -776,6 +777,8 @@ class Rig(Keyed):
         high = np.full(part.max()+1, -np.inf)
         np.maximum.at(high, part, at[:, 2])             # Cloth hangs down from the hips without a break. A strap on a boot does not.
         hangs *= high[part] > start-.06*long
+        if arms is not None:
+            hangs *= (np.bincount(part, arms)/np.bincount(part))[part] < .5
         if hangs.max() < .5:
             return None
         fade = np.clip((hip[2]-at[:, 2])/(.16*long), 0, 1)
