@@ -47,7 +47,7 @@ def build(scene, shot, film):
     looks.apply(scene, shot["style"], target=(0, 0, 1))
 ```
 
-The scene starts empty at frame 1 with the right length, size and frame rate. The stage must set a camera. `actors`, `people`, `moves`, `rigs`, `autorig`, `looks`, `land`, `polyhaven`, `acting`, `beats`, `sound`, `motion` and `performance` can be imported directly. Put shared models in a helper such as `cast.py` and list it in `assets`, so changes to it rebuild the shots.
+The scene starts empty at frame 1 with the right length, size and frame rate. The stage must set a camera. `actors`, `people`, `moves`, `rigs`, `autorig`, `looks`, `land`, `effects`, `polyhaven`, `acting`, `beats`, `sound`, `motion` and `performance` can be imported directly. Put shared models in a helper such as `cast.py` and list it in `assets`, so changes to it rebuild the shots.
 
 ## Limits
 

@@ -531,17 +531,7 @@ def tree(scene, at=(0, 0, 0), height=9., thick=.35, roots=7, spread=2.2, branche
         h = .38+.6*(k+chance.random())/branches
         i, a = int(h*(steps-1)), 2.4*k+chance.uniform(-.4, .4)
         grow(line[i], (cos(a), sin(a), chance.uniform(.25, .7)), height*.42*(1.15-.75*h), radius[i]*.55, 0)
-    points, faces, cracks, start = [], [], [], 0
-    for p, crack in parts:
-        n, m = p.shape[:2]
-        points.append(p.reshape(-1, 3))
-        faces.append(_grid(n, m, True)[:, ::-1]+start)
-        cracks.append(crack.ravel())
-        start += n*m
-    material = _material(scene, material, "bark", color=(.13, .085, .055), grain=3.)
-    points, cracks = np.concatenate(points), np.concatenate(cracks)
-    ob = _mesh(scene, name, points-np.array(at), np.concatenate(faces), material, (1-.8*cracks, .5+.4*noise(points*1.3)))
-    ob.location = at
+    ob = _joined(scene, name, parts, _material(scene, material, "bark", color=(.13, .085, .055), grain=3.), at)
     if leaves and tips:
         tips = np.array(tips)
         spots = tips[chance.integers(len(tips), size=leaves)]+chance.normal(size=(leaves, 3))*.10*height/9-np.array(at)
@@ -558,6 +548,134 @@ def tree(scene, at=(0, 0, 0), height=9., thick=.35, roots=7, spread=2.2, branche
         shader.inputs["Subsurface Weight"].default_value, shader.inputs["Subsurface Scale"].default_value = .25, .02
         crown = _mesh(scene, name+" leaves", corners.reshape(-1, 3), np.arange(4*leaves).reshape(-1, 4), green, (np.ones(4*leaves), np.repeat(chance.random(leaves), 4)), False)
         crown.location, crown.parent = (0, 0, 0), ob
+    return ob
+
+
+def root(scene, points, thick=.12, end=.2, branches=3, ground=None, bark=.2, seed=1, material=None, name="Root"):
+    """A root, vine, branch or old rope that runs through some points and gets thinner, to end times its thickness. Smaller ones leave it on
+    the way. With a ground object, it lies on the surface and sinks into it at the end, so give x and y only. Without one it hangs free."""
+    chance, parts = np.random.default_rng(seed), []
+
+    def run(points, thick, end, count):
+        line, long = _along(np.array([(*q, 0)[:3] for q in points], float), max(count, 8))
+        u = np.linspace(0, 1, len(line))
+        r = thick*(1-(1-end)*u**.8)*(1+.22*noise(np.stack([u*long/max(thick, .01)*.12, u*0+seed+thick*90, u*0], -1)))
+        r *= np.sqrt(np.clip((1-u)*long/max(end*thick, .004)/1.5, .02, 1))
+        line[:, :2] += .9*thick*np.stack([noise(np.stack([u*long/max(thick, .01)*.09, u*0+k*7.1+seed, u*0], -1)) for k in range(2)], 1)*np.sin(pi*u)[:, None]**.4
+        if ground is not None:
+            floor = np.array([height(ground, *q) or 0. for q in line[:, :2]])
+            line[:, 2] = floor+r*(.45-1.6*np.clip((u-.72)/.28, 0, 1)**2)+.5*r*noise(np.stack([u*long*1.3, u*0+seed, u*0], -1))
+        return line, r, long
+    line, r, long = run(points, thick, end, int(70+len(points)*10))
+    parts.append(_tube(line, r, int(np.clip(260*thick, 14, 64)), bark, seed))
+    for k in range(branches):
+        i = int(len(line)*(.12+.7*(k+chance.random())/max(branches, 1)))
+        way = line[min(i+3, len(line)-1)]-line[i]
+        way /= max(np.linalg.norm(way), 1e-9)
+        out = np.cross(way, (0, 0, 1.) if abs(way[2]) < .9 else (1., 0, 0))*chance.choice((-1, 1))
+        far = long*chance.uniform(.18, .42)
+        bend = [line[i]+far*(t*way*.8+t**1.3*out*chance.uniform(.45, .9))+np.array([0, 0, -.25*far*t*t if ground is None else 0]) for t in np.linspace(0, 1, 4)]
+        side, thin, _ = run(bend, r[i]*chance.uniform(.35, .6), .15, 34)
+        side += (line[i]-side[0])*np.exp(-np.linspace(0, 6, len(side)))[:, None]
+        parts.append(_tube(side, thin, 12, bark, seed+k+1))
+    return _joined(scene, name, parts, _material(scene, material, "bark", color=(.13, .085, .055), grain=3.))
+
+
+def dripstone(scene, at=(0, 0, 0), size=2., thick=.35, hang=False, others=4, seed=1, material=None, ground=None, name="Dripstone"):
+    """Stone that water built up drop by drop: standing on a cave floor, or with hang=True from the roof. Lumpy, with collars and a rounded tip,
+    and with smaller ones around its foot. Thick is the radius near the foot. Use several with sizes that differ a lot, never a row."""
+    chance, parts = np.random.default_rng(seed), []
+    way = -1 if hang else 1
+
+    def grow(x, y, z, size, thick, k):
+        n = int(np.clip(size/min(thick, size)*26, 40, 160))
+        u = np.linspace(0, 1, n)
+        sway = np.stack([noise(np.stack([u*1.6, u*0+k*3.7+c*9+seed, u*0], -1)) for c in range(2)], 1)
+        line = np.stack([x+.06*size*(sway[:, 0]-sway[0, 0]), y+.06*size*(sway[:, 1]-sway[0, 1]), z+way*(u*size*1.03-.03*size)], 1)
+        collars = noise(np.stack([u*size/thick*.9, u*0+k*5.3+seed, u*0], -1))
+        r = thick*(.62*(1-u)**(1.7 if hang else .9)+.24*(1-u)**.3+.75*np.exp(-u*size/thick*1.1))*(1+.30*(np.abs(collars)**.6*np.sign(collars)+.35)*(1-np.exp(-u*9)))
+        r *= np.sqrt(np.clip((1-u)/.035, .02, 1))       # The tip is round.
+        lumps = lambda angle, h: 1+.42*rough(np.stack([np.cos(angle)*1.3+k*7+seed, np.sin(angle)*1.3, np.broadcast_to(h/thick*.8, angle.shape)], -1), 6, .6, True)-.21
+        parts.append(_tube(line, r, int(np.clip(90*thick**.5, 24, 90)), 0., 0, lumps))
+    x, y, z = at
+    grow(x, y, z, size, thick, 0)
+    for k in range(others):
+        turn, share = chance.uniform(0, 2*pi), chance.uniform(.12, .5)**1.1
+        far = thick*chance.uniform(.9, 2.1)
+        px, py = x+cos(turn)*far, y+sin(turn)*far
+        base = (height(ground, px, py, z+.5) if ground is not None and not hang else None)
+        grow(px, py, z if base is None else base, size*share, thick*(.25+.6*share)*chance.uniform(.8, 1.2), k+1)
+    return _joined(scene, name, parts, _material(scene, material, "rock"))
+
+
+def crystals(scene, at=(0, 0, 0), size=.5, count=9, color=(.35, .80, 1.), glow=1.5, light=True, way=(0, 0, 1), spread=.55, seed=1, name="Crystals"):
+    """A cluster of six-sided crystals: one or two large, more small ones, all leaning away from the middle of the group. Size is the length
+    of the longest. Glow 0 is plain mineral. With light=True the glow also lights what is near. Way is where they point, such as down."""
+    chance, points, faces, tones = np.random.default_rng(seed), [], [], []
+    turned = np.array(V(way).to_track_quat("Z", "Y").to_matrix())
+    for k in range(count):
+        long = size*(1 if k == 0 else chance.uniform(.55, .8) if k < 3 else chance.uniform(.12, .5))
+        wide = long*chance.uniform(.10, .17)*(1 if k < 3 else 1.3)
+        lean = chance.normal(size=2)*spread*(.25 if k == 0 else 1)
+        foot = np.array([*lean*size*.30+chance.normal(size=2)*size*.05, -.08*size])
+        axis = np.array([*lean*.75, 1.])
+        axis /= np.linalg.norm(axis)
+        side = np.cross(axis, (0, 1., 0))
+        side /= np.linalg.norm(side)
+        angle = np.linspace(0, 2*pi, 6, endpoint=False)+chance.uniform(-.22, .22, 6)+chance.uniform(0, 1)
+        ring = wide*(np.outer(np.cos(angle), side)+np.outer(np.sin(angle), np.cross(axis, side)))
+        shoulder = long*(1-wide/long*chance.uniform(1.0, 1.7, 6))[:, None]
+        tip = foot+axis*long+ring[0]*chance.uniform(-.35, .35)
+        start = sum(map(len, points))
+        points.append(np.vstack([foot+ring*.72, foot+ring+axis*shoulder, tip]))
+        for i in range(6):
+            j = (i+1) % 6
+            faces += [(start+i, start+j, start+6+j), (start+i, start+6+j, start+6+i), (start+6+i, start+6+j, start+12)]
+        tones += [chance.random()]*13
+    points = np.concatenate(points) @ turned.T
+    mat = _nodes(bpy.data.materials.new(name))
+    tree, shader = mat.node_tree, mat.node_tree.nodes["Principled BSDF"]
+    new, put = (lambda kind: tree.nodes.new("ShaderNode"+kind)), tree.links.new
+    shader.inputs["Base Color"].default_value = (*[.04+.5*c for c in color], 1)
+    shader.inputs["Emission Color"].default_value = (*color, 1)
+    shader.inputs["Roughness"].default_value, shader.inputs["Coat Weight"].default_value, shader.inputs["Coat Roughness"].default_value = .22, 1., .06
+    shader.inputs["Transmission Weight"].default_value = .0 if glow else .75
+    edge, place, veins, spread_, times = new("LayerWeight"), new("TexCoord"), new("TexNoise"), new("MapRange"), new("Math")
+    edge.inputs[0].default_value = .45
+    veins.inputs["Scale"].default_value, veins.inputs["Detail"].default_value, veins.inputs["Distortion"].default_value = 7/size, 5, 1.2
+    for i, value in enumerate((.38, .66, .10, 1.3), 1):
+        spread_.inputs[i].default_value = value
+    core = new("MapRange")
+    core.inputs[3].default_value, core.inputs[4].default_value = glow*1.3, glow*.15   # Bright inside, dark along the edges.
+    times.operation = "MULTIPLY"
+    put(edge.outputs["Facing"], core.inputs[0])
+    put(place.outputs["Object"], veins.inputs["Vector"])
+    put(veins.outputs[0], spread_.inputs[0])
+    put(core.outputs[0], times.inputs[0])
+    put(spread_.outputs[0], times.inputs[1])
+    put(times.outputs[0], shader.inputs["Emission Strength"])
+    ob = _mesh(scene, name, points, faces, mat, (np.ones(len(points)), np.array(tones)), False)
+    ob.location = at
+    if glow and light:
+        lamp = bpy.data.objects.new(name+" light", bpy.data.lights.new(name+" light", "POINT"))
+        lamp.data.energy, lamp.data.color, lamp.data.shadow_soft_size = 18*glow*size**2, color, .35*size
+        lamp.location, lamp.parent, lamp.visible_camera = V(way).normalized()*size*1.1, ob, False
+        scene.collection.objects.link(lamp)
+    return ob
+
+
+def _joined(scene, name, parts, material, at=None):
+    """One object from several tubes. Its origin is where the first begins."""
+    points, faces, cracks, start, at = [], [], [], 0, parts[0][0][0].mean(0) if at is None else np.array(at, float)
+    for p, crack in parts:
+        n, m = p.shape[:2]
+        points.append(p.reshape(-1, 3))
+        faces.append(_grid(n, m, True)[:, ::-1]+start)
+        cracks.append(crack.ravel())
+        start += n*m
+    points, cracks = np.concatenate(points), np.concatenate(cracks)
+    ob = _mesh(scene, name, points-at, np.concatenate(faces), material, (1-.8*cracks, .5+.4*noise(points*1.3)))
+    ob.location = at
     return ob
 
 
@@ -751,11 +869,12 @@ def air(scene, horizon="day", zenith=None, near=6., far=250., most=.96, sun=None
 
 # Falling stones
 
-def fall(scene, pieces, first, ground=0., within=.6, push=(0, 0, 0), bounce=.28, spin=3., gravity=9.81, seed=1):
+def fall(scene, pieces, first, ground=0., within=.6, push=(0, 0, 0), bounce=.28, spin=3., gravity=9.81, dust=0., seed=1):
     """Let objects drop from where they are, tumble, bounce and come to rest on the ground, baked to keys. Each starts within some seconds
     after the first frame. Push is a starting speed in m/s, or a function of the object that returns one, for something that bursts apart.
-    Returns the frames on which each piece hits first, for sound and camera shake."""
-    chance, fps, hits = np.random.default_rng(seed), scene.render.fps/scene.render.fps_base, []
+    Dust from 0 to 1 lets each raise some and throw chips where it lands. Returns the frames on which each piece hits first, for sound and
+    camera shake."""
+    chance, fps, hits, spots = np.random.default_rng(seed), scene.render.fps/scene.render.fps_base, [], []
     bpy.context.view_layer.update()
     for ob in pieces:
         place, speed = ob.matrix_world.translation.copy(), V(push(ob) if callable(push) else push)
@@ -783,7 +902,9 @@ def fall(scene, pieces, first, ground=0., within=.6, push=(0, 0, 0), bounce=.28,
                 floor = height(ground, place.x, place.y, place.z+.5*max(wide))
                 under = low(turned)
                 if floor is not None and place.z-under < floor and speed.z < 0:
-                    hit = hit or f
+                    if not hit:
+                        hit = f
+                        spots.append((f, (place.x, place.y, floor), float(max(wide)), ob))
                     place.z = floor+under
                     drop = -speed.z
                     speed = V((speed.x*.62, speed.y*.62, drop*bounce*chance.uniform(.5, 1.2)))
@@ -799,6 +920,10 @@ def fall(scene, pieces, first, ground=0., within=.6, push=(0, 0, 0), bounce=.28,
             for key in curve.keyframe_points:
                 key.interpolation = "LINEAR"
         hits.append(hit)
+    if dust:
+        import effects
+        for f, spot, wide, ob in sorted(spots, key=lambda row: -row[2])[:24]:
+            effects.hit(scene, spot, f, max(.15, dust*3*wide), ground, material=ob.active_material, seed=seed+f)
     return hits
 
 

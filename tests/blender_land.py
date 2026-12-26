@@ -7,8 +7,10 @@ import numpy as np
 from mathutils import Vector as V
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"blender-director"/"scripts"))
+import effects  # noqa: E402
 import land  # noqa: E402
 import looks  # noqa: E402
+import rigs  # noqa: E402
 
 
 def fresh(frames=1):
@@ -18,6 +20,7 @@ def fresh(frames=1):
 
 
 def points(ob):
+    bpy.context.view_layer.update()
     out = np.empty(3*len(ob.data.vertices), np.float32)
     ob.data.vertices.foreach_get("co", out)
     out = out.reshape(-1, 3)
@@ -113,6 +116,56 @@ def falling():
         assert np.ptp(under[:, :2], 0).min() > .1, "It lies on a side and does not balance on a tip"
 
 
+def grown_shapes():
+    """Roots crawl and sink in, dripstone stands or hangs, crystals point where asked and shine."""
+    scene = fresh()
+    floor = land.ground(scene, (12, 12), hills=.5, stones=.2, detail=.06)
+    p = points(land.root(scene, [(-3, 0), (0, 1), (3, 0)], .12, ground=floor))
+    above = np.array([q[2]-land.height(floor, *q[:2]) for q in p[::23]])
+    assert -.6 < above.min() < -.02 and .05 < above.max() < .45 and p[:, 0].min() < -2.8 and p[:, 0].max() > 2.7, (above.min(), above.max())
+    free = points(land.root(scene, [(0, 0, 5), (.2, 0, 3)], .05, branches=0))
+    assert 2.9 < free[:, 2].min() < 3.1 and 4.9 < free[:, 2].max() < 5.1
+    stands, hangs = (points(land.dripstone(scene, (0, 0, 4), 2, .3, hang=hang, seed=4)) for hang in (False, True))
+    assert 5.8 < stands[:, 2].max() < 6.2 and stands[:, 2].min() > 3.8 and 1.8 < hangs[:, 2].min() < 2.2 and hangs[:, 2].max() < 4.2
+    wide = [np.ptp(p[np.abs(p[:, 2]-z) < .1], 0)[0] for p, z in ((stands, 4.1), (stands, 5.6))]
+    assert wide[0] > 2*wide[1], wide
+    down = land.crystals(scene, (1, 0, 3), .6, 7, way=(0, 0, -1))
+    assert 2.35 < points(down)[:, 2].min() < 2.5 and down.children[0].type == "LIGHT" and not land.crystals(scene, glow=0).children
+
+
+def heavy_hits():
+    """Dust and chips begin on the frame of the hit, fly out, and are gone or lie still at the end. Steps raise dust under the feet."""
+    scene = fresh(100)
+    for ob in effects.hit(scene, (1, 0, 0), 20, 1.5):
+        chip = ob.name.startswith("Chip")
+        shown, places_ = [], []
+        for f in (5, 19, 26, 90, 100):
+            scene.frame_set(f)
+            shown.append(not ob.hide_render)
+            places_.append(np.array(ob.location))
+        assert not any(shown[:2]) and shown[2] and shown[-1] == chip, (ob.name, shown)
+        assert np.linalg.norm(places_[2]-[1, 0, 0]) > .02 and places_[-1][2] > -.05
+        if chip:
+            assert np.linalg.norm(places_[-1]-places_[-2]) < .01 and places_[-1][2] < .12, places_
+    stone = land.rock(scene, (0, 0, 3), .4, level=3)
+    before = len(scene.objects)
+    first, = land.fall(scene, [stone], 2, dust=.8)
+    puffs = list(scene.objects)[before:]
+    scene.frame_set(first-1)
+    assert puffs and all(ob.hide_render for ob in puffs)
+    scene.frame_set(first+4)
+    assert any(not ob.hide_render for ob in puffs)
+    scene = fresh(72)
+    body = rigs.person(1.7)
+    who = rigs.Rig("Walker", scene, body)
+    end = who.walk_time((0, 4, 0), (0, 0, 0))
+    for f in range(1, 73):
+        who.pose(f, **who.walk((0, 4, 0), (0, 0, 0), min(1, (f-1)/24/end)))
+    found = effects.steps(scene, who)
+    assert len(found) >= 4 and all(a[1] != b[1] for a, b in zip(found, found[1:])), found
+    assert all(abs(who.where(limb, f).z-who.where(limb, 1).z) < .07 for f, limb, _ in found), found
+
+
 def air_and_light():
     scene = fresh(24)
     land.rock(scene)
@@ -156,7 +209,7 @@ def air_and_light():
     assert max(turns[:9]) < 1e-4 and np.argmax(turns) == 9 and turns[-1] < .15*turns[9], turns
 
 
-for check in (blocks_join, places, falling, air_and_light):
+for check in (blocks_join, places, grown_shapes, falling, heavy_hits, air_and_light):
     check()
     print("ok", check.__name__)
 print("Passed natural sets")

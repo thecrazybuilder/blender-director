@@ -34,10 +34,14 @@ def build(scene, shot, film):
 | `ground(scene, size, hills, stones, flat, shape)` | Uneven land. `flat` keeps places level where people stand. `shape(x, y)` adds a slope or a river bed. |
 | `mountains(scene, center, width, height, depth, sharp)` | A range far away. Put two or three behind each other. |
 | `tree(scene, at, height, thick, roots, spread, leaves, ground)` | A trunk with bark, crawling roots and branches. About 4000 `leaves` fill a crown, 0 is a dead tree. |
+| `root(scene, points, thick, branches, ground)` | A root, vine or branch through some points. With `ground` it crawls over the surface and sinks in. Without it hangs. |
+| `dripstone(scene, at, size, thick, hang, others)` | Stone that grew in a cave, standing or with `hang=True` from the roof, with smaller ones around it. |
+| `crystals(scene, at, size, count, color, glow, way)` | A cluster of crystals that can glow and light what is near. |
 | `drift(scene, count, low, high, size, speed, glow, shape)` | Dust, snow, ash, embers or leaves in the air of a box. |
 | `fall(scene, pieces, first, ground, push)` | Stones drop, tumble, bounce and lie still. Returns the frame on which each one hits. |
 
 - `height(ground, x, y)` gives the height of any surface. Use it for everything that stands on uneven land: feet, props, trees. In a cave pass a height below the roof as the fourth value.
+- Nature mixes sizes. Place one or two large things, a few of half their size and many small ones, in uneven groups with free space between them. A row of equal shapes looks made. Hide the lower edge of everything that stands with stones, roots or moss.
 - Change `seed` until the shape suits the picture. The rest of the film can rely on it, because a seed always gives the same shape.
 - `block` is the usual size of the broken pieces in meters. Compare it with a person. `detail` is the distance between points. Set it to about .02 for what fills the picture and leave it alone elsewhere.
 - Keep the set in a helper listed in `assets`, so every shot uses the same place.
@@ -60,8 +64,15 @@ def build(scene, shot, film):
 ## A hit people can feel
 
 ```python
-hits = land.fall(scene, stones, first=20, ground=floor)
+import effects
+
+hits = land.fall(scene, stones, first=20, ground=floor, dust=.8)      # Dust and chips where each stone lands.
+effects.hit(scene, (1, 2, 0), 48, strength=1.5, ground=floor)         # The same for anything else that strikes: a fist, a door, a jump.
+steps = effects.steps(scene, mira, floor)                             # Dust under the feet, more in a run. Returns (frame, foot, speed).
 looks.handheld(cam, scene.frame_start, scene.frame_end, amount=1, hits=[(f, .8) for f in hits if f])
 ```
 
-Put a low thud on the same frames with `sound.cue`. Let people see the danger before it lands: eyes first, then head, then arms.
+- `dust(scene, at, first, size, seconds, color, dense, way)` is a cloud by itself, such as a skid or a wall that comes down. Match `color` to the ground. Call effects before `land.air`, which gives everything the same haze.
+- `burst(scene, at, first, count, size, speed, way, material)` throws chips and splinters. Pass the material of the thing that breaks.
+
+Real weight needs all of it on one frame: the stop, the dust, the chips, the shake and the sound. Put a low thud on the same frames with `sound.cue`. Let people see the danger before it lands: eyes first, then head, then arms.

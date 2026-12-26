@@ -364,7 +364,7 @@ def engine(scene, name, samples=48):
     c = scene.cycles
     c.samples, c.use_adaptive_sampling, c.adaptive_threshold = samples, True, .03
     c.use_denoising, c.denoiser, c.denoising_input_passes = True, 'OPENIMAGEDENOISE', 'RGB_ALBEDO_NORMAL'
-    c.max_bounces, c.diffuse_bounces, c.glossy_bounces, c.transmission_bounces, c.transparent_max_bounces = 6, 2, 2, 4, 12
+    c.max_bounces, c.diffuse_bounces, c.glossy_bounces, c.transmission_bounces, c.transparent_max_bounces = 6, 2, 2, 4, max(12, c.transparent_max_bounces)
     c.caustics_reflective = c.caustics_refractive = False
     c.sample_clamp_indirect = 4
     scene.render.use_persistent_data = True

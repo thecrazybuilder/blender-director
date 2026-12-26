@@ -220,7 +220,7 @@ def recipe(root,f,s):
         stage=s.get('script','stage.py')
         deps.append(('stage/'+stage,digest(root/stage)))
         modules=('stage_runner.py','actors.py','looks.py','motion.py','acting.py','sound.py',
-                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','land.py','strands.py','rigs.py','autorig.py','hand.json','people.py','people_rig.py','people.json','moves.py')
+                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','land.py','effects.py','strands.py','rigs.py','autorig.py','hand.json','people.py','people_rig.py','people.json','moves.py')
         deps.extend(('tool/'+x,digest(HERE/x)) for x in modules if (HERE/x).exists())
         deps.extend(downloads(root,f,s))
     shot,film=stage_inputs(root,f,s)
