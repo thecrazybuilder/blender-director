@@ -7,7 +7,7 @@
 
 Characters face -Y with their left on +X. Z is up and the ground is z = 0. Units are meters and degrees.
 """
-from math import asin, atan2, ceil, cos, degrees, floor, hypot, pi, radians, sin
+from math import acos, asin, atan2, ceil, cos, degrees, floor, hypot, pi, radians, sin
 from pathlib import Path
 from zlib import crc32
 
@@ -1057,6 +1057,9 @@ class Rig(Keyed):
             for bone, (axis, has, full) in self.curl[arm].items():
                 closed[bone] = Matrix.Rotation(radians((full-has)*min(1, amount) if amount > 0 else has*max(-1, amount)), 3, axis)
         toes_of = {spec["toes"]: n for n, spec in self.limbs.items() if "toes" in spec}
+        # Collarbones lift the shoulders of raised arms, unless someone turns them by hand. A blended movement has it already.
+        collars = {} if move and move.get("lifted") else {self.joints[spec["bones"][0]][0]: n for n, spec in self.limbs.items() if "palm" in spec}
+        collars = {n: arm for n, arm in collars.items() if self.joints[n][0] and n not in ("chest", "spine")}
         tr, solved = {}, {}
         for name, (parent, a, _) in self.joints.items():
             if parent is None:
@@ -1087,6 +1090,8 @@ class Rig(Keyed):
                 tr[name] = point, base @ rotation(turn.get(name, (0, 0, 0))) @ rotation(extra or (0, 0, 0))
                 if name in closed:
                     tr[name] = point, tr[name][1] @ closed[name]
+                if name in collars and name not in turn:
+                    tr[name] = point, self._shrug(collars[name], name, tr[parent][1], *tr[name], reach, turn, move)
             if part == 2 and limb in palm:
                 self._face_palm(tr, spec, V(palm[limb]))
         if solid:
@@ -1341,6 +1346,22 @@ class Rig(Keyed):
         last = turned if spec["planted"] else second @ rotation(angles)
         return (start, first), (joint, second), (reached, last), toes
 
+    def _shrug(self, arm, bone, chest, point, own, reach, turn, move):
+        """How a collarbone sits for an arm: a shoulder comes up beside the neck for a hand overhead and forward for one in front."""
+        upper, _, hand = self.limbs[arm]["bones"]
+        joint, elbow = self.joints[upper][1:]
+        wrist = self.joints[hand][1]
+        start, part = point+own @ (joint-self.joints[bone][1]), 1.
+        if arm in reach:
+            way = V(reach[arm])-start                   # A hand at the face lifts the elbow only a little.
+            part = ease((way.length/((elbow-joint).length+(wrist-elbow).length)-.4)/.5)
+        else:
+            way = own @ (move["local"].get(upper, Matrix.Identity(3)) if move else Matrix.Identity(3)) @ rotation(turn.get(upper, (0, 0, 0))) @ (elbow-joint)
+        way = (chest.transposed() @ way).normalized()
+        high, s = degrees(acos(max(-1., min(1., -way.z)))), 1 if joint.x > 0 else -1
+        rise, ahead = 32*ease((high-40)/130)*part, 12*max(0., -way.y)*ease((high-30)/60)*part
+        return chest @ rotation((0, -s*rise, 0)) @ rotation((0, 0, -s*ahead)) @ chest.transposed() @ own
+
     def _two_bones(self, frame, limb, spec, start, base, wrist, bend):
         """Bend an elbow or knee so that the limb ends at a point."""
         a, b, c = (self.joints[n][1] for n in spec["bones"])
@@ -1373,16 +1394,17 @@ class Rig(Keyed):
         face = Matrix.Rotation(radians(yaw), 3, "Z")
         return {n: V((at[0], at[1], 0))+face @ self.home(n) for n, spec in self.limbs.items() if spec["planted"]}
 
-    def act(self, recording, seconds, at=(0, 0, 0), yaw=0., start=0., speed=1., loop=False, mirror=False):
+    def act(self, recording, seconds, at=(0, 0, 0), yaw=0., start=0., speed=1., loop=False, mirror=False, force=1.):
         """Settings for pose() from a recording that moves.py saved in the film.
 
         seconds   time since this person began the movement
         at, yaw   where the hips are above at the start and which way the movement travels, or faces if it stays
         start     seconds to skip at the beginning of the recording
         loop      repeat the part that repeats best, for a long run or walk
-        mirror    swap left and right"""
+        mirror    swap left and right
+        force     plays it bigger, with more lean, twist and longer steps. 1 as recorded, 1.3 for film, 1.6 for a cartoon"""
         need = start+seconds*speed
-        fit = self._take(recording, mirror, loop, need)
+        fit = self._take(recording, mirror, loop, need, force)
         root, local, feet = fit.at(need)
         first, *_ = fit.at(start)
         i = min(fit.count-1, round(start*fit.rate))
@@ -1408,37 +1430,46 @@ class Rig(Keyed):
 
         script    [(time, recording), (time, recording, {'loop': True, 'yaw': 30})], with times on the same clock as seconds
         yaw       in a recording's settings, a turn away from the last direction
+        heading   in a recording's settings, a new direction of travel in the world, whatever came before
         blend     seconds for the change from one to the next"""
         before = done = old = clock = None
         for n, (begin, recording, *more) in enumerate(script):
             if n and seconds < begin:
                 break
             own = dict(more[0]) if more else {}
-            fade, turn = own.pop("blend", blend), own.pop("yaw", 0.)
+            fade, turn, heading = own.pop("blend", blend), own.pop("yaw", 0.), own.pop("heading", None)
             if n:
                 last = before(begin)
-                at, yaw = own.pop("at", last["at"]), last["yaw"]
+                # Hips swing with every step. The average of a moment tells where someone is heading.
+                ways = [radians(before(begin+k/10)["yaw"]) for k in range(-4, 5)]
+                at, yaw = own.pop("at", last["at"]), degrees(atan2(sum(map(sin, ways)), sum(map(cos, ways))))
+            if heading is not None:
+                yaw, turn = heading, 0.
+            if n:
                 if own.get("loop") and "start" not in own:      # Come in on the same foot.
-                    new = self._take(recording, own.get("mirror", False), True, 2.)
+                    new = self._take(recording, own.get("mirror", False), True, 2., own.get("force", 1.))
                     here = old.step(clock(begin))
                     own["start"] = min((k/30 for k in range(45)), key=lambda s: np.linalg.norm(new.step(s)-here))
             speed, start = own.get("speed", 1.), own.get("start", 0.)
             clock = lambda t, begin=begin, speed=speed, start=start: start+max(0., t-begin)*speed
             before = lambda t, r=recording, begin=begin, own=own, at=at, yaw=yaw+turn: self.act(r, max(0., t-begin), at=at, yaw=yaw, **own)
             now = before(seconds)
-            old = self._take(recording, own.get("mirror", False), own.get("loop", False), clock(seconds))
+            old = self._take(recording, own.get("mirror", False), own.get("loop", False), clock(seconds), own.get("force", 1.))
             done = now if not n or seconds >= begin+fade else self.blend(done, now, ease((seconds-begin)/fade))
         return done
 
-    def _take(self, recording, mirror, loop, need):
+    def _take(self, recording, mirror, loop, need, force=1.):
         import moves
         path = Path(recording) if str(recording).endswith(".bvh") else Path.cwd()/moves.FOLDER/f"{recording}.bvh"
         if not path.is_file():
             raise FileNotFoundError(f"The film has no recording {recording}. Save it first with the add_move tool or moves.py add.")
-        takes, key = self.__dict__.setdefault("takes", {}), (str(path), mirror, loop)
+        takes, key = self.__dict__.setdefault("takes", {}), (str(path), mirror, loop, force)
+        if not .5 <= force <= 2:
+            raise ValueError("Use a force from .5 to 2. 1 is as recorded and 1.3 suits most films.")
         if key not in takes or loop and takes[key].seconds < need:
             take = moves.Take(path, mirror)
-            takes[key] = moves.Fit(self, take.loop(max(20., 2*need)) if loop else take)
+            take = take.loop(max(20., 2*need)) if loop else take
+            takes[key] = moves.Fit(self, take if force == 1 else moves.forceful(take, force))
         return takes[key]
 
     def blend(self, a, b, w):
@@ -1473,7 +1504,7 @@ class Rig(Keyed):
         swing = (b.get("yaw", 0)-a.get("yaw", 0)+180) % 360-180
         grips = [(p.get("move") or {"grip": dict.fromkeys(self.curl, 0)})["grip"] for p in (a, b)]
         return {**out, "at": between(tuple(a.get("at", (0, 0, 0))), tuple(b.get("at", (0, 0, 0)))), "yaw": a.get("yaw", 0)+swing*w,
-                "move": dict(root=r0.lerp(r1, w), grip=between(*grips), local={n: turn(l0[n], l1[n]) for n in l0},
+                "move": dict(root=r0.lerp(r1, w), lifted=True, grip=between(*grips), local={n: turn(l0[n], l1[n]) for n in l0},
                              feet={n: (f0[n][0].lerp(f1[n][0], w), turn(f0[n][1], f1[n][1]), turn(f0[n][2], f1[n][2]), f0[n][3].lerp(f1[n][3], w)) for n in f0})}
 
     def seat(self, **pose):
@@ -1573,7 +1604,7 @@ class Rig(Keyed):
                     break
                 self._bring(tr, arm, tr[first][0], tr[second][0]+V((0, 0, elbow)), tr[hand][0]+V((0, 0, wrist)))
         local = {n: (tr[parent][1].transposed() if parent else Matrix.Identity(3)) @ tr[n][1] for n, (parent, *_) in self.joints.items()}
-        return {**pose, "move": {**move, "local": local}, "ground": height}
+        return {**pose, "move": {**move, "local": local, "lifted": True}, "ground": height}
 
     def _parts(self):
         """Spots on the parts that come to rest one after the other when a person lies down."""

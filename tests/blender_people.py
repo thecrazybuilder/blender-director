@@ -95,14 +95,17 @@ def stands_and_stays_dressed():
 
 
 def nothing_shows_at_the_waist():
-    """Rays from all around meet clothes, not skin, when a person sits, bends over or stretches."""
+    """Rays from all around meet clothes, not skin, when a person sits, bends over, stretches or takes the longest steps."""
+    path = FILM/"stride.bvh"
+    path.write_text(walker.recording(seconds=4, speed=1.6))
     trunk = ("pelvis", "spine", "leg.L thigh", "leg.R thigh")
     for name in ("walter", "mira"):
         who = people.person(fresh(), name, FILM)
         names = [g.name for g in who.body.vertex_groups]
         tall = who.details["height"]
         for pose in (dict(at=(0, 0, -.42*tall), turn={"spine": (15, 0, 0)}), dict(turn={"pelvis": (45, 0, 0), "spine": (20, 0, 0), "chest": (10, 0, 0)}),
-                     dict(turn={"spine": (-12, 10, 12), "chest": (-8, 8, 10)}, reach={"arm.L": (.2, -.1, 1.15*tall)})):
+                     dict(turn={"spine": (-12, 10, 12), "chest": (-8, 8, 10)}, reach={"arm.L": (.2, -.1, 1.15*tall)}),
+                     *(who.act(path, t, force=force) for t, force in ((1, 1), (1, 1.6), (1.2, 1.6), (1.4, 2)))):
             tr = who.pose(1, **pose)
             trees = {}
             for ob in (who.body, *who.wears.values()):

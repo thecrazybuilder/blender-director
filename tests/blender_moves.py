@@ -118,6 +118,74 @@ def mirrors_and_adds_to_a_recording():
     assert 35 < np.degrees(turned.angle(plain)) < 45
 
 
+def plays_bigger_without_breaking():
+    """More force means longer steps and more lean, never sliding feet, twisted knees or a lost rhythm."""
+    rig = person(1.75)
+    limbs = [spec for spec in rig.limbs.values() if spec["planted"]]
+    bones = [rig.root, *ankles(rig), *(spec["bones"][1] for spec in limbs), *(spec["bones"][0] for spec in limbs), "head", "chest"]
+    times, seen = [k/FPS for k in range(72)], {}
+    for force in (1, 1.3, 1.6):
+        poses = [rig.act("50_03", t, loop=True, force=force) for t in times]
+        points = path_of(rig, poses, bones)
+        for foot in (1, 2):
+            low = points[:, foot, 2] < points[:, foot, 2].min()+.007
+            slide = np.linalg.norm(np.diff(points[:, foot, :2], axis=0), axis=1)[low[1:] & low[:-1]]*FPS
+            assert low.mean() > .15 and np.median(slide) < .06, f"force {force}: {low.mean():.2f} planted, slides {np.median(slide):.3f} m/s"
+            hip, knee, ankle = (points[:, k] for k in (foot+4, foot+2, foot))
+            line = (ankle-hip)/np.linalg.norm(ankle-hip, axis=1, keepdims=True)
+            aside = knee-hip-line*((knee-hip)*line).sum(1, keepdims=True)
+            assert (aside[:, 1] < .012).all(), f"force {force}: a knee bends backward by {aside[:, 1].max():.3f} m"
+        lean = np.degrees(np.arctan2(-(points[:, -2]-points[:, 0])[:, 1], (points[:, -2]-points[:, 0])[:, 2])).mean()
+        seen[force] = -(points[-1, 0]-points[0, 0])[1], lean, points[:, 1:3, 2].max()
+    take = moves.Take(Path(moves.FOLDER)/"50_03.bvh")
+    for force in (1.3, 2):                              # A knee on the wrong side once twisted the thigh and tore the trousers.
+        shape = []
+        for t in (take, moves.forceful(take, force)):
+            for side in ("Left", "Right"):
+                line, knee = (t.place[side+n]-t.place[side+"UpLeg"] for n in ("Foot", "Leg"))
+                line = line/np.linalg.norm(line, axis=1, keepdims=True)
+                aside = knee-line*(knee*line).sum(1, keepdims=True)
+                shape.append(np.sign(aside[:, 1])*np.linalg.norm(aside, axis=1))
+        assert np.allclose(shape[:2], shape[2:], atol=.02*take.leg), f"force {force} moves the knees to another side of the leg"
+    once, film, wild = seen.values()
+    assert 1.12 < film[0]/once[0] < 1.25 and 1.28 < wild[0]/once[0] < 1.45, [s[0] for s in seen.values()]
+    assert film[1] > once[1]+2 and wild[1] > film[1]+2 and film[2] > once[2]+.005, seen
+    try:
+        rig.act("50_03", 0, force=5)
+    except ValueError as error:
+        assert "force" in str(error)
+    else:
+        raise AssertionError("A force of 5 should be refused")
+
+
+def travels_one_way_through_several_recordings():
+    rig = person(1.75)
+    script = [(0, "50_01", {"loop": True, "heading": 30}), (1.5, "50_03", {"loop": True}), (3, "50_01", {"loop": True, "yaw": 5})]
+    points = path_of(rig, [rig.perform(k/FPS, script) for k in range(5*FPS)], [rig.root])[:, 0]
+    for a, b, way in ((6, 34, 30), (42, 70, 30), (80, 118, 35)):
+        x, y, _ = points[b]-points[a]
+        assert abs(np.degrees(np.arctan2(x, -y))-way) < 4, (way, np.degrees(np.arctan2(x, -y)))
+
+
+def shoulders_rise_with_the_arms():
+    """A hand overhead lifts the shoulder beside the neck, one in front brings it forward, and one that hangs leaves it alone."""
+    rig = person(1.75)
+    arm = "arm.L"
+    joint, _, wrist = (rig.joints[n][1] for n in rig.limbs[arm]["bones"])
+    far = .96*rig.leg_length(arm)
+    where = lambda way: rig.pose(None, reach={arm: joint+rigs.V(way).normalized()*far})[rig.limbs[arm]["bones"][0]][0]-joint
+    up, front, side, down = (where(way) for way in ((.1, 0, 1), (.05, -1, 0), (1, 0, 0), (.2, 0, -1)))
+    assert .04 < up.z < .12 and up.x < 0 and .005 < side.z < .6*up.z and front.y < -.01 and down.length < .002, (up, front, side, down)
+    near = rig.pose(None, reach={arm: joint+rigs.V((-.06, -.16, .12))})[rig.limbs[arm]["bones"][0]][0]-joint
+    assert near.z < .4*up.z, "A hand at the face hardly lifts the shoulder"
+    still = rig.pose(None, turn={"shoulder.L": (0, 0, 0)}, reach={arm: joint+rigs.V((0, 0, far))})
+    assert (still[rig.limbs[arm]["bones"][0]][0]-joint).length < 1e-5, "A shoulder that is turned by hand stays there"
+    # Once a movement was blended, its shoulders do not rise a second time.
+    pose = dict(reach={arm: joint+rigs.V((0, 0, far))})
+    once, again = (rig.pose(None, **p)[rig.limbs[arm]["bones"][0]][0] for p in (pose, rig.blend(pose, pose, .5)))
+    assert (once-again).length < 1e-4, (once, again)
+
+
 def explains_what_is_wrong():
     rig = person(1.75)
     for recording, words in (("50_09", "Save it first"), ("50_04", "no part that repeats")):
@@ -129,7 +197,8 @@ def explains_what_is_wrong():
             raise AssertionError(f"{recording} should be refused")
 
 
-CHECKS = (walks_with_planted_feet_at_any_size, lying_down_does_not_change_how_someone_stands, loops_the_busy_part_without_a_jolt, one_movement_flows_into_the_next, mirrors_and_adds_to_a_recording, explains_what_is_wrong)
+CHECKS = (walks_with_planted_feet_at_any_size, lying_down_does_not_change_how_someone_stands, loops_the_busy_part_without_a_jolt, one_movement_flows_into_the_next, mirrors_and_adds_to_a_recording,
+          plays_bigger_without_breaking, travels_one_way_through_several_recordings, shoulders_rise_with_the_arms, explains_what_is_wrong)
 with tempfile.TemporaryDirectory() as film:
     home = Path(film)/moves.FOLDER
     home.mkdir(parents=True)

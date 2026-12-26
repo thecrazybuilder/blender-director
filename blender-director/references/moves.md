@@ -26,7 +26,7 @@ def build(scene, shot, film):
     bpy.ops.mesh.primitive_plane_add(size=60)
     mira = people.person(scene, 'mira')
     script = [(0, '07_01', {'loop': True}),            # Walk,
-              (2, '16_35', {'loop': True}),            # break into a run after two seconds,
+              (2, '16_35', {'loop': True, 'force': 1.4}),   # break into a run after two seconds,
               (5, '90_18', {'start': .4})]             # and go down three seconds later.
     for f in range(1, scene.frame_end+1):
         t = (f-1)/scene.render.fps
@@ -37,8 +37,9 @@ def build(scene, shot, film):
     looks.apply(scene, shot['style'], target=(0, 1, 1))
 ```
 
-- `perform(t, script, at, yaw)` plays recordings one after another. Each begins where the last one is at that moment and continues in its direction. `yaw` is the direction of travel, or where the person faces when they stay in place. 0 is toward -Y.
+- `perform(t, script, at, yaw)` plays recordings one after another. Each begins where the last one is at that moment and continues in its direction. `yaw` is the direction of travel, or where the person faces when they stay in place. 0 is toward -Y. A part of the script can change it, with `'yaw': 30` for a turn from the last direction or `'heading': 90` for a new one in the world.
 - `act(ID, t, at, yaw, start, speed, loop, mirror)` plays one recording. `start` skips seconds at the beginning, `mirror` swaps left and right, and `loop` repeats the part that repeats best. A recording that does not loop holds its last pose, so begin the next one before it ends.
+- `force` plays a recording bigger, the way animators push a pose: a lean that grows with speed, longer steps, higher feet, more twist, arm swing and bounce, while feet stay planted. Recorded people move carefully in a studio and look timid on screen, so use 1.2 to 1.4 for action and 1.6 for something close to a cartoon. Keep 1 for quiet acting.
 - `blend(a, b, w)` mixes any two poses, for example a hand-posed `pose()` dictionary with a recording. Move `w` from 0 to 1 over .2 to .5 seconds.
 - Everything else adds to the recording. `turn={'head': (0, 0, 20)}` turns a bone further, `reach={'arm.R': (x, y, z)}` puts a hand on a prop, and `face`, `look`, `grip` and `alive` work as usual.
 - Keep `speed` between .85 and 1.2. Look for a faster recording rather than speeding up a slow one.

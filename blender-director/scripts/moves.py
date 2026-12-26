@@ -344,6 +344,80 @@ class Take:
         return new
 
 
+def _turn(axis, angle):
+    """Rotations around one axis or one for each moment."""
+    x, y, z = np.broadcast_to(axis, (len(angle), 3)).T
+    c, s = np.cos(angle), np.sin(angle)
+    rows = [c+x*x*(1-c), x*y*(1-c)-z*s, x*z*(1-c)+y*s, y*x*(1-c)+z*s, c+y*y*(1-c), y*z*(1-c)-x*s, z*x*(1-c)-y*s, z*y*(1-c)+x*s, c+z*z*(1-c)]
+    return np.stack(rows, 1).reshape(-1, 3, 3)
+
+
+def _push(turned, amount, most):
+    """Turn further in the same direction. What is turned far already, such as someone lying down, stays as it is."""
+    angle = np.arccos(np.clip((np.trace(turned, axis1=1, axis2=2)-1)/2, -1, 1))
+    axis = np.stack([turned[:, 2, 1]-turned[:, 1, 2], turned[:, 0, 2]-turned[:, 2, 0], turned[:, 1, 0]-turned[:, 0, 1]], 1)
+    axis /= np.maximum(np.linalg.norm(axis, axis=1, keepdims=True), 1e-9)
+    return _turn(axis, (amount-1)*angle*np.exp(-(angle/radians(most))**2)) @ turned
+
+
+def forceful(take, force):
+    """The same recording played bigger, as animators push a pose: a lean that grows with speed, more twist and arm swing, longer steps,
+    higher feet and more bounce. The rhythm stays, feet on the ground stay there and the head keeps looking where it looked."""
+    new = Take.__new__(Take)
+    new.rate, new.rest, new.leg, new.count = take.rate, take.rest, take.leg, take.count
+    more, back = force-1, lambda r: np.swapaxes(r, 1, 2)
+    hips = take.place["Hips"]
+    facing = take.turned["Hips"] @ np.array([0, -1., 0])
+    yaw = _smooth(np.unwrap(np.arctan2(facing[:, 0], -facing[:, 1]))[:, None], .35*take.rate)[:, 0]
+    level = np.stack([_spin(a) for a in yaw])
+    pace = _smooth(np.gradient(hips[:, :2], axis=0), .3*take.rate)*take.rate/take.leg      # Leg lengths a second. A run has 3 and more.
+    fast = np.linalg.norm(pace, axis=1)
+    across = np.column_stack([-pace[:, 1], pace[:, 0], 0*fast])/np.maximum(fast, 1e-6)[:, None]
+    upright = np.clip((take.turned["Spine1"][:, 2, 2]-.5)/.3, 0, 1)
+    tilt = radians(26)*more*np.clip((fast-.8)/2.4, 0, 1.2)*upright
+    middle = lambda r: _square(_smooth(r, .35*take.rate))
+    turned = dict(take.turned)
+    for n, part in (("Hips", .5), ("Spine", .8), ("Spine1", 1.)):
+        own = back(level) @ take.turned[n]
+        calm = middle(own)                              # The posture and the swing around it.
+        turned[n] = _turn(across, part*tilt) @ level @ _push(own @ back(calm), 1+1.6*more, 50) @ _push(calm, 1+.7*more, 45)
+    lean = turned["Spine1"] @ back(take.turned["Spine1"])
+    if "Neck1" in turned:
+        turned["Neck1"] = _square(.5*lean @ take.turned["Neck1"]+.5*take.turned["Neck1"])
+    for side in ("Left", "Right"):
+        arm = back(take.turned["Spine1"]) @ take.turned[side+"Arm"]
+        calm = middle(arm)
+        turned[side+"Shoulder"] = lean @ take.turned[side+"Shoulder"]
+        turned[side+"Arm"] = turned["Spine1"] @ _push(arm @ back(calm), 1+2.2*more, 60) @ calm
+        for n, above in (("ForeArm", "Arm"), ("Hand", "ForeArm")):
+            turned[side+n] = turned[side+above] @ back(take.turned[side+above]) @ take.turned[side+n]
+    new.turned = turned
+    long, high = 1+.6*more, 1+.9*more
+    ahead = level @ np.array([0, -1., 0])
+    calm = _smooth(hips[:, 2:], .5*take.rate)
+    root = np.column_stack([hips[:, :2]*long, calm+(hips[:, 2:]-calm)*high])
+    ground = min(np.percentile(take.place[s+"ToeBase"][:, 2], 5) for s in ("Left", "Right"))
+    falls = np.cross(across, [0, 0, 1.])*(-.35*take.leg*np.sin(tilt))[:, None]            # The hips run ahead of the feet.
+    new.place = {}
+    for n, p in take.place.items():
+        own = p-hips
+        if n.endswith(("Leg", "Foot", "ToeBase")):
+            own = own+(own*ahead).sum(1, keepdims=True)*ahead*(long-1)
+            up = np.maximum(0, p[:, 2]-ground-.06*take.leg)*(high-1)
+            own[:, 2] = p[:, 2]+up*(p[:, 2] < hips[:, 2]-.35*take.leg)-root[:, 2]       # Feet on the ground stay there.
+        new.place[n] = root+own+(0 if n.endswith(("Foot", "ToeBase")) else falls)
+    for side in ("Left", "Right"):                      # The knee keeps its side of the leg, however far the leg reaches.
+        hip, knee, ankle = (side+n for n in ("UpLeg", "Leg", "Foot"))
+        old, now = (p[ankle]-p[hip] for p in (take.place, new.place))
+        old, now = (v/np.linalg.norm(v, axis=1, keepdims=True) for v in (old, now))
+        axis = np.cross(old, now)
+        size = np.linalg.norm(axis, axis=1)
+        turn = _turn(axis/np.maximum(size, 1e-9)[:, None], np.arctan2(size, (old*now).sum(1)))
+        new.place[knee] = new.place[hip]+(turn @ (take.place[knee]-take.place[hip])[:, :, None])[:, :, 0]
+        new.turned[hip] = turn @ take.turned[hip]
+    return new
+
+
 # Which joint of a recording turns each of our bones.
 SPINE = {"pelvis": "Hips", "spine": "Spine", "chest": "Spine1", "neck": "Neck1", "head": "Head"}
 
