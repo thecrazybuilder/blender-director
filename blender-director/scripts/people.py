@@ -55,7 +55,7 @@ CUTS = {
     "strand_waves": ("long loose waves", dict(length="chest", curl=.32, mess=.35, layers=.3, volume=.5, locks=.8)),
     "strand_ponytail": ("tied at the back of the head", dict(length="shoulders", tie="middle", mess=.15, volume=.1, layers=0)),
     "strand_high_ponytail": ("tied high", dict(length="neck", tie="high", mess=.15, volume=.1, layers=0)),
-    "strand_curls": ("full, springy curls to the jaw", dict(length="jaw", curl=.62, mess=.5, layers=.6, volume=.8, locks=.9)),
+    "strand_curls": ("full, springy curls to the jaw", dict(length="jaw", comb="up", curl=.62, mess=.5, layers=.6, volume=.5, locks=.9)),
     "strand_afro": ("round, tight curls", dict(length=.075, comb="up", curl=1., mess=.4, volume=.9, locks=.3, strands=16000)),
     "strand_side_part": ("short sides, longer top combed to the side", dict(length=.085, sides=.22, part=.6, mess=.15, volume=.25, locks=.7)),
     "strand_swept_back": ("short sides, top combed back", dict(length=.11, sides=.25, comb="back", mess=.2, volume=.4, locks=.7)),
@@ -89,6 +89,8 @@ def search(query="", kind=None, limit=20):
         raise ValueError(f"Choose a kind from {', '.join((*KINDS, 'shape'))}")
     words = {w.rstrip("s") for w in re.findall(r"[a-z0-9]+", query.lower())}
     rows = []
+    labels = {key: f"{key} {sort} {about}".lower().replace("_", " ") for key, (sort, _, _, about) in catalog()["items"].items()}
+    rare = {w: 1/max(1, sum(w in label for label in labels.values()))**.5 for w in words}       # A word that fits few things says more.
     if kind == "shape":
         for group, names in catalog()["shapes"].items():
             for name, ends in names.items():
@@ -98,10 +100,9 @@ def search(query="", kind=None, limit=20):
                     rows.append((hits, dict(id=name, about=f"-1 is {low}, 1 is {high}" if high else "0 to 1")))
     else:
         for key, (sort, _, _, about) in catalog()["items"].items():
-            label = f"{key} {sort} {about}".lower().replace("_", " ")
-            hits = sum(w in label for w in words)
+            hits = sum(rare[w] for w in words if w in labels[key])
             if (hits or not words) and kind in (None, sort):
-                rows.append((hits, dict(id=key, kind=sort, about=about)))
+                rows.append((hits+.2*key.startswith("strand_"), dict(id=key, kind=sort, about=about)))      # Real strands first.
     rows.sort(key=lambda r: -r[0])
     return dict(matches=len(rows), parts=[row for _, row in rows[:limit]], credit=CREDIT)
 
@@ -358,7 +359,10 @@ def make(film, name, *, gender="woman", age=30, looks="european", height=None, b
     parts.append(_part(lashes or ("natural_lashes" if who == "woman" else "fine_lashes"), "lashes"))
     usual_color = "8f8a86" if age > 64 else {"european": "4a3224", "african": "14100e", "asian": "15110f"}[main]
     grown = None
-    if hair:
+    if not hair:                                        # Nobody is bald because someone forgot to mention hair.
+        hair = "strand_buzz" if age < 3 else {"african": ("strand_curls", "strand_buzz")}.get(main, ("strand_shoulder", "strand_side_part"))[who == "man"]
+        added.append(hair)
+    if hair != "none":
         part = _part(hair, "hair")
         grown = _cut(part["id"], cut)
         if grown:
@@ -417,7 +421,7 @@ def make(film, name, *, gender="woman", age=30, looks="european", height=None, b
     answer = dict(person=name, height_m=details["height"], wears=[p["id"] for p in parts if p["kind"] in CLOTHES],
                   megabytes=round(saved_bytes/1e6, 1), use=f"people.person(scene, {name!r})", credit=CREDIT)
     if added:
-        answer["added"] = "Everybody wears a top and something below. Added "+", ".join(e.partition("=")[0] for e in added)+"."
+        answer["added"] = "Nobody goes without hair, a top and something below. Added "+", ".join(e.partition("=")[0] for e in added)+"."
     if preview:
         try:
             answer["picture"] = str(picture(film, name))

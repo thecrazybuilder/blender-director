@@ -127,6 +127,23 @@ def air_and_light():
     count = [len(m.node_tree.nodes) for m in bpy.data.materials]
     land.air(scene, sun=(120, 20))
     assert [len(m.node_tree.nodes) for m in bpy.data.materials] == count, "Calling it twice must not add the haze twice"
+    for time in land.SKIES:
+        world = land.air(scene, time, sun=150, low=(0, 10))
+        assert max(world["zenith"]) < max(world["horizon"]) and world["sun"][1] > .3, time
+    for wrong in (dict(horizon="evening"), dict(near=20, far=10), dict(clouds=3), dict(low=(0, 0))):
+        try:
+            land.air(scene, **wrong)
+        except ValueError:
+            continue
+        raise AssertionError(f"{wrong} should be refused")
+    # Light on a person follows the sun: behind them it draws the edge, in its color.
+    land.air(scene, "sunset", sun=140)
+    key, _, rim = looks.subject_light(scene, scene.objects["Rock"], (0, 0, .5))
+    assert rim.location.y > 0 and rim.location.x > .3 and key.location.x < 0 and key.location.y < 0, (key.location, rim.location)
+    assert rim.data.color[0] > 2*rim.data.color[2] and key.data.color[2] > .5*key.data.color[0]
+    land.air(scene, "day", sun=40)
+    key, _, rim = looks.subject_light(scene, scene.objects["Rock"], (0, 0, .5))
+    assert key.location.x > 0 and key.location.y < 0 and key.data.color[0] > key.data.color[2], "The sun in front is the key"
     lights = looks.subject_light(scene, scene.objects["Rock"], (0, 0, .5), side=-50)
     key, _, rim = (looks.Vector(x.location) for x in lights)
     assert key.x < 0 and key.y < 0 and rim.x > 0 and rim.y > 0, "Key from the front left, rim from behind on the right"

@@ -563,16 +563,49 @@ def tree(scene, at=(0, 0, 0), height=9., thick=.35, roots=7, spread=2.2, branche
 
 # Air
 
-def air(scene, horizon=(.62, .66, .72), zenith=(.13, .24, .46), near=15., far=250., most=.96, sun=None, sun_color=(1., .82, .62), sun_power=4., light=1., valley=None):
-    """The sky and the distance. Everything fades into the horizon color between near and far meters from the camera, which separates
-    a person from the background, layers mountains and makes a place look large. Call it last, after all materials exist.
+# Colors at eye level and overhead, of the sun, its height and power, how much the sky lights the set, and the clouds.
+SKIES = {
+    "day": dict(horizon=(.80, .95, 1.10), zenith=(.06, .18, .58), sun_color=(1., .93, .82), height=48, sun_power=5.5, light=.9, clouds=.4),
+    "golden": dict(horizon=(1.30, .72, .30), zenith=(.09, .22, .52), sun_color=(1., .64, .32), height=12, sun_power=5.5, light=.75, clouds=.45),
+    "sunset": dict(horizon=(1.60, .58, .20), zenith=(.08, .10, .26), sun_color=(1., .48, .20), height=5, sun_power=4., light=.6, clouds=.45),
+    "dawn": dict(horizon=(1.10, .66, .56), zenith=(.12, .20, .42), sun_color=(1., .66, .46), height=6, sun_power=3., light=.7, clouds=.35),
+    "overcast": dict(horizon=(.66, .70, .74), zenith=(.36, .40, .46), sun_color=(.90, .95, 1.), height=60, sun_power=1., light=1., clouds=.9),
+    "storm": dict(horizon=(.30, .34, .35), zenith=(.05, .06, .08), sun_color=(.75, .85, .95), height=50, sun_power=.7, light=1., clouds=1.),
+    "dusk": dict(horizon=(.46, .26, .27), zenith=(.02, .04, .13), sun_color=(1., .45, .35), height=-4, sun_power=0., light=.9, clouds=.35),
+    "night": dict(horizon=(.030, .050, .090), zenith=(.004, .009, .024), sun_color=(.55, .70, 1.), height=35, sun_power=.30, light=1., clouds=.3),
+}
 
-    horizon, zenith   linear colors of the sky at eye level and overhead
+
+def air(scene, horizon="day", zenith=None, near=6., far=250., most=.96, sun=None, sun_color=None, sun_power=None, light=None,
+        valley=None, low=None, clouds=None, wisps=.5, seed=1):
+    """The sky, the sun and the distance in one. Everything fades into the color of the sky behind it, which separates a person from the
+    background, layers mountains and makes a place look large. looks.subject_light then takes its colors and its edge light from this sun.
+    Call it last, after all materials exist.
+
+    horizon           a time of day: day, golden, sunset, dawn, overcast, storm, dusk or night. It sets all colors, and what you pass
+                      besides replaces a part of it. Or your own linear color of the sky at eye level, with zenith for the one overhead.
+    near, far         the fade begins and is nearly complete at these distances from the camera, in meters
     most              how much the farthest things fade, 0 to 1
-    sun               (azimuth, elevation) in degrees where the sun stands. 0 is behind a camera that looks along +Y, 180 is in front of it.
-                      It adds the lamp and a glow around it, so the haze is brighter toward the sun.
+    sun               azimuth in degrees where the sun or moon stands, or (azimuth, elevation). 0 is behind a camera that looks along +Y,
+                      180 is in front of it. It adds the lamp and a glow around it, so sky and haze are brighter toward the sun.
     light             how strongly the sky lights the set. Below .3 is dusk or a dark room.
-    valley            (top, bottom) heights in meters between which mist closes, so a drop or a chasm fades away below"""
+    low               (level, height) in meters lets the haze lie low: thick at the level, a third of it for every height above. Mountains
+                      then lose their feet and keep their peaks, and people wade through morning mist.
+    valley            (top, bottom) heights in meters between which mist closes, so a drop or a chasm fades away below
+    clouds            0 is a clear sky, .4 has streaks, .8 is mostly closed. Seed changes them.
+    wisps             how uneven the low mist and the edge of the valley are"""
+    if isinstance(horizon, str) and horizon not in SKIES:
+        raise ValueError(f"Choose a time of day from {', '.join(SKIES)}, or give a color with three numbers")
+    usual = SKIES[horizon] if isinstance(horizon, str) else dict(horizon=horizon, zenith=(.13, .24, .46), sun_color=(1., .82, .62), sun_power=4., light=1., clouds=0.)
+    given = dict(zenith=zenith, sun_color=sun_color, sun_power=sun_power, light=light, clouds=clouds)
+    horizon, zenith, sun_color, sun_power, light, clouds = (usual[k] if given.get(k) is None else given[k] for k in
+                                                            ("horizon", "zenith", "sun_color", "sun_power", "light", "clouds"))
+    if sun is None and "height" in usual:
+        sun = 140
+    if isinstance(sun, (int, float)):
+        sun = sun, usual.get("height", 25)
+    if len(horizon) != 3 or len(zenith) != 3 or not 0 <= near < far or not 0 <= most <= 1 or not 0 <= clouds <= 1 or low and low[1] <= 0:
+        raise ValueError("Use two colors with three numbers, near below far, most and clouds from 0 to 1 and low=(level, height above 0)")
     world = _nodes(bpy.data.worlds.new("Air"))
     scene.world, tree = world, world.node_tree
     tree.nodes.clear()
@@ -581,39 +614,91 @@ def air(scene, horizon=(.62, .66, .72), zenith=(.13, .24, .46), near=15., far=25
         a, e = radians(sun[0]), radians(sun[1])
         direction = V((sin(a)*cos(e), -cos(a)*cos(e), sin(e)))
         lamp = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
-        lamp.data.energy, lamp.data.color, lamp.data.angle = sun_power, sun_color, radians(1.5)
+        lamp.data.energy, lamp.data.color, lamp.data.angle = sun_power*(e > -.02), sun_color, radians(1.5 if clouds < .7 else 30)
         lamp.rotation_euler = direction.to_track_quat("Z", "Y").to_euler()
         scene.collection.objects.link(lamp)
+        world["sun"], world["sun_color"] = tuple(direction), tuple(sun_color)
+    world["horizon"], world["zenith"] = tuple(horizon), tuple(zenith)
 
-    def color(tree, way, up):
+    def tools(tree):
+        def new(kind, **values):
+            node = tree.nodes.new("ShaderNode"+kind)
+            for k, v in values.items():
+                setattr(node, k, v)
+            return node
+
+        def put(value, socket):
+            if hasattr(value, "links"):
+                tree.links.new(value, socket)
+            else:
+                socket.default_value = (*value, 1) if isinstance(value, tuple) and socket.type == "RGBA" else value
+
+        def math(kind, *values):
+            node = new("Math", operation=kind)
+            for k, value in enumerate(values):
+                put(value, node.inputs[k])
+            return node.outputs[0]
+
+        def span(value, a, b, c=0., d=1.):
+            node = new("MapRange", interpolation_type="SMOOTHSTEP")
+            for k, v in enumerate((value, a, b, c, d)):
+                put(v, node.inputs[k])
+            return node.outputs[0]
+
+        def blend(factor, a, b, kind="MIX"):
+            node = new("Mix", data_type="RGBA", blend_type=kind)
+            for k, v in ((0, factor), (6, a), (7, b)):
+                put(v, node.inputs[k])
+            return node.outputs[2]
+        return new, put, math, span, blend
+
+    def color(tree, way, sky=False):
         """The color of the air in a direction."""
-        new, link = tree.nodes.new, tree.links.new
-        blend = new("ShaderNodeMix")
-        blend.data_type = "RGBA"
-        blend.inputs[6].default_value, blend.inputs[7].default_value = (*horizon, 1), (*zenith, 1)
-        if up:
-            parts, span = new("ShaderNodeSeparateXYZ"), new("ShaderNodeMapRange")
-            span.interpolation_type, span.inputs[1].default_value, span.inputs[2].default_value = "SMOOTHSTEP", -.02, .5
-            link(way, parts.inputs[0])
-            link(parts.outputs[2], span.inputs[0])
-            link(span.outputs[0], blend.inputs[0])
-        else:
-            blend.inputs[0].default_value = 0
-        if not direction:
-            return blend.outputs[2]
-        dot, clamp, power, glow = new("ShaderNodeVectorMath"), new("ShaderNodeClamp"), new("ShaderNodeMath"), new("ShaderNodeMix")
-        dot.operation, dot.inputs[1].default_value = "DOT_PRODUCT", direction
-        power.operation, power.inputs[1].default_value = "POWER", 7.
-        link(way, dot.inputs[0])
-        link(dot.outputs["Value"], clamp.inputs[0])
-        link(clamp.outputs[0], power.inputs[0])
-        glow.data_type, glow.blend_type = "RGBA", "ADD"
-        link(power.outputs[0], glow.inputs[0])
-        link(blend.outputs[2], glow.inputs[6])
-        glow.inputs[7].default_value = (*(c*.55 for c in sun_color), 1)
-        return glow.outputs[2]
-    out, back, geometry = (tree.nodes.new("ShaderNode"+kind) for kind in ("OutputWorld", "Background", "TexCoord"))
-    dim, seen = tree.nodes.new("ShaderNodeMapRange"), tree.nodes.new("ShaderNodeLightPath")
+        new, put, math, span, blend = tools(tree)
+        parts = new("SeparateXYZ")
+        put(way, parts.inputs[0])
+        up = parts.outputs[2]
+        low_tone, bright = tuple(horizon), max(horizon)
+        if direction:
+            # Across from the sun the sky is darker and cooler.
+            flat_sun = V((direction.x, direction.y, 0)).normalized()
+            across = new("VectorMath", operation="DOT_PRODUCT")
+            across.inputs[1].default_value = flat_sun
+            put(way, across.inputs[0])
+            low_tone = blend(span(across.outputs["Value"], -.5, 1.), tuple(.42*h+.55*z for h, z in zip(horizon, zenith)), low_tone)
+        rise = math("SUBTRACT", 1., math("EXPONENT", math("MULTIPLY", math("MAXIMUM", up, 0.), -4.5)))
+        tone = blend(rise, low_tone, tuple(zenith))
+        if direction:
+            dot = new("VectorMath", operation="DOT_PRODUCT")
+            dot.inputs[1].default_value = direction
+            put(way, dot.inputs[0])
+            near_sun = math("MAXIMUM", dot.outputs["Value"], 0.)
+            glow, tight = math("POWER", near_sun, 8.), math("POWER", near_sun, 90.)
+        if sky and clouds:                              # A flat layer overhead, so clouds shrink toward the horizon.
+            flat = new("CombineXYZ")
+            deep = math("MAXIMUM", math("ADD", up, .10), .02)
+            for k in range(2):
+                put(math("DIVIDE", parts.outputs[k], deep), flat.inputs[k])
+            flat.inputs[2].default_value = 3.7*seed
+            shape = new("TexNoise")
+            for name, value in (("Scale", .55), ("Detail", 7), ("Roughness", .58), ("Distortion", .35)):
+                shape.inputs[name].default_value = value
+            put(flat.outputs[0], shape.inputs["Vector"])
+            thick = span(shape.outputs[0], .62-.34*clouds, .80-.30*clouds)
+            seen = math("MULTIPLY", math("MULTIPLY", thick, span(up, .0, .16)), .85)
+            veil = clouds > .7                          # A closed sky is one soft gray, brighter where it is thin.
+            shade = tuple((.45*h+.35*z) if veil else (.22*h+.75*z) for h, z in zip(horizon, zenith))
+            lit = tuple(1.05*h if veil else .75*h+.45*bright*c for h, c in zip(horizon, sun_color))
+            tone = blend(seen, tone, blend(span(shape.outputs[0], .60-.30*clouds, .90-.24*clouds), lit, shade))
+        if direction:
+            open_sky = bright*(1.-.85*max(0., clouds-.6)/.4)
+            tone = blend(glow, tone, tuple(c*.7*open_sky for c in sun_color), "ADD")
+            tone = blend(tight, tone, tuple(c*1.3*open_sky for c in sun_color), "ADD")
+            if sky:
+                tone = blend(math("POWER", near_sun, 4000.), tone, tuple(c*9*open_sky for c in sun_color), "ADD")
+        return tone
+    out, back, geometry, seen = (tree.nodes.new("ShaderNode"+kind) for kind in ("OutputWorld", "Background", "TexCoord", "LightPath"))
+    dim = tree.nodes.new("ShaderNodeMapRange")
     dim.inputs[3].default_value, dim.inputs[4].default_value = light, 1.
     tree.links.new(seen.outputs["Is Camera Ray"], dim.inputs[0])
     tree.links.new(dim.outputs[0], back.inputs[1])
@@ -621,41 +706,45 @@ def air(scene, horizon=(.62, .66, .72), zenith=(.13, .24, .46), near=15., far=25
     tree.links.new(back.outputs[0], out.inputs[0])
     for mat in {slot.material for ob in scene.objects for slot in ob.material_slots if slot.material and slot.material.node_tree}:
         tree = mat.node_tree
-        new, link = tree.nodes.new, tree.links.new
+        new, put, math, span, _ = tools(tree)
         for output in [n for n in tree.nodes if n.type == "OUTPUT_MATERIAL" and n.inputs[0].links and not n.get("air")]:
             before = output.inputs[0].links[0].from_socket
-            camera, seen, place, mix, glow = (new("ShaderNode"+kind) for kind in ("CameraData", "LightPath", "NewGeometry", "MixShader", "Emission"))
-
-            def math(kind, a, b):
-                node = new("ShaderNodeMath")
-                node.operation = kind
-                for k, value in enumerate((a, b)):
-                    if hasattr(value, "links"):
-                        link(value, node.inputs[k])
-                    else:
-                        node.inputs[k].default_value = value
-                return node.outputs[0]
+            camera, seen, place, mix, glow = (new(kind) for kind in ("CameraData", "LightPath", "NewGeometry", "MixShader", "Emission"))
+            eye, far_off = seen.outputs["Is Camera Ray"], camera.outputs["View Distance"]
+            here, toward = new("SeparateXYZ"), new("SeparateXYZ")
+            put(place.outputs["Position"], here.inputs[0])
+            put(place.outputs["Incoming"], toward.inputs[0])
+            z, patch = here.outputs[2], .5
+            if wisps and (low or valley):
+                cloud = new("TexNoise")
+                cloud.inputs["Scale"].default_value, cloud.inputs["Detail"].default_value = 6/max(far, 40.), 4
+                put(place.outputs["Position"], cloud.inputs["Vector"])
+                patch = cloud.outputs[0]
             # Two thirds of the fade happen by a third of the way, as in real air.
-            away = math("MAXIMUM", math("SUBTRACT", camera.outputs["View Distance"], near), 0.)
-            fade = math("SUBTRACT", 1., math("EXPONENT", math("MULTIPLY", away, -3/max(far-near, .1)), 0.))
-            fade = math("MULTIPLY", math("MULTIPLY", fade, most), seen.outputs["Is Camera Ray"])
+            away = math("MULTIPLY", math("MAXIMUM", math("SUBTRACT", far_off, near), 0.), 3/max(far-near, .1))
+            if low:                                     # The mean of the haze between the camera and the point.
+                level, size = low
+                top = math("ADD", z, math("MULTIPLY", toward.outputs[2], far_off))
+                thick = lambda h: math("EXPONENT", math("MULTIPLY", math("SUBTRACT", h, level), -1.1/size))
+                thick_at = lambda h: math("MINIMUM", thick(h), 2.)
+                middle = thick_at(math("MULTIPLY", math("ADD", z, top), .5))
+                mean = math("DIVIDE", math("ADD", math("ADD", thick_at(z), thick_at(top)), math("MULTIPLY", middle, 4.)), 6.)
+                uneven = math("ADD", math("MULTIPLY", math("SUBTRACT", patch, .5), 2.4*wisps), 1.) if wisps else 1.
+                away = math("MULTIPLY", math("MULTIPLY", away, mean), math("MAXIMUM", uneven, .1))
+            clear = math("EXPONENT", math("MULTIPLY", away, -1.))
+            fade = math("MULTIPLY", math("SUBTRACT", 1., clear), most)
             if valley:
-                parts, deep = new("ShaderNodeSeparateXYZ"), new("ShaderNodeMapRange")
-                link(place.outputs["Position"], parts.inputs[0])
-                link(parts.outputs[2], deep.inputs[0])
-                deep.interpolation_type = "SMOOTHSTEP"
-                for k, value in enumerate((*valley, 0., most), 1):
-                    deep.inputs[k].default_value = value
-                both = math("MULTIPLY", math("SUBTRACT", 1., fade), math("SUBTRACT", 1., math("MULTIPLY", deep.outputs[0], seen.outputs["Is Camera Ray"])))
-                fade = math("SUBTRACT", 1., both)
-            turned = new("ShaderNodeVectorMath")
-            turned.operation, turned.inputs[3].default_value = "SCALE", -1.
-            link(place.outputs["Incoming"], turned.inputs[0])
-            link(color(tree, turned.outputs[0], False), glow.inputs[0])
-            link(fade, mix.inputs[0])
-            link(before, mix.inputs[1])
-            link(glow.outputs[0], mix.inputs[2])
-            link(mix.outputs[0], output.inputs[0])
+                edge = math("ADD", z, math("MULTIPLY", math("SUBTRACT", patch, .5), 1.6*wisps*abs(valley[0]-valley[1])))
+                deep = span(edge, *valley, 0., most)
+                fade = math("SUBTRACT", 1., math("MULTIPLY", math("SUBTRACT", 1., fade), math("SUBTRACT", 1., deep)))
+            turned = new("VectorMath", operation="SCALE")
+            turned.inputs[3].default_value = -1.
+            put(place.outputs["Incoming"], turned.inputs[0])
+            put(color(tree, turned.outputs[0]), glow.inputs[0])
+            put(math("MULTIPLY", fade, eye), mix.inputs[0])
+            put(before, mix.inputs[1])
+            put(glow.outputs[0], mix.inputs[2])
+            put(mix.outputs[0], output.inputs[0])
             output["air"] = True
     return world
 

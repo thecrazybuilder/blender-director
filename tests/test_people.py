@@ -137,7 +137,10 @@ class PeopleTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "strand_bob"):
             self.make(hair="messy_bob", cut={"mess": .5})
         with self.assertRaisesRegex(ValueError, "strand_bob"):
-            self.make(cut={"mess": .5})
+            self.make(hair="none", cut={"mess": .5})
+        self.assertIn("strand_shoulder", self.make()["added"])
+        self.assertNotIn("hair", (self.make(gender="man", hair="none"), people.saved(self.film)[0])[1])
+        self.assertEqual(people.search("short messy", "hair")["parts"][0]["id"], "strand_messy_short")
 
     def test_saves_only_what_the_person_needs(self):
         answer = self.make(age=24, hair="messy_bob", hair_color="#4A2620", wear=["tank_top=8a8578", "slim_trousers", "leather_boots"], shape={"nose-hump": -.5, "eye-scale": .3})

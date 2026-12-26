@@ -386,6 +386,12 @@ def strands_of_hair():
     deep = np.array([(V(p)-hit[0]).dot(hit[1]) for p in spots(who.hair)[::60, 1:].reshape(-1, 3) for hit in [tree.find_nearest(V(p))]])
     print(f"{(deep < -.004).mean():.1%} of the hair sinks into a bowed neck")
     assert (deep < -.004).mean() < .06
+    people.make(FILM, "hugo", preview=False, gender="man", wear=["fedora"])
+    capped = people.person(fresh(), "hugo", FILM)
+    capped.pose(1)
+    bpy.context.view_layer.update()
+    crown = max(p[2] for p in seen(capped.wears["fedora"])[0])
+    assert len(spots(capped.hair)) > 5000 and spots(capped.hair)[:, :, 2].max() < crown, "Hair stays under a hat"
     man = people.person(fresh(), "bert", FILM)
     beard = spots(bpy.data.objects["Beard"])[:, 0]
     mouth = man.joints["eye.L"][1].z-.068*man.details["height"]/1.7

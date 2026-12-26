@@ -352,10 +352,11 @@ class Person(rigs.Rig):
                 self._loose(ob, w, tones[0] if tones else np.array([.03, .018, .01]), size, _grain(bpy.data.images.load(str(fit.picture()), check_existing=True)))
         skin = [[a for a, _ in faces[k]] for k in groups["body"]]
         cloth = [(at, rigs.triangles([[a for a, _ in f] for f in own])) for (part, _), at, (_, own) in zip(fits, placed, meshes) if part["kind"] in CLOTH]
+        hats = [(at, rigs.triangles([[a for a, _ in f] for f in own])) for (part, _), at, (_, own) in zip(fits, placed, meshes) if part["kind"] == "hat"]
         if grown:
-            self._strands(grown, strands.Head(world, skin, joint, size, cloth), used, tones[0])
+            self._strands(grown, strands.Head(world, skin, joint, size, cloth, hats), used, tones[0])
         if details.get("beard"):
-            strands.build(scene, self.rig, strands.Head(world, skin, joint, size, cloth), details["beard"]["cut"], _linear(details["beard"]["color"]), name="Beard")
+            strands.build(scene, self.rig, strands.Head(world, skin, joint, size, cloth, hats), details["beard"]["cut"], _linear(details["beard"]["color"]), name="Beard")
         if skirts:
             self._push(skirts, world, [faces[k] for k in groups["body"]], order, size)
         self._face(home, moving, body.shape)
@@ -986,7 +987,7 @@ def draw(film, name, out):
     render.resolution_x, render.resolution_y, render.resolution_percentage = 1600, round(1600*high/wide), 100
     render.image_settings.file_format, render.filepath = "JPEG", str(out)
     scene.view_settings.view_transform = "AgX"
-    looks.engine_for_hair(scene, 8)
+    looks.engine_for_hair(scene, 20)
     bpy.ops.render.render(write_still=True)
 
 

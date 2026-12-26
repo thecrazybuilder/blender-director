@@ -17,7 +17,7 @@ It saves `assets/people/mira.jpg` with the whole body, a portrait and the main e
 
 - `--age` 1 to 90, `--height` in meters, `--build` 0 thin to 1 heavy, `--muscle` 0 to 1. `--looks` takes `european`, `african`, `asian` or a mix such as `asian=.5 european=.5`.
 - Clothes and hair take a color as `name=rrggbb`. A dyed item keeps its folds. A loud print fades. Everybody wears at least a top and something below, so forgotten clothes are added and reported.
-- Choose hair and beards that begin with `strand_`. They are 10,000 to 30,000 real strands that catch light, end unevenly, swing late and settle. The other hair in the catalog is made of flat pieces and only holds up from a distance. Change a cut with `--cut`, for example `--cut length=jaw fringe=eyes fringe_way=side mess=.6`:
+- Choose hair and beards that begin with `strand_`. `none` is a bald head. They are 10,000 to 30,000 real strands that catch light, end unevenly, swing late and settle. The other hair in the catalog is made of flat pieces and only holds up from a distance. Change a cut with `--cut`, for example `--cut length=jaw fringe=eyes fringe_way=side mess=.6`:
   - `length` and `fringe` end at `brow`, `eyes`, `cheek`, `ear`, `jaw`, `chin`, `neck`, `shoulders`, `chest`, `back`, `waist`, or take meters such as `.06`. `fringe_way` is `straight` or `side`.
   - `mess` makes tips uneven and lets single hairs stray. `locks` gathers strands. `volume` lifts, `layers` shortens the top, `curl` goes from waves (.3) to tight curls (1), `sides` shortens the sides of a short cut.
   - `comb` is `part`, `back`, `forward` or `up`. `part` moves the parting out of the middle, `side=-1` puts it on the other side, `tie` makes a `low`, `middle` or `high` tail.

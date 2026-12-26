@@ -1,5 +1,5 @@
 """Blender 5.2 Eevee look presets. Import inside Blender. All colors are scene-linear."""
-from math import cos, radians, sin, isfinite
+from math import atan2, cos, degrees, isfinite, radians, sin
 import bpy
 import gpu
 from mathutils import Matrix, Vector
@@ -395,7 +395,7 @@ def lens(scene, *, distortion=.018, fringe=.006, glow=.12, vignette=.32, noise=.
     if glow:
         n = node('CompositorNodeGlare',-1150,0,'Glow')
         n.inputs['Type'].default_value = 'Bloom'
-        n.inputs['Strength'].default_value, n.inputs['Threshold'].default_value = glow, 1.
+        n.inputs['Strength'].default_value, n.inputs['Threshold'].default_value = glow, 2.
         tree.links.new(image,n.inputs['Image'])
         image = n.outputs['Image']
     if distortion or fringe:
@@ -577,13 +577,14 @@ def apply(scene, style, target=(0,0,1), scale=1.0, *, light_stops=None, light_an
     return made
 
 
-def subject_light(scene, subjects, target, camera=None, *, side=-50., key=1., fill=.12, rim=1., color=(1,.86,.70), rim_color=(.62,.80,1),
-                  scale=1.):
+def subject_light(scene, subjects, target, camera=None, *, side=None, key=1., fill=.12, rim=1., color=None, rim_color=None, scale=1.):
     """Light that falls only on the subject, so the set can stay dark and quiet and the subject still stands out.
 
     The key comes from one side of the camera in degrees, negative for the left of the picture. The rim comes from behind on the other
     side and draws a bright edge along hair, shoulders and arms. Key, fill and rim are strengths, 1 is normal. Match the colors to the
-    lights in the story, for example an orange key beside a fire. Call it after apply() or land.air(). Returns the three lights."""
+    lights in the story, for example an orange key beside a fire. Without colors and a side it follows the sun and the sky of land.air():
+    a sun behind the subject becomes the rim and the sky the key, a sun in front the key. Call it after apply() or land.air().
+    Returns the three lights."""
     camera = camera or scene.camera
     if not camera:
         raise ValueError('Add a camera first. The light is placed around its view')
@@ -596,10 +597,24 @@ def subject_light(scene, subjects, target, camera=None, *, side=-50., key=1., fi
     back = camera.matrix_world.translation-target
     back.z = 0
     back.normalize()
+    air, edge = scene.world or {}, None
+    if air.get('sun'):
+        sun = Vector(air['sun'])
+        flat = Vector((sun.x,sun.y,0))
+        turn = degrees(atan2(back.x*flat.y-back.y*flat.x,back.dot(flat))) if flat.length > .05 else 90.
+        sky = [(a+b)/2 for a,b in zip(air['horizon'],air['zenith'])]
+        sky = [.35+.65*c/max(*sky,.01) for c in sky]
+        behind = abs(turn) > 95                         # In degrees around the subject, 0 at the camera.
+        color = color or (sky if behind else tuple(air['sun_color']))
+        rim_color = rim_color or (tuple(air['sun_color']) if behind else sky)
+        if side is None:
+            side = (-50. if turn > 0 else 50.) if behind else max(-75.,min(75.,turn if abs(turn) > 20 else 35.))
+        edge = max(-152.,min(152.,turn)) if behind else None
+    side, color, rim_color = -50. if side is None else side, color or (1,.86,.70), rim_color or (.62,.80,1)
     way = 1 if side > 0 else -1
     lights = []
     for role, angle, up, far, watts, tone, size in (('Key',side,.75,2.6,150*key,color,.5), ('Fill',-side*.8,.15,3.,150*fill,rim_color,2.5),
-                                                    ('Rim',-way*142,.8,2.4,260*rim,rim_color,.6)):
+                                                    ('Rim',edge or -way*142,.55 if edge else .8,2.4,(900 if edge else 260)*rim,rim_color,.6)):
         place = Matrix.Rotation(radians(angle),3,'Z') @ back*far+Vector((0,0,up*far))
         light = _light(scene, 'Subject • '+role, target, scale, (place, watts, tone, size))
         if role == 'Fill':  # A large light mirrored in the eyes hides where people look. Eevee and Cycles each have a setting.

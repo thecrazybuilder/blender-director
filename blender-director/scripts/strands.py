@@ -25,10 +25,19 @@ def _angles(p, middle):
     return np.degrees(np.arctan2(np.abs(d[:, 0]), -d[:, 1])), np.degrees(np.arctan2(d[:, 2], np.hypot(d[:, 0], d[:, 1])))
 
 
+def _one_tree(meshes):
+    points, tris, count = [], [], 0
+    for p, t in meshes:
+        points.append(p)
+        tris.append(np.asarray(t)+count)
+        count += len(p)
+    return BVHTree.FromPolygons(np.vstack(points).tolist(), np.vstack(tris).tolist())
+
+
 class Head:
     """The scalp of one person, and everything that hair lies on."""
 
-    def __init__(self, world, faces, joint, size, wears=()):
+    def __init__(self, world, faces, joint, size, wears=(), hats=()):
         self.size, self.faces = size, np.array([(f[0], f[k], f[k+1]) for f in faces for k in range(1, len(f)-1)])
         eye = np.array((joint("l-eye")+joint("r-eye"))/2)
         used = np.unique(self.faces)
@@ -45,13 +54,20 @@ class Head:
         self.above[world[:, 2] < self.neck[2]] = -90
         tri = world[self.faces]
         self.normals = _unit(np.cross(tri[:, 1]-tri[:, 0], tri[:, 2]-tri[:, 0]))
-        body = [(world, self.faces), *wears]
-        points, tris, count = [], [], 0
-        for p, t in body:
-            points.append(p)
-            tris.append(np.asarray(t)+count)
-            count += len(p)
-        self.tree = BVHTree.FromPolygons(np.vstack(points).tolist(), np.vstack(tris).tolist())
+        self.tree, self.hat = _one_tree([(world, self.faces), *wears]), _one_tree(hats) if hats else None
+
+    def tuck(self, points):
+        """Press hair under a hat. Seen from the middle of the head nothing lies outside the hat."""
+        if not self.hat:
+            return points
+        flat = points.reshape(-1, 3)
+        away = flat-self.middle
+        far = np.linalg.norm(away, axis=1)
+        for i in np.flatnonzero(far < .3*self.unit):
+            hit = self.hat.ray_cast(V(self.middle), V(away[i]), .3*self.unit)
+            if hit[0] and far[i] > hit[3]-.004*self.unit:
+                flat[i] = self.middle+away[i]*max(hit[3]-.004*self.unit, .02)/far[i]
+        return points
 
     def level(self, name):
         """Heights that a hairdresser would name."""
@@ -160,7 +176,7 @@ def _grow(head, cut, at, normal, chance, steps):
     alive, tied = np.ones(n, bool), np.zeros(n, bool)
     skin, gap = normal.copy(), np.zeros(n)              # The scalp below each strand, and how far away it is.
     if cut["comb"] == "part":                           # Hair lies flat along the parting.
-        rank = rank*np.clip(.25+np.abs(at[:, 0]-split)/(.05*unit)+np.clip((at[:, 1]-head.middle[1]-.03*unit)/(.03*unit), 0, 1), 0, 1)
+        rank = rank*np.clip(.25+1.1*cut["curl"]+np.abs(at[:, 0]-split)/(.05*unit)+np.clip((at[:, 1]-head.middle[1]-.03*unit)/(.03*unit), 0, 1), 0, 1)
     cover = np.where(fringe, .5, 1)*(.0035+(.004+.042*cut["volume"])*rank)*unit
     for i in range(1, steps):
         pull = _comb(now, side, cut, head, fringe)
@@ -188,6 +204,7 @@ def _grow(head, cut, at, normal, chance, steps):
             limit = (.060-.012*cut["face"])*unit
             shy = ~fringe & (spot[:, 1] < head.middle[1]-.035*unit) & (spot[:, 2] < head.level("brow")+.022*unit) & (np.abs(spot[:, 0]) < limit)
             spot[shy, 0] = side[shy]*limit
+        spot = head.tuck(spot)
         moved = spot-now
         way = np.where((np.linalg.norm(moved, axis=1) > 1e-6)[:, None], _unit(.4*way+.6*_unit(moved)), way)
         under = spot[:, 2] < stop                       # The scissors.
@@ -301,6 +318,7 @@ def groom(head, cut, seed=4):
             lines[i, 1+2*k] += push
             if 2+2*k < steps:
                 lines[i, 2+2*k] += push
+    lines = head.tuck(lines)
     thick = cut["thick"]*unit*np.minimum(1, 1.25*(1-t[None]**3)+.12)*chance.uniform(.8, 1.2, len(lines))[:, None]
     shade = chance.normal(size=len(lines))*.34+(chance.normal(size=lock.max()+1)*.16)[lock]
     return dict(lines=lines, thick=thick, shade=shade, edge=edge)

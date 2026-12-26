@@ -19,7 +19,7 @@ def build(scene, shot, film):
     mira.finish()
     cam = looks.camera(scene, target=(0, 0, top+.3), azimuth=35, height=3)
     looks.apply(scene, shot['style'], lights=False)
-    land.air(scene, (.85, .62, .42), (.55, .33, .22), near=12, far=1400, sun=(150, 16), sun_color=(1, .7, .45), valley=(-5, -40))
+    land.air(scene, 'golden', far=900, sun=150, low=(-60, 60), valley=(-5, -40))
     looks.subject_light(scene, mira.rig, (0, 0, top+.4), key=.4)
 ```
 
@@ -48,9 +48,12 @@ def build(scene, shot, film):
 
 ## Air and light
 
-- `air(scene, horizon, zenith, near, far, sun, valley)` makes the sky, the sun and the haze. Call it last, after all materials exist. Distance fades into the horizon color, which separates a person from the background and makes a place large. Set `far` to about three times the distance of the last thing that should still be clear.
-- `sun=(azimuth, elevation)` counts from behind a camera that looks along +Y. 180 is straight in front, so 130 to 160 gives a glowing edge around people. Keep the elevation below 20 for morning or evening.
-- `valley=(top, bottom)` closes a chasm with mist and hides where the set ends.
+- `air(scene, time, near, far, sun)` makes the sky, the sun and the haze from one light. Call it last, after all materials exist. The time is `day`, `golden`, `sunset`, `dawn`, `overcast`, `storm`, `dusk` or `night`. Each sets tested colors, clouds and the height of the sun, and anything you pass besides replaces a part. For a place that is not on Earth give your own `horizon` and `zenith` colors.
+- `sun` is where it stands in degrees, counted from behind a camera that looks along +Y. 180 is straight in front. 130 to 160 is what films use most: it puts a glowing edge around people and depth into the haze. 0 to 40 lights everything flat.
+- Set `far` to about three times the distance of the last thing that should still be clear. In fog begin at `near=2` with `far=50`, so that people at the back fade too.
+- `low=(level, height)` lets haze lie low, thick at the level and thin above. Mountains lose their feet and keep their peaks, and a forest gets morning mist. For mountains use a height of about half their size, for mist between trees 2 to 4 meters.
+- `valley=(top, bottom)` closes a chasm with mist and hides where the set ends. `clouds` goes from 0 to 1, and `seed` changes them.
+- [`looks.subject_light`](looks.md#light-the-subject) without colors follows this sun: the edge light comes from its side in its color and the front takes the color of the sky. Call it after `air`.
 - For a dark place, use a nearly black horizon with a hint of blue, `light=.5` and a few lamps where light would come from. Then lift the subject with [`looks.subject_light`](looks.md#light-the-subject).
 - `looks.apply(scene, style, lights=False)` keeps the style and leaves out its studio lights. Call it before `air`.
 

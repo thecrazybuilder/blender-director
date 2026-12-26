@@ -89,7 +89,7 @@ The most common flaw of a dark scene is that the person drowns in it, or that ev
 looks.subject_light(scene, mira.rig, target=(0, 0, 1.3), side=-50, key=.5, rim=1)
 ```
 
-These lights fall only on the subject and what belongs to it, so the set stays quiet. `side` is where the key comes from, negative for the left of the picture. The rim comes from behind on the other side. Match both colors to the lights in the story, for example an orange `color` beside a fire. Add shallow focus on the face with `compose(..., focus=, fstop=)` for a close shot.
+These lights fall only on the subject and what belongs to it, so the set stays quiet. `side` is where the key comes from, negative for the left of the picture. The rim comes from behind on the other side. Outdoors leave out side and colors, and they follow the sun of [`land.air`](places.md#air-and-light). Indoors match both colors to the lights in the story, for example an orange `color` beside a fire. Add shallow focus on the face with `compose(..., focus=, fstop=)` for a close shot.
 
 ## Grade
 
