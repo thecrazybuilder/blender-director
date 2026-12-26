@@ -83,14 +83,17 @@ def walks():
                     for leg in legs:
                         ankle, turned = tr[f"{leg} foot"]
                         bone = plan[f"{leg} foot"]
-                        toes = Vector((*bone[2].xy, min(bone[2].z, 0)))
-                        now[leg] = ankle+turned @ (toes-bone[1]), pose["reach"][leg].z < 1e-6
+                        # A foot lands on its heel, lies flat and leaves from its toes.
+                        spots = [Vector((*bone[2].xy, min(bone[2].z, 0))), *([plan.limbs[leg]["heel"]] if "heel" in plan.limbs[leg] else [])]
+                        now[leg] = [ankle+turned @ (spot-bone[1]) for spot in spots], pose["reach"][leg].z < 1e-6
+                        assert not now[leg][1] or min(spot.z for spot in now[leg][0]) > -1e-4, (gait, leg, i, "sank")
                     at = tr[rig.root][0]
                     assert sum(down for _, down in now.values()) >= (2 if gait == "walk" and len(legs) == 4 else 1)
                     if before:
                         for leg in legs:
                             if now[leg][1] and before[0][leg][1]:
-                                assert (now[leg][0]-before[0][leg][0]).length < 1e-4, (gait, leg, i, "slid")
+                                still = [(a-b).length < 1e-4 for a, b in zip(now[leg][0], before[0][leg][0])]
+                                assert any(still), (gait, leg, i, "slid")
                         assert (at-before[1]).length < .10*size, (gait, i, "lurched")
                     before = now, at.copy()
                 assert not [m for m in rig.misses if m[2] > .02*size], (gait, end, rig.misses[:4])
@@ -103,7 +106,7 @@ def walks():
 def guide():
     """The code in the rigging guide runs as written, and directions mean what it says."""
     text = (ROOT/"blender-director/references/rigging.md").read_text(encoding="utf-8")
-    blocks = [part.split("```")[0] for part in text.split("```python\n")[1:]]
+    blocks = [part.split("```")[0] for part in text.split("```python\n")[2:]]  # tests/blender_autorig.py runs the first.
     stage, creature = ({"rigs": rigs} for _ in range(2))
     exec(blocks[0], stage)
     scene = fresh()

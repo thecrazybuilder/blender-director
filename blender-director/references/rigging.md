@@ -2,7 +2,38 @@
 
 Use `rigs` to give your own model a skeleton that bends smoothly: a person, an animal, a creature with a tail, a robot or a walking plant. The [built-in actor](actors.md) already has one. Balls, vehicles and most props need no skeleton. Animate those directly.
 
+Have a finished model of a person already? [Bring it in with one call](#bring-in-a-finished-person). For anything else, [model it around a plan](#model-plan-bind-pose).
+
 Work in meters, Z up, ground at zero. The character faces −Y with its left on +X. Angles in this module are degrees.
+
+## Bring in a finished person
+
+`autorig.person` opens a human-shaped model, finds its joints and fingers from its shape, and returns a rig that can stand, walk, wave and reach. It works for people, avatars, clothed characters, mannequins and human-shaped robots.
+
+```python
+import autorig, bpy, looks
+
+def build(scene, shot, film):
+    bpy.ops.mesh.primitive_plane_add(size=40)
+    hero = autorig.person("Hero", scene, "models/hero.glb", height=1.75)
+    here, there = (0, 1.8, 0), (0, 0, 0)
+    for f in range(1, scene.frame_end+1):
+        pose = hero.walk(here, there, (f-1)/60)
+        if f > 61:
+            pose = hero.wave((f-61)/72, at=there, yaw=pose["yaw"])
+        hero.pose(f, **pose)
+    hero.finish()
+    looks.camera(scene, target=(0, 0, .95), height=2.4)
+    looks.apply(scene, shot["style"], target=(0, 0, 1))
+```
+
+- Copy the model into the film folder and list it in `assets`. It opens .glb, .gltf, .vrm, .fbx, .obj, .usd, .ply, .stl and .blend files. Instead of a path you can pass a list of meshes that are already in the scene.
+- The model needs a head, two arms and two legs, standing straight with its arms away from its sides. A T-pose or A-pose is best. It may face any way, have any size and carry an old skeleton, which is replaced. The character ends up at the center of the scene, facing −Y.
+- An error says what is wrong with an unsuitable model, for example one that is sitting or has its arms against its body. Pick another model or change its pose in Blender. Four-legged animals need a [plan](#model-plan-bind-pose).
+- Hands that are modeled with separate fingers get finger bones for `grip`. Other hands stay in one piece.
+- Loose skirts, capes and very baggy trousers follow the nearest bones. Check them in motion.
+- Use only models you have the right to use, and keep their license with the film.
+- Building takes about 5 to 20 seconds for each character. Run the [pose test](#test-the-joints) once and look at its pictures.
 
 ## Model, plan, bind, pose
 
@@ -76,7 +107,7 @@ def build(scene, shot, film):
 4. **Bind.** `rigs.Rig(name, scene, plan, parts)` attaches every mesh with smooth weights. Overlapping clothes follow the body under them. Small separate pieces stay rigid. For a robot or a hat, name the bone: `hard={helmet: "head"}`.
 5. **Test.** Run the [pose test](#test-the-joints) before animating.
 
-Imported models work too. Convert them to meshes, apply their scale, remove any old skeleton and pass all their parts to `Rig`.
+Imported animals and creatures work too. Convert them to meshes, apply their scale, remove any old skeleton, fit a plan to them and pass all their parts to `Rig`.
 
 ## Plan a custom creature
 
@@ -94,14 +125,17 @@ The knee or elbow must be slightly bent, because that sets which way it folds. A
 
 ## Pose
 
-`rig.pose(frame, at, yaw, turn, reach, foot, curve)` keys the whole character. Everything is optional, and `None` as the frame previews without keying.
+`rig.pose(frame, at, yaw, turn, reach, foot, curve, grip, palm)` keys the whole character. Everything is optional, and `None` as the frame previews without keying.
 
 - `at` is where the character stands. Its z lifts or lowers the body while the feet stay down, for a crouch or a breath. `yaw` is the heading. A positive yaw turns toward +X.
 - `turn={"head": (nod, tilt, turn)}` adds degrees to any bone. A positive nod looks down, a positive turn looks to the character's left, and a positive tilt leans to its left.
 - `reach={"front.L": point}` puts a limb at a world point. Legs take the ground point under the ankle, and arms take the wrist. Give a leg the same point on every frame to plant it. Feet without a point stand under the body and move with it.
-- `foot={"hind.L": 20}` lifts a heel while the toes stay down. Heels also lift by themselves when a leg is too short to reach.
+- `foot={"hind.L": 20}` lifts a heel while the toes stay down. Heels also lift by themselves when a leg is too short to reach. On a person, a number below 0 lifts the toes instead. For an arm it turns the hand.
+- `grip={"arm.R": 1}` makes a fist, 0 is a relaxed hand and −1 a flat one. It needs fingers.
+- `palm={"arm.R": (0, -1, 0)}` turns a person's palm toward a direction in the world. A shorter vector such as `(0, -.5, 0)` turns it part of the way, so ease its length from 0 to 1.
 - `curve={"tail": (nod, tilt, turn)}` bends a whole chain by that total.
 - `rig.walk(start, end, u, gait="walk")` returns these settings for a straight walk, with `u` from 0 to 1. Use `gait="trot"` for a faster animal. Change the result before posing, for example to turn the head. A person's step takes about .5 s.
+- `rig.wave(u, at, yaw, arm="arm.R")` returns the settings for a person's friendly wave, from hand down to hand down. Give it about 3 s.
 - `rig.misses` lists limbs that could not reach as (frame, limb, meters).
 - `rig.finish()` ends the bake. Pose every frame, in order.
 

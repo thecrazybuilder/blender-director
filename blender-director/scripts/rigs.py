@@ -7,7 +7,7 @@
 
 Characters face -Y with their left on +X. Z is up and the ground is z = 0. Units are meters and degrees.
 """
-from math import atan2, ceil, cos, degrees, floor, pi, radians, sin
+from math import asin, atan2, ceil, cos, degrees, floor, pi, radians, sin
 
 import bpy
 import numpy as np
@@ -51,6 +51,9 @@ class Plan(dict):
         super().__init__()
         self.limbs = {}
         self.chains = {}
+        self.fingers = {}  # {arm: {chain: how its joints curl}}
+        self.stance = {}  # {bone: rotation} from the modeled pose to the standing pose, when they differ.
+        self.ribs = []  # (bone, start, end) for more of the body that a bone holds in place, such as the flanks.
 
     def bone(self, name, parent, start, end):
         if name in self:
@@ -75,13 +78,26 @@ class Plan(dict):
         self.chains[name] = links
         return self
 
-    def leg(self, name, parent, hip, knee, ankle, toe, bend=None):
-        """A leg that keeps its foot where you put it. Draw the knee slightly bent, or pass a bend direction."""
-        return self._limb(name, parent, (hip, knee, ankle, toe), ("thigh", "shin", "foot"), bend, True)
+    def leg(self, name, parent, hip, knee, ankle, toe, bend=None, tip=None, heel=None):
+        """A leg that keeps its foot where you put it. Draw the knee slightly bent, or pass a bend direction.
+        For a foot that rolls from heel to toe, end it at the ball and add the tip of the toes and the back of the heel."""
+        self._limb(name, parent, (hip, knee, ankle, toe), ("thigh", "shin", "foot"), bend, True)
+        if tip is not None:
+            self.bone(f"{name} toes", f"{name} foot", toe, tip)
+            self.limbs[name]["toes"] = f"{name} toes"
+        if heel is not None:
+            self.limbs[name]["heel"] = V((*V(heel).xy, 0))
+        return self
 
-    def arm(self, name, parent, shoulder, elbow, wrist, fingertips, bend=None):
-        """An arm whose wrist goes where you put it."""
-        return self._limb(name, parent, (shoulder, elbow, wrist, fingertips), ("upper", "lower", "hand"), bend, False)
+    def arm(self, name, parent, shoulder, elbow, wrist, fingertips, bend=None, human=False):
+        """An arm whose wrist goes where you put it. The elbow of a human arm drops or swings out like a person's."""
+        self._limb(name, parent, (shoulder, elbow, wrist, fingertips), ("upper", "lower", "hand"), bend, False)
+        if human:
+            side = -1 if V(shoulder).x >= 0 else 1
+            along = (V(fingertips)-V(wrist)).normalized()
+            inward = V((side, 0, 0))
+            self.limbs[name]["palm"] = (inward-along*inward.dot(along)).normalized()
+        return self
 
     def _limb(self, name, parent, points, parts, bend, planted):
         points = [V(p) for p in points]
@@ -119,10 +135,11 @@ def person(height=1.7, shoulders=.36, hips=.20):
     plan.bone("head", "neck", (0, 0, .87*h), (0, 0, h))
     for s, side in SIDES:
         x, w = s*hips/2, s*shoulders/2
-        plan.leg("leg"+side, "pelvis", (x, 0, .52*h), (x, -.012*h, .285*h), (x, 0, .05*h), (x, -.10*h, .02*h))
+        plan.leg("leg"+side, "pelvis", (x, 0, .52*h), (x, -.012*h, .285*h), (x, 0, .05*h), (x, -.075*h, .014*h),
+                 tip=(x, -.12*h, .012*h), heel=(x, .03*h, 0))
         plan.bone("shoulder"+side, "chest", (.15*w, 0, .80*h), (w, 0, .81*h))
         plan.arm("arm"+side, "shoulder"+side, (w, 0, .81*h), (w+s*.10*h, .01*h, .66*h), (w+s*.19*h, 0, .53*h),
-                 (w+s*.23*h, 0, .45*h))
+                 (w+s*.23*h, 0, .45*h), human=True)
     return plan
 
 
@@ -242,6 +259,37 @@ def _segment(points, a, b):
     return np.linalg.norm(points-a-t[..., None]*d, axis=-1)
 
 
+def triangles(faces):
+    return np.array([(f[0], f[i], f[i+1]) for f in faces for i in range(1, len(f)-1)])
+
+
+def inside(points, tris, low, size, shape):
+    """Which cells of a grid are on or inside a surface."""
+    a, b, c = (points[tris[:, i]] for i in range(3))
+    long = np.sqrt(np.maximum.reduce([((p-q)**2).sum(1) for p, q in ((a, b), (b, c), (c, a))]))
+    parts = np.ceil(long/(.6*size)).astype(int).clip(1)
+    shell = np.zeros(shape, bool)
+    for n in np.unique(parts):
+        pick = parts == n
+        i, j = (g.ravel() for g in np.meshgrid(np.arange(n+1), np.arange(n+1)))
+        u, v = (x[i+j <= n, None]/n for x in (i, j))
+        for x, y, z in zip(*(np.array_split(p[pick], max(1, pick.sum()*len(u)//2000000)) for p in (a, b, c))):
+            spots = x[:, None]*(1-u-v)+y[:, None]*u+z[:, None]*v
+            shell[tuple(((spots.reshape(-1, 3)-low)/size).astype(int).T)] = True
+    outside = np.zeros(shape, bool)
+    outside[0, 0, 0] = True
+    while True:  # Flood the space around the body. What stays dry is inside.
+        before = outside.sum()
+        for _ in range(8):
+            for axis in range(3):
+                o = np.moveaxis(outside, axis, 0)
+                o[1:] |= o[:-1].copy()
+                o[:-1] |= o[1:].copy()
+                outside &= ~shell
+        if outside.sum() == before:
+            return ~outside
+
+
 class Field:
     """Bone weights solved through the inside of a body.
 
@@ -249,14 +297,13 @@ class Field:
     pull it, and overlapping parts move together. Open, overlapping and separate shapes all work."""
 
     def __init__(self, points, faces, heads, tails, cells=26000):
-        corners = [np.array(f) for f in faces]
-        tris = np.array([(f[0], f[i], f[i+1]) for f in corners for i in range(1, len(f)-1)])
+        tris = triangles(faces)
         low, high = points.min(0), points.max(0)
         size = max(high-low)/40
         for _ in range(4):  # Settle on a cell size that gives about the wanted number.
             self.h, self.low = size, low-2.5*size
             shape = tuple(np.ceil((high-low)/size+5).astype(int))
-            solid = self._solid(points, tris, shape)
+            solid = inside(points, tris, self.low, size, shape)
             count = solid.sum()
             if .6*cells < count < 1.5*cells:
                 break
@@ -269,31 +316,6 @@ class Field:
         steps = np.array([(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)])
         near = np.stack([self.index[tuple((cell+s).T)] for s in steps], 1)
         self.weights = self._heat(near, heads, tails)
-
-    def _solid(self, points, tris, shape):
-        a, b, c = (points[tris[:, i]] for i in range(3))
-        long = np.sqrt(np.maximum.reduce([((p-q)**2).sum(1) for p, q in ((a, b), (b, c), (c, a))]))
-        parts = np.ceil(long/(.6*self.h)).astype(int).clip(1)
-        shell = np.zeros(shape, bool)
-        for n in np.unique(parts):
-            pick = parts == n
-            i, j = (g.ravel() for g in np.meshgrid(np.arange(n+1), np.arange(n+1)))
-            u, v = (x[i+j <= n, None]/n for x in (i, j))
-            for x, y, z in zip(*(np.array_split(p[pick], max(1, pick.sum()*len(u)//2000000)) for p in (a, b, c))):
-                spots = x[:, None]*(1-u-v)+y[:, None]*u+z[:, None]*v
-                shell[tuple(((spots.reshape(-1, 3)-self.low)/self.h).astype(int).T)] = True
-        outside = np.zeros(shape, bool)
-        outside[0, 0, 0] = True
-        while True:  # Flood the space around the body. What stays dry is inside.
-            before = outside.sum()
-            for _ in range(8):
-                for axis in range(3):
-                    o = np.moveaxis(outside, axis, 0)
-                    o[1:] |= o[:-1].copy()
-                    o[:-1] |= o[1:].copy()
-                    outside &= ~shell
-            if outside.sum() == before:
-                return ~outside
 
     def _heat(self, near, heads, tails):
         n, bones = len(near), len(heads)
@@ -442,6 +464,8 @@ class Rig(Keyed):
         if len(roots) != 1:
             raise ValueError(f"The plan needs exactly one bone without a parent. Found: {', '.join(roots) or 'none'}")
         self.scene, self.plan, self.root, self.misses = scene, plan, roots[0], []
+        self.limbs = {n: dict(spec) for n, spec in plan.limbs.items()}
+        self.curl = {}
         arm = bpy.data.armatures.new(name+" • skeleton")
         rig = bpy.data.objects.new(name+" • rig", arm)
         scene.collection.objects.link(rig)
@@ -465,12 +489,36 @@ class Rig(Keyed):
             upper, lower, end = limb["bones"]
             a, b, c = self.joints[upper][1], self.joints[lower][1], self.joints[end][1]
             rig.pose.bones[lower]["bend_axis"] = list((c-a).cross(limb["bend"]).normalized())
+        if plan.stance or plan.fingers:
+            self._stand()
         feet = [self.joints[s["bones"][2]][1].z for s in plan.limbs.values() if s["planted"]]
         if feet:
             rig["Sole height"] = feet[0]  # Lets the motion check measure foot slip.
         self.parts = []
         if parts:
             self.bind(parts, hard)
+
+    def _stand(self):
+        """Pose from the standing pose from here on, so angles mean the same for every model."""
+        turned, joints, curl = {}, {}, {}
+        for digits in self.plan.fingers.values():
+            for chain, digit in digits.items():
+                for bone, (_, add, _) in zip(self.plan.chains[chain], digit["bends"]):
+                    curl[bone] = Matrix.Rotation(radians(add), 3, digit["axis"])
+        for name, (parent, a, b) in self.plan.items():
+            above = turned.get(parent, Matrix.Identity(3))
+            turned[name] = self.plan.stance.get(name) or above @ curl.get(name, Matrix.Identity(3))
+            start = joints[parent][1]+above @ (a-self.plan[parent][1]) if parent else a
+            joints[name] = parent, start, start+turned[name] @ (b-a)
+            self.aim[name] = turned[name] @ self.aim[name]
+        self.joints = joints
+        for spec in self.limbs.values():
+            spec["bend"] = turned[spec["bones"][0]] @ spec["bend"]
+            if "palm" in spec:
+                spec["palm"] = turned[spec["bones"][2]] @ spec["palm"]
+        self.curl = {arm: {bone: (turned[self.plan[self.plan.chains[chain][0]][0]] @ digit["axis"], has+add, full)
+                           for chain, digit in digits.items() for bone, (has, add, full) in zip(self.plan.chains[chain], digit["bends"])}
+                     for arm, digits in self.plan.fingers.items()}
 
     def bind(self, parts, hard=None):
         """Attach meshes with smooth weights."""
@@ -492,30 +540,74 @@ class Rig(Keyed):
             at = _mesh_points(mesh, "co", mesh.vertices, 3) @ m[:3, :3].T+m[:3, 3]
             if ob.name not in hard and len(mesh.polygons):
                 soft.append((ob, at))
-                faces += [tuple(sum(map(len, points))+i for i in f.vertices) for f in mesh.polygons]
+                start = sum(map(len, points))
+                faces += [tuple(start+i for i in f.vertices) for f in mesh.polygons]
                 points.append(at)
             elif ob.name not in hard:
                 raise ValueError(f"{ob.name} has no faces")
         names = list(self.joints)
         if soft:
-            heads, tails = (np.array([self.joints[n][i] for n in names]) for i in (1, 2))
+            heads, tails = (np.array([self.plan[n][i] for n in names]) for i in (1, 2))
             whole = np.concatenate(points)
-            field = Field(whole, faces, heads, tails)
+            ribs = [(names.index(n), *ends) for n, *ends in self.plan.ribs]
+            field = Field(whole, faces, *(np.array([*ends, *(rib[i] for rib in ribs)]) for i, ends in ((1, heads), (2, tails))))
+            for extra, (bone, *_) in enumerate(ribs, len(names)):
+                field.weights[:, bone] += field.weights[:, extra]
+            field.weights = field.weights[:, :len(names)]
             small = .13*max(np.ptp(whole, axis=0))
+            hands = self._hands(whole, faces, field, names, heads, tails)
+            moving = [i for i, n in enumerate(names) if any(n in bones for bones in self.curl.values())
+                      or any(n == spec.get("toes") for spec in self.limbs.values())]
+
+            arms = {spec["bones"][0] for spec in self.limbs.values() if "palm" in spec}
+            for n in names:                             # Parents come first, so this reaches every finger.
+                if self.plan[n][0] in arms:
+                    arms.add(n)
+            arms = [i for i, n in enumerate(names) if n in arms]
+            head = names.index("head") if arms and "head" in names else None
+
+            def weigh(points):
+                """Fingers lie so close together that hands get a finer grid of their own."""
+                w = field.at(points)
+                for family, fine in hands:
+                    total = w[:, family].sum(1)
+                    own = total > .02
+                    if own.any():
+                        w[np.ix_(own, family)] = total[own, None]*fine.at(points[own])
+                return w
         for ob, at in soft:
-            w = field.at(at)
+            w = weigh(at)
+            # Imported models repeat points along texture seams. Treat each spot as one point so seams stay closed.
+            spots, same = np.unique(np.round(at/(1e-5*max(np.ptp(whole, axis=0)))).astype(int), axis=0, return_inverse=True)
+            same = same.ravel()
+            split = len(spots) < len(at)
+            if split:
+                full, first = at, np.unique(same, return_index=True)[1]
+                at, w = at[first], w[first]
             edges = _mesh_points(ob.data, "vertices", ob.data.edges, 2, int)
+            edges = np.unique(np.sort(same[edges], 1), axis=0) if split and len(edges) else edges
             if len(edges):
                 w = relax(w, edges, 2, .5)
             piece = _pieces(len(at), edges)
             if piece.max() or len(soft) > 1:
                 for k in range(piece.max()+1):
                     own = piece == k
-                    if max(np.ptp(at[own], axis=0)) < small:
-                        w[own] = field.at(at[own].mean(0)[None])[0]
-            keep = np.argsort(-w, 1)[:, :4]  # Four bones per vertex, which every engine supports.
+                    if max(np.ptp(at[own], axis=0)) < (.22*small if w[own][:, moving].sum(1).max() > .3 else small):
+                        w[own] = weigh(at[own].mean(0)[None])[0]
+                    elif head is not None and w[own][:, head].max() > .8 and w[own][:, arms].sum(1).max() < .8:
+                        # Long hair hangs from the head. An arm beside it does not pull it.
+                        free = w[own]
+                        free[:, arms] = 0
+                        free[:, head] += 1e-4
+                        w[own] = free/np.maximum(free.sum(1, keepdims=True), 1e-6)
+            if split:
+                at, w = full, w[same]
+            keep = np.argsort(-w, 1, kind="stable")[:, :5]  # Four bones per vertex, which every engine supports.
             top = np.take_along_axis(w, keep, 1)
-            top[top < .015] = 0
+            if top.shape[1] == 5:  # Fade the rest out instead of cutting them off, which would leave a crease.
+                keep, top = keep[:, :4], top[:, :4]-np.maximum(top[:, 4:], .01)
+            top[top < 0] = 0
+            top[:, 0] += 1e-6
             top /= top.sum(1, keepdims=True)
             groups = {}
             for column in range(top.shape[1]):
@@ -531,6 +623,33 @@ class Rig(Keyed):
                 self._attach(ob)
         return self
 
+    def _hands(self, points, faces, field, names, heads, tails):
+        """Finer weights inside each hand that has fingers. Returns pairs of bone numbers and a field."""
+        out = []
+        if not self.curl:
+            return out
+        tris = triangles(faces)
+        spots, same = np.unique(np.round(points/(1e-5*max(np.ptp(points, axis=0)))).astype(int), axis=0, return_inverse=True)
+        tris = same.ravel()[tris]
+        at = np.zeros((len(spots), 3))
+        at[same.ravel()] = points
+        w = field.at(at)
+        for arm, digits in self.curl.items():
+            family = [names.index(n) for n in (f"{arm} hand", *digits)]
+            own = tris[(w[:, family].sum(1) > .02)[tris].all(1)]
+            if not len(own):
+                continue
+            # Close the cut at the wrist so the inside of the hand stays inside.
+            sides, uses = np.unique(np.sort(np.concatenate((own[:, :2], own[:, 1:], own[:, ::2])), 1), axis=0, return_counts=True)
+            rim = sides[uses == 1]
+            wrist, first = heads[family[0]], len(at)
+            rim = rim[np.linalg.norm(at[rim[:, 0]]-wrist, axis=1) < .6*np.linalg.norm(tails[family[0]]-wrist)] if len(rim) else rim
+            lid = np.column_stack((rim, np.full(len(rim), first)))
+            cap = at[np.unique(rim)].mean(0) if len(rim) else wrist
+            used, number = np.unique(np.concatenate((own, lid)), return_inverse=True)
+            out.append((family, Field(np.vstack((at, cap))[used], number.reshape(-1, 3), heads[family], tails[family], 60000)))
+        return out
+
     def _attach(self, ob):
         placed = ob.matrix_world.copy()
         ob.parent = self.rig
@@ -544,13 +663,13 @@ class Rig(Keyed):
 
     def home(self, limb):
         """Where a limb rests: the ground point under a foot, or a wrist."""
-        spec = self.plan.limbs[limb]
-        point = self.joints[spec["bones"][2]][1].copy()
+        spec = self.limbs[limb]
+        point = V(spec.get("home") or self.joints[spec["bones"][2]][1])
         if spec["planted"]:
             point.z = 0
         return point
 
-    def pose(self, frame, at=(0, 0, 0), yaw=0., turn=None, reach=None, foot=None, curve=None):
+    def pose(self, frame, at=(0, 0, 0), yaw=0., turn=None, reach=None, foot=None, curve=None, grip=None, palm=None):
         """Pose the whole character and key it. Use None as the frame to preview.
 
         at      where the character stands, with z lifting or lowering the body while its feet stay down
@@ -558,12 +677,16 @@ class Rig(Keyed):
         turn    {bone: (nod, tilt, turn)} in degrees, added to what the bone inherits
         reach   {limb: point} in the world. A foot takes the ground point under its ankle, an arm its wrist.
                 Feet without a point stand under the body.
-        foot    {limb: degrees} lifts the heel around the toes, or (nod, tilt, turn). Also turns a hand.
+        foot    {limb: degrees} lifts the heel around the toes, or (nod, tilt, turn). Below 0 it lifts the toes.
+                Also turns a hand.
         curve   {chain: (nod, tilt, turn)} spread along a tail, ear or tentacle
+        grip    {arm: amount} closes the fingers. 0 is relaxed, 1 a fist and -1 a flat hand.
+        palm    {arm: direction} turns the palm that way in the world. A vector shorter than 1 turns it part of the way.
         """
-        turn, reach, foot, curve = (dict(d or {}) for d in (turn, reach, foot, curve))
-        for given, known, kind in ((turn, self.joints, "bone"), (reach, self.plan.limbs, "limb"),
-                                   (foot, self.plan.limbs, "limb"), (curve, self.plan.chains, "chain")):
+        turn, reach, foot, curve, grip, palm = (dict(d or {}) for d in (turn, reach, foot, curve, grip, palm))
+        for given, known, kind in ((turn, self.joints, "bone"), (reach, self.limbs, "limb"),
+                                   (foot, self.limbs, "limb"), (curve, self.plan.chains, "chain"), (grip, self.curl, "hand with fingers"),
+                                   (palm, [n for n, spec in self.limbs.items() if "palm" in spec], "human arm")):
             for key in given:
                 if key not in known:
                     raise ValueError(f"No {kind} called {key}. Use: {', '.join(known)}")
@@ -573,7 +696,12 @@ class Rig(Keyed):
                 turn[link] = tuple(a/len(links)+b for a, b in zip(angles, turn.get(link, (0, 0, 0))))
         at, face = V(at), Matrix.Rotation(radians(yaw), 3, "Z")
         ground = V((at.x, at.y, 0))
-        limb_of = {b: (n, i) for n, spec in self.plan.limbs.items() for i, b in enumerate(spec["bones"])}
+        limb_of = {b: (n, i) for n, spec in self.limbs.items() for i, b in enumerate(spec["bones"])}
+        closed = {}
+        for arm, amount in grip.items():
+            for bone, (axis, has, full) in self.curl[arm].items():
+                closed[bone] = Matrix.Rotation(radians((full-has)*min(1, amount) if amount > 0 else has*max(-1, amount)), 3, axis)
+        toes_of = {spec["toes"]: n for n, spec in self.limbs.items() if "toes" in spec}
         tr, solved = {}, {}
         for name, (parent, a, _) in self.joints.items():
             if parent is None:
@@ -581,8 +709,11 @@ class Rig(Keyed):
             else:
                 above, base = tr[parent]
                 point = above+base @ (a-self.joints[parent][1])
+            if name in toes_of:
+                tr[name] = point, solved[toes_of[name]][3] @ rotation(turn.get(name, (0, 0, 0)))
+                continue
             limb, part = limb_of.get(name, (None, 0))
-            spec = self.plan.limbs.get(limb)
+            spec = self.limbs.get(limb)
             solve = limb and (spec["planted"] or limb in reach)
             if solve and part == 0:
                 solved[limb] = self._limb(frame, limb, spec, point, base, ground, face, reach.get(limb), foot.get(limb))
@@ -593,20 +724,37 @@ class Rig(Keyed):
                 if isinstance(extra, (int, float)):
                     extra = (extra, 0, 0)
                 tr[name] = point, base @ rotation(turn.get(name, (0, 0, 0))) @ rotation(extra or (0, 0, 0))
+                if name in closed:
+                    tr[name] = point, tr[name][1] @ closed[name]
+            if part == 2 and limb in palm:
+                self._face_palm(tr, spec, V(palm[limb]))
         self._apply(frame, tr)
         return tr
+
+    def _face_palm(self, tr, spec, way):
+        """Roll the forearm and hand together until the palm faces a direction."""
+        _, lower, hand = spec["bones"]
+        (elbow, fore), (wrist, turned) = tr[lower], tr[hand]
+        along = (turned @ (self.joints[hand][2]-self.joints[hand][1])).normalized()
+        now, goal = (v-along*v.dot(along) for v in (turned @ spec["palm"], way))
+        if goal.length > .05*max(way.length, 1e-9) and way.length > 1e-6:
+            angle = atan2(now.cross(goal).dot(along), now.dot(goal))*min(1., way.length)
+            angle = max(-2.2, min(2.2, angle))
+            tr[hand] = wrist, Matrix.Rotation(angle, 3, along) @ turned
+            tr[lower] = elbow, Matrix.Rotation(.5*angle, 3, (wrist-elbow).normalized()) @ fore
 
     def _limb(self, frame, limb, spec, start, base, ground, face, goal, angles):
         upper, lower, end = spec["bones"]
         a, b, c, tip = self.joints[upper][1], self.joints[lower][1], self.joints[end][1], self.joints[end][2]
         angles = (angles, 0, 0) if isinstance(angles, (int, float)) else angles or (0, 0, 0)
+        toes = None
         if spec["planted"]:
             goal = ground+face @ self.home(limb) if goal is None else V(goal)
-            sole = V((tip.x, tip.y, min(tip.z, 0)))
-            toes = goal+face @ (sole-V((c.x, c.y, 0)))
+            ball, under = V((tip.x, tip.y, min(tip.z, 0))), V((c.x, c.y, 0))
 
             def ankle(nod):
-                return toes+face @ rotation((nod, *angles[1:])) @ (c-sole)
+                pivot = spec["heel"] if nod < 0 and "heel" in spec else ball
+                return goal+face @ (pivot-under+rotation((nod, *angles[1:])) @ (c-pivot))
             # The toes stay where they are. When the leg is too short, the heel lifts like a real step.
             nod, most = angles[0], .9995*((b-a).length+(c-b).length)
             if (ankle(nod)-start).length > most:
@@ -616,14 +764,22 @@ class Rig(Keyed):
                 if first is None:
                     nod = tries[far.index(min(far))]
                 else:
-                    low, nod = tries[first-1], tries[first]
+                    low, nod = tries[max(0, first-1)], tries[first]
                     for _ in range(14):
                         middle = (low+nod)/2
                         low, nod = (low, middle) if (ankle(middle)-start).length <= most else (middle, nod)
             turned, wrist = face @ rotation((nod, *angles[1:])), ankle(nod)
+            if "toes" in spec:  # They lie on the ground under a lifted heel and point down once the foot has left it.
+                _, near, far = self.joints[spec["toes"]]
+                clear = degrees(asin(min(1., max(0., goal.z/(far-near).length))))
+                toes = face @ rotation((min(nod, clear) if nod > 0 else nod, *angles[1:]))
         else:
             goal = wrist = V(goal)
         bend = (face if spec["planted"] else base) @ spec["bend"]
+        if "palm" in spec:  # Raise a hand and the elbow points down. Reach overhead and it points out.
+            way, rest = (base.transposed() @ (goal-start)).normalized(), (c-a).normalized()
+            free = V(((1 if a.x >= 0 else -1)*.5*(1+way.z), .25+.75*max(0., -way.z), -1)).normalized()
+            bend = base @ spec["bend"].lerp(free, ease(degrees(way.angle(rest, 0))/60))
         joint, reached = solve_ik(start, wrist, bend, (b-a).length, (c-b).length)
         if (reached-wrist).length > .0001:
             self.misses.append((frame, limb, round((reached-wrist).length, 4)))
@@ -639,20 +795,38 @@ class Rig(Keyed):
         first = frame_of(joint-start, side) @ frame_of(b-a, rest_side).transposed()
         second = frame_of(reached-joint, side) @ frame_of(c-b, rest_side).transposed()
         last = turned if spec["planted"] else second @ rotation(angles)
-        return (start, first), (joint, second), (reached, last)
+        return (start, first), (joint, second), (reached, last), toes
 
     def leg_length(self, limb):
-        a, b, c = (self.joints[n][1] for n in self.plan.limbs[limb]["bones"])
+        a, b, c = (self.joints[n][1] for n in self.limbs[limb]["bones"])
         return (b-a).length+(c-b).length
+
+    def wave(self, u, at=(0, 0, 0), yaw=0., arm="arm.R", times=3):
+        """Settings for pose() that raise a human hand, wave it and lower it, with u from 0 to 1. Allow about 3 seconds."""
+        spec = self.limbs.get(arm, {})
+        if "palm" not in spec:
+            raise ValueError(f"No human arm called {arm}. Use: {', '.join(n for n, spec in self.limbs.items() if 'palm' in spec) or 'rigs.person()'}")
+        a, b, c = (self.joints[bone][1] for bone in spec["bones"])
+        long, s = (b-a).length+(c-b).length, 1 if a.x >= 0 else -1
+        at, face = V(at), Matrix.Rotation(radians(yaw), 3, "Z")
+        up = ease(u/.20)*(1-ease((u-.78)/.22))
+        busy, beat = ease((u-.14)/.10)*(1-ease((u-.74)/.10)), 2*pi*times*(u-.18)/.62
+        high = V((a.x+s*.43*long, a.y-.20*long, a.z+.17*long))
+        point = c.lerp(high, up)+V((s*.10*long*sin(beat)*busy, -.16*long*sin(pi*up), 0))
+        return dict(at=at, yaw=yaw, reach={arm: at+face @ point}, palm={arm: face @ V((-.2*s, -1, 0)).normalized()*up},
+                    foot={arm: (13*sin(beat-.7)*busy, -24*s*up, 0)}, grip={arm: -.6*up} if arm in self.curl else {},
+                    turn={"head": (0, 4*s*up, 0), "chest": (0, -1.5*s*up, 0)} if {"head", "chest"} <= set(self.joints) else {})
 
     def walk(self, start, end, u, gait="walk", stride=None, lift=None, bounce=1.):
         """Pose settings for walking from start to end, with u from 0 to 1. Feet stay planted between steps.
         Use gait='trot' for a faster animal. Change the result before passing it to pose()."""
-        legs = [n for n, spec in self.plan.limbs.items() if spec["planted"]]
+        legs = [n for n, spec in self.limbs.items() if spec["planted"]]
         if not legs:
             raise ValueError("This plan has no legs")
         if gait not in ("walk", "trot"):
             raise ValueError("Choose walk or trot")
+        if len(legs) == 2 and all("toes" in self.limbs[n] for n in legs):
+            return self._stroll(V(start), V(end), min(1., max(0., u)), legs, stride, lift, bounce)
         start, end = V(start), V(end)
         path = end-start
         far = path.length
@@ -703,9 +877,59 @@ class Rig(Keyed):
             out["turn"]["head"] = (2*cos(2*beat)*moving, 0, (3-twist)*along)
         if "tail" in self.plan.chains:
             out["curve"]["tail"] = (4*cos(2*beat)*moving, 0, 26*sin(beat-.9)*moving)
-        for n, spec in self.plan.limbs.items():
+        for n, spec in self.limbs.items():
             if not spec["planted"]:  # Arms swing against the leg on their side.
                 swing = 24*(1 if self.home(n).x >= 0 else -1)*along
                 out["turn"][spec["bones"][0]] = (swing, 0, 0)
                 out["turn"][spec["bones"][1]] = (-10*moving+.4*min(0., swing), 0, 0)
+        return out
+
+    def _stroll(self, start, end, u, legs, stride, lift, bounce):
+        """A person's walk. The heel lands first and the foot leaves the ground from its toes."""
+        path, size = end-start, min(self.leg_length(n) for n in legs)
+        n = max(2, ceil(path.length/(stride or .46*size)-1e-6)+1)
+        step = path.length/(n-1)/size
+        yaw = degrees(atan2(path.x, -path.y)) if path.xy.length > 1e-6 else 0.
+        face = Matrix.Rotation(radians(yaw), 3, "Z")
+        t = u*n
+        k = min(int(t), n-1)
+        phase = t-k
+        weight, fade = sin(pi*phase), ease(t)*ease(n-t)
+        full = min(1., step/.40)
+
+        def on_path(i):
+            return start+path*min(1., max(0., i/(n-1)))
+        def push(i):
+            return 25*full if 0 < i < n else 0.
+        def land(i):
+            return -14*full if 0 <= i < n-1 else 0.
+        out = dict(yaw=yaw, reach={}, foot={}, turn={}, curve={})
+        legs = sorted(legs, key=lambda name: -self.home(name).x)
+        for i, name in enumerate(legs):
+            moving = i == k % 2
+            j = k if moving else k-1
+            a, b = on_path(j-1), on_path(j+1)
+            drop = 0.
+            if moving:  # The toes trail just after they leave the ground. The foot rises only enough to clear it.
+                drop = (7+20*full*(0 < k < n))*ease(phase/.30)*(1-ease((phase-.26)/.42))
+                roll = push(k)*(1-ease(phase/.30))+land(k)*ease((phase-.5)/.42)
+            else:
+                roll = push(k+1)*ease((phase-.56)/.44)+land(k-1)*(1-ease(phase/.20))
+            _, ball, tip = self.joints[self.limbs[name]["toes"]]
+            high = (tip-ball).length*sin(radians(drop))+(lift or .031*size)*weight**1.3 if moving else 0.
+            out["reach"][name] = a+(b-a)*(ease(phase) if moving else 1.)+face @ self.home(name)+Z*high
+            out["foot"][name] = roll+drop
+        # Steady speed through the walk, easing in and out.
+        along = .5*t*t if t < 1 else n-1-.5*(n-t)**2 if t > n-1 else t-.5
+        side, swing = sin(pi*t), cos(pi*t)*fade
+        out["at"] = on_path(along)+face @ V((-.040*size*side, 0, (.016*weight**2-.008-.6*(1-(1-min(.9, step/2)**2)**.5))*size*fade*bounce))
+        lean, twist, roll, tilt = 1.2+3*fade*full, 6*swing, 2.6*side*fade*bounce, 2*side*fade*bounce
+        turn = {self.root: (0, roll, 0), "spine": (.44*lean, .56*tilt-.8*roll, .4*twist), "chest": (.56*lean, .44*tilt-.2*roll, .6*twist),
+                "head": (-.67*lean, -tilt, -.4*twist)}
+        for name, spec in self.limbs.items():
+            if not spec["planted"]:  # Arms swing against the leg on their side.
+                forward = (1 if self.home(name).x >= 0 else -1)*swing*full
+                turn[spec["bones"][0]] = (-15*forward+2*fade, 0, 0)
+                turn[spec["bones"][1]] = (-4*fade-13*max(0., forward), 0, 0)
+        out["turn"] = {bone: angles for bone, angles in turn.items() if bone in self.joints}
         return out
