@@ -2,6 +2,7 @@
 
     blender -b -P people_rig.py -- FILM NAME PICTURE.jpg    draws a person
 """
+from collections import Counter
 from math import asin, atan2, degrees, floor, radians
 from pathlib import Path
 import gzip
@@ -14,6 +15,7 @@ import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector as V
+from mathutils.kdtree import KDTree
 from mathutils.bvhtree import BVHTree
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import autorig  # noqa: E402
@@ -294,6 +296,8 @@ class Person(rigs.Rig):
                         skirts.append((ob, hangs))
             self.weigh(ob, w)
             moving.append((ob, fit.carry))
+            if part["kind"] in ("hair", "beard", "brows", "lashes"):
+                ob["soft"] = True                       # Hands may go through it.
             if part["kind"] in people.CLOTHES:
                 self.wears[part["id"]] = ob
             elif part["kind"] == "hair":
@@ -556,26 +560,41 @@ def _layers(world, faces, groups, fits, placed, meshes, size, trunk):
                     break
         return out
 
-    def buried(covered, polys):
-        """Faces that lie two rows or more inside the covered area."""
-        for _ in range(2):
-            inside = covered.copy()
-            for f in polys:
-                if not all(covered[a] for a, _ in f):
-                    inside[[a for a, _ in f]] = False
-            covered = inside
-        return [all(covered[a] for a, _ in f) for f in polys]
+    def shrunk(covered, polys):
+        """Take one row off the edge of an area."""
+        inside = covered.copy()
+        for f in polys:
+            if not all(covered[a] for a, _ in f):
+                inside[[a for a, _ in f]] = False
+        return inside
+
+    def buried(covered, spots, polys):
+        """Faces far enough inside the covered area to stay out of sight when a hem rides up."""
+        edge = KDTree(int((~covered).sum()) or 1)
+        for i in np.flatnonzero(~covered).tolist():
+            edge.insert(V(spots[i]), i)
+        edge.balance()
+        deep = shrunk(shrunk(covered, polys), polys)
+        for i in np.flatnonzero(deep).tolist():
+            if (edge.find(V(spots[i]))[2] or 1e9) < .05*size:
+                deep[i] = False
+        return [all(deep[a] for a, _ in f) for f in polys]
 
     rows = [k for k, (part, _) in enumerate(fits) if part["kind"] in (*people.CLOTHES, "hair") and part["kind"] != "glasses"]
     whole = {k: [[a for a, _ in f] for f in meshes[k][1]] for k in rows}
     trees = {k: BVHTree.FromPolygons(placed[k].tolist(), whole[k]) for k in rows}
     rims = {}
-    for k in rows:                                      # Faces along the edges of openings.
-        sides = {}
-        for n, f in enumerate(meshes[k][1]):
-            for i in range(len(f)):
-                sides.setdefault(tuple(sorted((f[i][0], f[i-1][0]))), []).append(n)
-        rims[k] = {n for found in sides.values() if len(found) == 1 for n in found}
+    for k in rows:                                      # The edges of openings. Coarse clothes have faces as large as a hand.
+        sides = Counter(tuple(sorted((f[i][0], f[i-1][0]))) for f in meshes[k][1] for i in range(len(f)))
+        rims[k] = np.array([side for side, times in sides.items() if times == 1], int).reshape(-1, 2)
+    def on_edge(k, spot):
+        """How far a spot is from the nearest opening."""
+        if not len(rims[k]):
+            return 1e9
+        a, b = placed[k][rims[k][:, 0]], placed[k][rims[k][:, 1]]
+        t = np.clip(((np.array(spot)-a)*(b-a)).sum(1)/np.maximum(((b-a)**2).sum(1), 1e-12), 0, 1)
+        return np.linalg.norm(a+t[:, None]*(b-a)-np.array(spot), axis=1).min()
+
     solid = {k for k in rows if fits[k][0]["kind"] != "hair" and "transparent True" not in (fits[k][1].material.read_text(encoding="utf-8", errors="replace")
                                                                                            if fits[k][1].material else "")}
     base, way, out = {}, {}, {}
@@ -632,10 +651,10 @@ def _layers(world, faces, groups, fits, placed, meshes, size, trunk):
                         placed[inner][n] = middle+line.normalized()*max(.5*hit[3], hit[3]-.006*size)
             trees[inner] = BVHTree.FromPolygons(placed[inner].tolist(), whole[inner])
             if outer in solid and fits[inner][0]["kind"] != "shoes":     # One can look into a trouser leg.
-                gone = buried(both, meshes[inner][1])
+                gone = buried(both, placed[inner], meshes[inner][1])
                 meshes[inner] = meshes[inner][0], [f for f, hide in zip(meshes[inner][1], gone) if not hide]
-    hidden = np.zeros(len(world), bool)
-    kept = [faces[k] for k in groups["body"]]
+    hidden, covered = np.zeros(len(world), bool), np.zeros(len(world), bool)
+    skin = [faces[k] for k in groups["body"]]
     for k in rows:
         if fits[k][0]["kind"] == "hair":
             continue
@@ -643,17 +662,19 @@ def _layers(world, faces, groups, fits, placed, meshes, size, trunk):
         big = fits[k][0]["kind"] in ("top", "bottom", "full")
         away = under(world[:BODY], normals[:BODY], trees[k], np.where(trunk, .032, .014)*size if big else start)
         for i in np.flatnonzero(~np.isfinite(away)):    # Folds of the skin face all ways. Look for cloth close by.
-            at, way_out, face, gap = trees[k].find_nearest(V(world[i]), .02*size)
-            if at is not None and face not in rims[k] and (at-V(world[i])).dot(way_out) > 0:
+            at, way_out, _, gap = trees[k].find_nearest(V(world[i]), .02*size)
+            if at is not None and (at-V(world[i])).dot(way_out) > 0 and on_edge(k, at) > .012*size:
                 away[i] = gap
         both = np.zeros(len(world), bool)
         both[:BODY] = np.isfinite(away)
         if k in solid:
             hidden[fits[k][1].hidden] = True
-            kept = [f for f, hide in zip(kept, buried(both, kept)) if not hide]
+            covered |= both
         down = np.minimum(0, away-(.0035 if big else .0015)*size)
         world[:BODY] += normals[:BODY]*np.where(both[:BODY], down, 0)[:, None]
-    return [f for f in kept if not all(hidden[a] for a, _ in f)]
+    # Skin stays along the outer edge of what is worn, but not where a sweater hangs over the trousers.
+    covered = shrunk(shrunk(covered, skin), skin)
+    return [f for f in skin if not all(hidden[a] for a, _ in f) and not all(covered[a] for a, _ in f)]
 
 
 def groups_points(faces, groups, name):

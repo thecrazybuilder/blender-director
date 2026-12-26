@@ -6,6 +6,7 @@ import struct
 import sys
 import tempfile
 import wave
+from collections import Counter
 from math import degrees, pi, sin
 from pathlib import Path
 
@@ -17,8 +18,9 @@ from mathutils.bvhtree import BVHTree
 if not bpy.app.background:
     raise RuntimeError("Only run this in a separate background process")
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"blender-director"/"scripts"))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1]/"blender-director"/"scripts")]
 import people  # noqa: E402
+import walker  # noqa: E402
 
 FILM = Path(tempfile.gettempdir()).resolve()/"blender-director-people"
 CAST = {
@@ -90,6 +92,115 @@ def stands_and_stays_dressed():
             print(name, f"{share:.2%} of the skin comes through")
             assert share < .006, (name, round(share, 4), pose)
         assert set(who.wears) == set(spec["wear"]), who.wears
+
+
+def nothing_shows_at_the_waist():
+    """Rays from all around meet clothes, not skin, when a person sits, bends over or stretches."""
+    trunk = ("pelvis", "spine", "leg.L thigh", "leg.R thigh")
+    for name in ("walter", "mira"):
+        who = people.person(fresh(), name, FILM)
+        names = [g.name for g in who.body.vertex_groups]
+        tall = who.details["height"]
+        for pose in (dict(at=(0, 0, -.42*tall), turn={"spine": (15, 0, 0)}), dict(turn={"pelvis": (45, 0, 0), "spine": (20, 0, 0), "chest": (10, 0, 0)}),
+                     dict(turn={"spine": (-12, 10, 12), "chest": (-8, 8, 10)}, reach={"arm.L": (.2, -.1, 1.15*tall)})):
+            tr = who.pose(1, **pose)
+            trees = {}
+            for ob in (who.body, *who.wears.values()):
+                points, faces = seen(ob)
+                trees[ob] = BVHTree.FromPolygons(points.tolist(), faces), faces
+            middle, bare, met = V(tr["pelvis"][0]), 0, 0
+            for turn in range(0, 360, 6):
+                way = V((sin(turn*pi/180), -sin((90-turn)*pi/180), 0))
+                for k in range(-12, 13):
+                    start = middle+way*1.2+V((0, 0, .008*k*tall))
+                    hits = [(hit[3], hit[2], ob) for ob, (tree, _) in trees.items() for hit in [tree.ray_cast(start, -way, 1.2)] if hit[0] is not None]
+                    if not hits:
+                        continue
+                    _, face, first = min(hits, key=lambda h: h[0])
+                    met += 1
+                    if first is who.body:
+                        near = Counter()
+                        for v in trees[first][1][face]:
+                            near.update({names[g.group]: g.weight for g in first.data.vertices[v].groups})
+                        bare += max(near, key=near.get) in trunk
+            print(name, f"{bare} of {met} rays meet skin at the waist")
+            assert met > 500 and bare <= .002*met, (name, bare, met, pose)
+
+
+def arms_stay_outside():
+    """A hand sent through the belly and the face stops at the surface, moves smoothly, and is exact again once it is free."""
+    who = people.person(fresh(), "walter", FILM)
+    tall = who.details["height"]
+    tips = [n for n in who.joints if n.startswith(("index", "middle", "arm.R hand", "arm.R lower")) and (n.endswith(".R") or n.startswith("arm.R"))]
+    for goal, free in ((V((-.02, -.02, .62*tall)), V((-.3, -.45, .62*tall))), (V((-.05, -.07, .87*tall)), V((-.25, -.45, .7*tall)))):
+        path = [free.lerp(goal, sin(pi*k/47)**2) for k in range(48)]
+        deepest, jolts, ends = {}, {}, {}
+        for solid in (False, True):
+            who.rig.animation_data_clear()
+            for f, point in enumerate(path):
+                who.pose(f+1, reach={"arm.R": point}, solid=solid)
+            who.finish()
+            seen_at, deep = [], 0
+            for f in range(48):
+                bpy.context.scene.frame_set(f+1)
+                at = [who.rig.matrix_world @ who.rig.pose.bones[n].head for n in tips]
+                seen_at.append([p[:] for p in at])
+                if f % 4 == 0 or 20 < f < 27:
+                    bones, still = {}, []
+                    points, faces = seen(who.wears["knit_sweater"]) if goal.z < .8*tall else seen(who.body)
+                    ob = who.wears["knit_sweater"] if goal.z < .8*tall else who.body
+                    names = [g.name for g in ob.vertex_groups]
+                    for v in ob.data.vertices:
+                        bones[v.index] = not any(names[g.group].startswith(("arm", "thumb", "index", "middle", "ring", "pinky")) and g.weight > .1 for g in v.groups)
+                    still = [face for face in faces if all(bones.get(i, False) for i in face)]
+                    tree = BVHTree.FromPolygons(points.tolist(), still)
+                    for p in at:
+                        spot, way, _, gap = tree.find_nearest(p, .12)
+                        if spot is not None:
+                            deep = max(deep, -(p-spot).dot(way))
+            deepest[solid], ends[solid] = deep, seen_at
+            jolts[solid] = np.linalg.norm(np.diff(np.array(seen_at), 2, axis=0), axis=2).max()
+        print(f"deepest {100*deepest[False]:.1f} -> {100*deepest[True]:.1f} cm, jolt {1000*jolts[False]:.0f} -> {1000*jolts[True]:.0f} mm")
+        assert deepest[False] > .03 and deepest[True] < .012, deepest
+        assert jolts[True] < 2.5*jolts[False]+.004, jolts
+        for f in (0, 47):
+            off = np.linalg.norm(np.array(ends[True][f])-np.array(ends[False][f]), axis=1)
+            assert max(d for n, d in zip(tips, off) if "lower" not in n) < .006 and off.max() < .015, (f, off)
+
+
+def rests_on_things():
+    """Hips on a seat of any height, and a whole person flat on the floor."""
+    who = people.person(fresh(), "walter", FILM)
+    tall = who.details["height"]
+
+    def lows(bones, share=.6):
+        """Lowest shown point of what follows some bones."""
+        out = []
+        for ob in (who.body, *who.wears.values()):
+            points, _ = seen(ob)
+            names = [g.name for g in ob.vertex_groups]
+            own = [i for i, v in enumerate(ob.data.vertices) if sum(g.weight for g in v.groups if names[g.group].startswith(bones)) > share]
+            out += [points[own][:, 2].min()] if own else []
+        return min(out)
+
+    for height in (.2*tall, .3*tall):
+        for lean in (-10, 25):
+            pose = dict(at=(0, 0, -.2*tall), turn={"pelvis": (lean, 0, 0)}, reach={"leg.L": (.12, -.24*tall, 0), "leg.R": (-.12, -.24*tall, 0)})
+            who.pose(1, **who.sit(height, **pose))
+            hips, soles = lows(("pelvis",)), lows(("leg.L foot", "leg.L toes", "leg.R foot", "leg.R toes"))
+            print(f"seat at {height:.2f} m: hips at {hips:.3f}, soles at {soles:.3f}")
+            assert -.03 < hips-height < .03 and abs(soles) < .02, (height, lean, hips, soles)
+    path = Path(bpy.app.tempdir)/"lies.bvh"
+    path.write_text(walker.recording(seconds=1, still=1, lies=4))
+    parts = {"hips": ("pelvis",), "back": ("chest", "spine"), "head": ("head",), "left hand": ("arm.L hand", "middle1.L", "index1.L"), "right hand": ("arm.R hand", "middle1.R", "index1.R"),
+             "feet": ("leg.L foot", "leg.R foot", "leg.L toes", "leg.R toes")}
+    for seconds, lies in ((.5, False), (3.4, True), (4.6, True)):
+        who.pose(1, **who.lie(0, **who.act(str(path), seconds)))
+        low = {part: round(float(lows(bones)), 3) for part, bones in parts.items()}
+        print("lies" if lies else "walks", low)
+        assert min(low.values()) > -.03, low            # The brim of the hat may dip in.
+        if lies:
+            assert max(low["hips"], low["back"], low["head"]) < .035 and max(low["left hand"], low["right hand"]) < .06, low
 
 
 def eyes_and_mouth():
@@ -191,7 +302,7 @@ def alive_and_speaking():
 for person, wanted in CAST.items():
     people.make(FILM, person, preview=False, **wanted)
 only = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
-for check in (stands_and_stays_dressed, eyes_and_mouth, alive_and_speaking):
+for check in (stands_and_stays_dressed, nothing_shows_at_the_waist, arms_stay_outside, rests_on_things, eyes_and_mouth, alive_and_speaking):
     if not only or check.__name__ in only:
         check()
         print(check.__name__, "ok")

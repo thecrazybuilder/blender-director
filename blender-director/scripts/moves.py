@@ -384,7 +384,7 @@ class Fit:
         scale = np.mean([rig.leg_length(limb) for limb in sides[True].values()])/take.leg
         root = take.place["Hips"]*scale
         base, seconds = joints[rig.root][1], 1/self.rate
-        self.feet, lowest, slow = {}, [], []
+        self.feet, lowest, slow, tall = {}, [], [], []
         for side, spec in legs.items():
             thigh, shin, foot = spec["bones"]
             hip, ankle = joints[thigh][1], joints[foot][1]
@@ -394,7 +394,10 @@ class Fit:
             turn = turned[side+"Foot"]
             speed = np.linalg.norm(np.gradient(_smooth(take.place[side+"ToeBase"]*scale, 1.5), axis=0), axis=1)*self.rate
             high = take.place[side+"Foot"][:, 2]*scale
-            still = (speed < .25) & (high < np.percentile(high, 15)+.02)
+            # Only someone upright on their feet shows how a shoe stands and where the floor is. Lying down, it can be anywhere.
+            stretch = (world[rig.root] @ (hip-base)+root-at)[:, 2]/(take.leg*scale)
+            upright = next((stretch > part for part in (.9, .7) if (stretch > part).sum() > .3*self.rate), stretch > -9)
+            still = upright & (speed < .25) & (high < np.percentile(high[upright], 15)+.02)
             if still.sum() > 5:                         # The marks on a shoe rarely sat level. The sole of someone standing does.
                 up = np.median(turn[still][:, 2], 0)    # The world's up, seen from the foot.
                 if up[2] > .8*np.linalg.norm(up):
@@ -404,11 +407,20 @@ class Fit:
                 p[2] = z-ankle[2] if p is not sole[0] else -ankle[2]
             points = np.stack([at+turn @ p for p in sole], 1)
             lowest.append(points[:, :, 2].min(1))
-            slow.append(speed < .3)
+            slow.append(upright & (speed < .3))
+            tall.append(upright)
             bend = turned[side+"UpLeg"] @ _between(joints[thigh][2]-joints[thigh][1], take.rest[side+"Leg"]) @ np.array(spec["bend"])
+            # A bent leg shows where its knee points. The thigh only has to tell while the leg is straight.
+            line, knee = (take.place[side+n]-take.place[side+"UpLeg"] for n in ("Foot", "Leg"))
+            line = line/np.linalg.norm(line, axis=1, keepdims=True)
+            aside, front = (v-line*(v*line).sum(1, keepdims=True) for v in (knee/np.linalg.norm(knee, axis=1, keepdims=True), bend))
+            size = np.linalg.norm(aside, axis=1, keepdims=True)
+            part = np.clip((size-.08)/.2, 0, 1)
+            part = part*part*(3-2*part)
+            bend = aside/np.maximum(size, 1e-6)*part+front/np.maximum(np.linalg.norm(front, axis=1, keepdims=True), 1e-6)*(1-part)
             self.feet[sides[True][side]] = dict(at=at, turn=turn, sole=sole, speed=speed, bend=bend, hip=hip)
         lowest, slow = np.array(lowest), np.array(slow)
-        near = lowest.min(0)
+        near = lowest[:, np.any(tall, 0)].min(0)
         floor = np.median(lowest[slow]) if slow.sum() > 10 else np.percentile(near, 10)
         floor = min(floor, np.percentile(near, 25))
         root[:, 2] -= floor
@@ -454,8 +466,9 @@ class Fit:
             while b-a > 2*least and np.linalg.norm(ball[a:b, :2].max(0)-ball[a:b, :2].min(0)) > .09:
                 cut = a+int(np.argmax(np.linalg.norm(ball[a:b, :2]-ball[a, :2], axis=1) > .05))
                 cut = max(a+least, min(cut, b-least))
-                ends.append((a, cut))
-                a = cut
+                pause = min(round(.1*self.rate), (cut-a)//2)        # Glide to the next stand instead of hopping.
+                ends.append((a, cut-pause))
+                a = min(cut+pause, b-1)
             ends.append((a, b))
         for a, b in ends:
             hold = np.array([*np.median(ball[a:b, :2], 0), 0])

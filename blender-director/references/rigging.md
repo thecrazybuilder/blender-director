@@ -127,7 +127,7 @@ The knee or elbow must be slightly bent, because that sets which way it folds. A
 
 ## Pose
 
-`rig.pose(frame, at, yaw, turn, reach, foot, curve, grip, palm)` keys the whole character. Everything is optional, and `None` as the frame previews without keying.
+`rig.pose(frame, at, yaw, turn, reach, foot, curve, grip, palm, solid, ground)` keys the whole character. Everything is optional, and `None` as the frame previews without keying.
 
 - `at` is where the character stands. Its z lifts or lowers the body while the feet stay down, for a crouch or a breath. `yaw` is the heading. A positive yaw turns toward +X.
 - `turn={"head": (nod, tilt, turn)}` adds degrees to any bone. A positive nod looks down, a positive turn looks to the character's left, and a positive tilt leans to its left.
@@ -135,10 +135,12 @@ The knee or elbow must be slightly bent, because that sets which way it folds. A
 - `foot={"hind.L": 20}` lifts a heel while the toes stay down. Heels also lift by themselves when a leg is too short to reach. On a person, a number below 0 lifts the toes instead. For an arm it turns the hand.
 - `grip={"arm.R": 1}` makes a fist, 0 is a relaxed hand and −1 a flat one. It needs fingers.
 - `palm={"arm.R": (0, -1, 0)}` turns a person's palm toward a direction in the world. A shorter vector such as `(0, -.5, 0)` turns it part of the way, so ease its length from 0 to 1.
+- Arms and hands of a person stop at the body, the clothes and the head, so a hand on the chest, the face or a thigh rests on the surface. Aim `reach` a little inside for firm contact. `ground=0` also stops them at a floor or table of that height. `solid=False` turns all of this off.
 - `curve={"tail": (nod, tilt, turn)}` bends a whole chain by that total.
 - `rig.walk(start, end, u, gait="walk")` returns these settings for a straight walk, with `u` from 0 to 1. Use `gait="trot"` for a faster animal. Change the result before posing, for example to turn the head.
 - `rig.walk_time(start, end)` returns the seconds a person's walk should take. Less looks rushed, so move the start closer or lengthen the shot instead. Pass the same `stride` to both if you set one.
 - `rig.wave(u, at, yaw, arm="arm.R")` returns the settings for a person's friendly wave, from hand down to hand down. Give it about 3 s.
+- `rig.sit(height, **pose)` rests a person's hips on a seat of that height, and `rig.lie(0, **pose)` lets the weight of someone who falls, lies or sits on the floor settle on it. See [recorded movement](moves.md#sit-lie-and-lean).
 - `rig.alive(seconds, **pose)` adds breathing, small shifts of weight and glances to any settings. A character that holds still looks like a statue, so use it on every frame of a person's shot, also while they stand, walk or wave. Each character gets its own rhythm from its name. The feet stay where they are unless you give them a point with `reach`.
 - `rig.misses` lists limbs that could not reach as (frame, limb, meters).
 - `rig.finish()` ends the bake. Pose every frame, in order.

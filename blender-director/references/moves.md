@@ -43,10 +43,25 @@ def build(scene, shot, film):
 - Everything else adds to the recording. `turn={'head': (0, 0, 20)}` turns a bone further, `reach={'arm.R': (x, y, z)}` puts a hand on a prop, and `face`, `look`, `grip` and `alive` work as usual.
 - Keep `speed` between .85 and 1.2. Look for a faster recording rather than speeding up a slow one.
 
+## Sit, lie and lean
+
+A person who hovers over a chair or sinks into the floor breaks the shot at once. Wrap the settings before `pose`:
+
+```python
+move = mira.perform(t, script, at=(0, 2, 0))
+mira.pose(f, **mira.alive(t, **mira.sit(.45, amount, **move)))      # On a bench 45 cm high.
+mira.pose(f, **mira.alive(t, **mira.lie(0, **move)))                # A fall, someone asleep, sitting on the floor.
+```
+
+- `sit(height, amount)` puts the underside of the hips at a height and leaves the feet where they are. Move `amount` from 0 to 1 during the last half second of sitting down and back while getting up.
+- `seat(**mira.act(ID, t))` returns the point where the seat has to be. Place the chair, rock or ledge there, about level with the recorded height, and the legs keep their natural bend.
+- `lie(height)` brings hips, back, head, arms and legs to rest on the ground. Leave it on for a whole fall and for getting up again. It does nothing while the person stands.
+- Hands stop at the body, the clothes and the face by themselves. For hands on a table, pass its height to `pose` as `ground`.
+
 ## Make it believable
 
 - Recordings have no faces, eyes or fingers. Always add a gaze and an expression. Hands are relaxed and half close in a run. Set `grip` for a fist or a held prop.
-- Recordings know nothing about your set. Move the set or the person until a seat is under the hips and a wall is where the hand goes, or correct the hands with `reach`. `act(...)['move']['root']` gives the position of the hips.
+- Recordings know nothing about your set. Move the set or the person until a wall is where the hand goes, or correct the hands with `reach`. `act(...)['move']['root']` gives the position of the hips.
 - Offset people in a group by a third of a second or more and give each their own take.
 - A skirt or an open coat follows the legs but does not fall by itself. Choose trousers for people who fall, lie down, climb or sit on the floor.
 - Cut the preparation away with `start`. Many recordings begin and end with someone standing still.

@@ -28,8 +28,9 @@ def angles(m):
     return degrees(atan2(m[1][0], m[0][0])), degrees(asin(max(-1, min(1, -m[2][0])))), degrees(atan2(m[2][1], m[2][2]))
 
 
-def recording(seconds=4., rate=60, speed=1.3, still=0., cycle=.8, stance=.6):
-    """A stiff walk along +Z on flat feet that never slide. It stands for some seconds at the end."""
+def recording(seconds=4., rate=60, speed=1.3, still=0., cycle=.8, stance=.6, lies=0.):
+    """A stiff walk along +Z on flat feet that never slide. It stands for some seconds at the end, and can then lie down on its back.
+    Lying, the shoes tip over and the knees fold and stretch."""
     lines, open_blocks = ["HIERARCHY"], []
     for name, depth, (x, y, z) in TREE:
         while len(open_blocks) > depth:
@@ -48,8 +49,10 @@ def recording(seconds=4., rate=60, speed=1.3, still=0., cycle=.8, stance=.6):
     speed *= 2*LEG/.86                                  # Meters to the recording's unit.
     step = speed*cycle*stance
     height = .985*sqrt(4*LEG*LEG-step*step/4)
-    for k in range(round((seconds+still)*rate)):
+    for k in range(round((seconds+still+lies)*rate)):
         t, own = min(k/rate, seconds), {}
+        after = k/rate-seconds-still
+        down_now = min(1, max(0, after))**2*(3-2*min(1, max(0, after)))
         for side, sign, phase in (("Left", 1, 0), ("Right", -1, .5)):
             u, lift = (t/cycle+phase) % 1, 0.
             ahead = step/2-u*cycle*speed
@@ -66,6 +69,13 @@ def recording(seconds=4., rate=60, speed=1.3, still=0., cycle=.8, stance=.6):
             own[side+"Leg"] = times(tuple(zip(*thigh)), shin)
             own[side+"Foot"] = tuple(zip(*shin))        # Level again.
             own[side+"Arm"] = turn("Z", radians(-75*sign))
-        values = [0, height+2, speed*t]+[v for n in joints for v in (angles(own[n]) if n in own else (0, 0, 0))]
+        if down_now:
+            own["Hips"] = turn("X", radians(-90*down_now))
+            fold = radians(80*(1-cos(max(0, after-1)*1.6)))
+            for side in ("Left", "Right"):
+                own[side+"UpLeg"] = times(turn("X", -.55*fold*down_now), own[side+"UpLeg"])
+                own[side+"Leg"] = times(own[side+"Leg"], turn("X", fold*down_now))
+                own[side+"Foot"] = times(own[side+"Foot"], turn("X", radians(50)*down_now))
+        values = [0, (height+2)*(1-down_now)+1.6*down_now, speed*t]+[v for n in joints for v in (angles(own[n]) if n in own else (0, 0, 0))]
         frames.append(" ".join(f"{v:.5f}" for v in values))
     return "\n".join([*lines, "MOTION", f"Frames: {len(frames)}", f"Frame Time: {1/rate:.7f}", *frames, ""])

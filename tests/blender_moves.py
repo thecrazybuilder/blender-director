@@ -62,6 +62,18 @@ def walks_with_planted_feet_at_any_size():
         assert not [m for m in rig.misses if m[2] > .02], rig.misses[:3]
 
 
+def lying_down_does_not_change_how_someone_stands():
+    """The floor and the soles come from the upright part. Lying on the back once left people hovering on their toes."""
+    rig = person(1.75)
+    bones = [rig.root, *ankles(rig)]
+    times = [k/FPS for k in range(60)]
+    alone, before = (path_of(rig, [rig.act(name, t) for t in times], bones) for name in ("50_01", "50_05"))
+    assert np.abs(alone-before).max() < .012, f"off by {np.abs(alone-before).max():.3f} m"
+    knees = [spec["bones"][1] for spec in rig.limbs.values() if spec["planted"]]
+    lying = path_of(rig, [rig.act("50_05", 6+k/FPS) for k in range(9*FPS)], knees)
+    assert jolt(lying) < .6, f"knees jump by {jolt(lying):.2f} m/s in one frame"
+
+
 def loops_the_busy_part_without_a_jolt():
     rig = person(1.75)
     bones = [rig.root, "head", *ankles(rig)]
@@ -117,11 +129,12 @@ def explains_what_is_wrong():
             raise AssertionError(f"{recording} should be refused")
 
 
-CHECKS = (walks_with_planted_feet_at_any_size, loops_the_busy_part_without_a_jolt, one_movement_flows_into_the_next, mirrors_and_adds_to_a_recording, explains_what_is_wrong)
+CHECKS = (walks_with_planted_feet_at_any_size, lying_down_does_not_change_how_someone_stands, loops_the_busy_part_without_a_jolt, one_movement_flows_into_the_next, mirrors_and_adds_to_a_recording, explains_what_is_wrong)
 with tempfile.TemporaryDirectory() as film:
     home = Path(film)/moves.FOLDER
     home.mkdir(parents=True)
-    for name, settings in {"50_01": {}, "50_02": dict(seconds=3, still=3), "50_03": dict(speed=1.6, rate=120), "50_04": dict(seconds=.4)}.items():
+    for name, settings in {"50_01": {}, "50_02": dict(seconds=3, still=3), "50_03": dict(speed=1.6, rate=120), "50_04": dict(seconds=.4),
+                           "50_05": dict(still=1, lies=11)}.items():
         (home/f"{name}.bvh").write_text(walker.recording(**settings))
     os.chdir(film)
     for check in CHECKS:
