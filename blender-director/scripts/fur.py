@@ -8,7 +8,6 @@ from heapq import heapify, heappop, heappush
 
 import bpy
 import numpy as np
-from mathutils import Vector as V
 from mathutils.kdtree import KDTree
 
 import rigs

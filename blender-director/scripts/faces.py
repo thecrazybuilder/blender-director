@@ -642,7 +642,7 @@ class Creature(Faced):
         flesh = slot(_paint("Mouth", o["inside"], .35, .4))
         lip = slot(_paint("Lips", o["lips"], .4, .4)) if o["lips"] else None
         layers = [layer for kind in ("uv", "color", "float_color") for layer in getattr(bm.loops.layers, kind).values()]
-        rings, extra = 7, []                            # extra: (vertex, lip vertex or None, how deep, kind)
+        rings, corners, extra = 7, {}, []                    # extra: (vertex, lip vertex or None, how deep, kind)
         tall = min(.38*u, .55*min(abs(tree.ray_cast(V((0, start.y+.35*(deep.y-start.y), height)), V((0, 0, z)))[0].z-height)
                                   if tree.ray_cast(V((0, start.y+.35*(deep.y-start.y), height)), V((0, 0, z)))[0] else u for z in (1, -1)))
         for row, sign in zip(rows, (1, -1)):

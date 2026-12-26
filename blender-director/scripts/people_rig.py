@@ -3,7 +3,7 @@
     blender -b -P people_rig.py -- FILM NAME PICTURE.jpg    draws a person
 """
 from collections import Counter
-from math import pi, radians
+from math import radians
 from pathlib import Path
 import gzip
 import json
