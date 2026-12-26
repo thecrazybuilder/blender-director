@@ -595,7 +595,7 @@ class Rig(Keyed):
             head = names.index("head") if arms and "head" in names else None
             hair, covers = [], []
 
-            def weigh(points):
+            def weigh(points, face=True):
                 """Fingers lie so close together that hands get a finer grid of their own."""
                 w = field.at(points)
                 for family, fine in hands:
@@ -608,9 +608,9 @@ class Rig(Keyed):
                         share[:, 1:] *= np.clip((along-.05)/.2, 0, 1)[:, None]
                         share[:, 0] += 1-share.sum(1)
                         w[np.ix_(own, family)] = total[own, None]*share
-                if head is not None:  # A face is stiff. Only the neck bends.
+                if head is not None and face:  # A face is stiff. Only the neck bends.
                     has = w[:, head].copy()
-                    full = np.clip((has-.15)/.25, 0, 1)
+                    full = np.clip((has-.15)/.4, 0, 1)
                     full = full*full*(3-2*full)
                     w *= ((1-full)/np.maximum(1-has, 1e-6))[:, None]
                     w[:, head] = full
@@ -637,11 +637,16 @@ class Rig(Keyed):
                         stiff.append(own)
                     elif head is not None and w[own][:, head].max() > .8 and w[own][:, arms].sum(1).max() < .8:
                         # Long hair hangs from the head. An arm beside it does not pull it.
-                        free = w[own]
+                        free = weigh(at[own], face=False)
                         free[:, arms] = 0
                         free[:, head] += 1e-4
-                        w[own] = free/np.maximum(free.sum(1, keepdims=True), 1e-6)
-                        loose[own] = 1-w[own][:, head]
+                        free /= np.maximum(free.sum(1, keepdims=True), 1e-6)
+                        hangs = 1-free[:, [head, names.index("neck")] if "neck" in names else [head]].sum(1)
+                        if hangs.mean() > .15:
+                            w[own], loose[own] = free, 1-free[:, head]
+                        else:
+                            w[np.ix_(own, arms)] = 0
+                            w[own] /= np.maximum(w[own].sum(1, keepdims=True), 1e-6)
                 for own in _touching(at, stiff, small):  # A flower and its leaves stay together.
                     w[own] = weigh(at[own].mean(0)[None])[0]
             if arms and w[:, arms].sum(1).max() > .5:
@@ -685,16 +690,43 @@ class Rig(Keyed):
             m = ob.modifiers.new("Outside "+cover.name, "SHRINKWRAP")
             m.target, m.wrap_method, m.wrap_mode, m.offset, m.vertex_group = cover, "TARGET_PROJECT", "OUTSIDE", gap, group.name
             ob.modifiers.move(len(ob.modifiers)-1, 1+[m.type for m in ob.modifiers].index("ARMATURE"))
+        def slid():
+            graph = bpy.context.evaluated_depsgraph_get()
+            graph.update()
+            done = ob.evaluated_get(graph)
+            return _mesh_points(done.data, "co", done.data.vertices, 3)
+
+        def share(weight):
+            for i, x in enumerate(weight.tolist()):
+                group.add((i,), x, "REPLACE")
         # Hair that is tucked under a collar from the start stays there.
-        group.add(range(len(loose)), 1., "REPLACE")
-        rest = _mesh_points(ob.data, "co", ob.data.vertices, 3)
-        graph = bpy.context.evaluated_depsgraph_get()
-        graph.update()
-        done = ob.evaluated_get(graph)
-        moved = np.linalg.norm(_mesh_points(done.data, "co", done.data.vertices, 3)-rest, axis=1) > 1.5*gap
-        weight = np.clip(1.6*loose, 0, 1)*~moved
-        for i, x in enumerate(weight.tolist()):
-            group.add((i,), x, "REPLACE")
+        share(np.ones(len(loose)))
+        weight = np.clip(1.6*loose, 0, 1)*(np.linalg.norm(slid()-_mesh_points(ob.data, "co", ob.data.vertices, 3), axis=1) < 1.5*gap)
+        share(weight)
+        # Try some poses. Pin points that would jump to a far side of the body or jitter while the arms swing.
+        self.rig.data.pose_position = "POSE"
+        wraps = [m for m in ob.modifiers if m.type == "SHRINKWRAP"]
+        upper = [spec["bones"][0] for spec in self.limbs.values() if "palm" in spec]
+        swing = [((nod, 0, 0), (0, 0, 0)) for nod in range(-20, 21, 4)]
+        before = None
+        for arms, head in (*swing, ((-60, 0, 0), (0, 0, 25)), ((-20, 0, 0), (12, 0, 0)), ((25, 0, 0), (-10, 0, -25)),
+                           ((-100, 0, 0), (0, 10, 0)), ((0, 60, 0), (0, 0, 0)), ((0, -60, 0), (0, 0, 0))):
+            self.pose(None, turn={**dict.fromkeys(upper, arms), "head": head})
+            places = []
+            for on in (True, False):
+                for m in wraps:
+                    m.show_viewport = on
+                bpy.context.view_layer.update()
+                places.append(slid())
+            slide = places[0]-places[1]
+            weight[np.linalg.norm(slide, axis=1) > 15*gap] = 0
+            if (arms, head) in swing[1:]:
+                weight[np.linalg.norm(slide-before, axis=1) > gap] = 0
+            before = slide
+        for m in wraps:
+            m.show_viewport = True
+        share(weight)
+        self.pose(None)
         for m, was in others:
             m.show_viewport = was
         self.rig.data.pose_position = shown
