@@ -411,12 +411,13 @@ _TREES = {}
 
 
 def _tree(ob):
-    key = ob.data.as_pointer()
-    if key not in _TREES or _TREES[key][0] != len(ob.data.vertices):
+    key, spots = ob.data.session_uid, ob.data.vertices
+    state = len(spots), *(round(x, 6) for k in range(7) for x in spots[k*(len(spots)-1)//6].co)      # Notices a mesh that was changed.
+    if key not in _TREES or _TREES[key][0] != state:
         bpy.context.view_layer.update()
         points = np.empty(len(ob.data.vertices)*3, np.float32)
         ob.data.vertices.foreach_get("co", points)
-        _TREES[key] = len(ob.data.vertices), BVHTree.FromPolygons(points.reshape(-1, 3).tolist(), [tuple(f.vertices) for f in ob.data.polygons])
+        _TREES[key] = state, BVHTree.FromPolygons(points.reshape(-1, 3).tolist(), [tuple(f.vertices) for f in ob.data.polygons])
     return _TREES[key][1]
 
 
@@ -467,9 +468,10 @@ def _tube(line, thick, around=12, bark=0., seed=0, lobes=None):
 
 
 def tree(scene, at=(0, 0, 0), height=9., thick=.35, roots=7, spread=2.2, branches=9, leaves=0, leaf=(.05, .11, .02), lean=.06, ground=None, seed=1,
-         material=None, name="Tree"):
+         material=None, wind=(.4, .15), name="Tree"):
     """A tree with bark, roots that crawl over the ground, and branches. Leaves is how many to grow, about 4000 for a full crown and 0 for a
-    dead tree. Thick is the radius of the trunk, spread how far the roots reach. Pass the ground object so that the roots follow it."""
+    dead tree. They move in the wind. Thick is the radius of the trunk, spread how far the roots reach. Pass the ground object so that the roots
+    follow it."""
     chance = np.random.default_rng(seed)
     parts, tips = [], []
     foot = V(at)
@@ -533,21 +535,13 @@ def tree(scene, at=(0, 0, 0), height=9., thick=.35, roots=7, spread=2.2, branche
         grow(line[i], (cos(a), sin(a), chance.uniform(.25, .7)), height*.42*(1.15-.75*h), radius[i]*.55, 0)
     ob = _joined(scene, name, parts, _material(scene, material, "bark", color=(.13, .085, .055), grain=3.), at)
     if leaves and tips:
-        tips = np.array(tips)
-        spots = tips[chance.integers(len(tips), size=leaves)]+chance.normal(size=(leaves, 3))*.10*height/9-np.array(at)
-        long, across = chance.normal(size=(2, leaves, 3))
-        long[:, 2] -= .6
-        long /= np.linalg.norm(long, axis=1, keepdims=True)
-        across = np.cross(long, across)
-        across /= np.linalg.norm(across, axis=1, keepdims=True)
-        big = chance.uniform(.05, .10, (leaves, 1))*max(.7, height/9)
-        corners = np.stack([spots, spots+(long*.5+across*.32)*big, spots+long*big, spots+(long*.5-across*.32)*big], 1)
-        green = stone("Leaves", leaf, dark=1., bump=0., roughness=.55)
-        shader = green.node_tree.nodes["Principled BSDF"]
-        shader.inputs["Transmission Weight"].default_value = 0
-        shader.inputs["Subsurface Weight"].default_value, shader.inputs["Subsurface Scale"].default_value = .25, .02
-        crown = _mesh(scene, name+" leaves", corners.reshape(-1, 3), np.arange(4*leaves).reshape(-1, 4), green, (np.ones(4*leaves), np.repeat(chance.random(leaves), 4)), False)
-        crown.location, crown.parent = (0, 0, 0), ob
+        import plants
+        tips, count = np.array(tips), max(8, leaves//7)
+        twigs, spots = .055*height, tips[chance.integers(len(tips), size=count)]
+        ways = spots-np.array([foot.x, foot.y, foot.z+.55*height])
+        ways = ways/np.linalg.norm(ways, axis=1, keepdims=True)+chance.normal(size=(count, 3))*.45+[0, 0, .15]
+        crown = plants.crown(scene, spots+chance.normal(size=(count, 3))*.02*height, ways, twigs, .045+.0045*height, leaf, wind=wind, seed=seed, name=name+" leaves")
+        crown.parent, crown.matrix_parent_inverse = ob, ob.matrix_basis.inverted()
     return ob
 
 
@@ -936,6 +930,7 @@ def drift(scene, count, low, high, size=(.004, .012), speed=(.15, 0, -.05), wand
     shader = material.node_tree.nodes["Principled BSDF"]
     shader.inputs["Base Color"].default_value = shader.inputs["Emission Color"].default_value = (*color, 1)
     shader.inputs["Emission Strength"].default_value = glow
+    material.cycles.emission_sampling = "NONE"          # Specks shine but do not count as lamps, which saves time.
     if shape == "speck":
         points, faces, _ = _boulder((1, .8, .7), seed, .3, 1)
     elif shape in ("flake", "leaf"):

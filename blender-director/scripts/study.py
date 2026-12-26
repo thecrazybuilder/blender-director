@@ -12,7 +12,8 @@ import subprocess
 import sys
 from array import array
 from math import hypot, log10
-from operator import mul
+from collections import Counter
+from operator import mul, sub
 from pathlib import Path
 from statistics import median
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -48,7 +49,7 @@ class Clip:
         part = lambda f, k: raw[(3*f+k)*N:(3*f+k+1)*N]
         self.luma = [part(f, 0) for f in range(self.count)]
         self.chroma = [(part(f, 1), part(f, 2)) for f in range(self.count)]
-        self.mean = [sum(y)/N for y in self.luma]
+        self.tones, self.mean = {}, [sum(y)/N for y in self.luma]
         self.var = [max(0., sum(map(mul, y, y))/N-m*m) for y, m in zip(self.luma, self.mean)]
         self.sound = self._loudness(start, self.count/self.fps) if sound else []
 
@@ -71,6 +72,23 @@ class Clip:
         shared = sum(map(mul, self.luma[a], self.luma[b]))/N-self.mean[a]*self.mean[b]
         return 1-shared/max(20., (self.var[a]*self.var[b])**.5)
 
+    def recolored(self, a, b):
+        """How different the light and colors of two frames are, from 0 to 1, wherever they are in the picture. Movement hardly counts."""
+        one, two = self._tones(a), self._tones(b)
+        return sum(map(abs, map(sub, one, two)))/(6*N)
+
+    def _tones(self, f):
+        if f not in self.tones:
+            tones = []
+            for plane, bins in (self.luma[f], 16), *((c, 32) for c in self.chroma[f]):
+                count = Counter(plane)
+                own = [0]*(bins+2)
+                for value, n in count.items():
+                    own[value*bins//256+1] += n
+                tones += [own[k]/2+(own[max(0, k-1)]+own[min(bins+1, k+1)])/4 for k in range(bins+2)]      # Soft steps, so noise does not count.
+            self.tones[f] = tones
+        return self.tones[f]
+
     def black(self, f):
         return self.mean[f] < 7 and self.var[f] < 12
 
@@ -80,11 +98,15 @@ def _cuts(clip):
     n = clip.count
     step = [0.]+[clip.apart(f-1, f) for f in range(1, n)]
     dark = [clip.black(f) for f in range(n)]
+    tint = [0.]+[clip.recolored(f-1, f) for f in range(1, n)]
     starts = {0: "start"}
     f = 1
     while f < n:
         near = [step[k] for k in range(max(1, f-6), min(n, f+7)) if k != f]
         sudden = step[f] > .22 and step[f] > 2.6*median(near or [0])+.12 or step[f] > .05 and step[f] > 8*max(near or [0])+.03
+        # In a hurry every frame differs from the last one, but only a cut changes all the colors at once.
+        calm = [tint[k] for k in range(max(1, f-6), min(n, f+7)) if abs(k-f) > 1]
+        sudden = sudden or step[f] > .22 and tint[f] > .25 and tint[f] == max(tint[max(1, f-2):f+3]) and tint[f] > 4*median(calm or [0])+.12
         if sudden and not (dark[f-1] or dark[f]):
             # A flash or something that passes the lens is no cut. The same view returns soon after.
             back = next((g for g in range(f+1, min(n, f+7)) if step[g] > .4*step[f] and clip.apart(f-1, g) < .6*step[f]), None)
@@ -103,19 +125,24 @@ def _cuts(clip):
                 if f < n:
                     starts[f] = "from black"
             run = None
-    half = max(3, round(.35*clip.fps))
     best = None
-    for f in range(half, n-half):               # In a dissolve, the middle is a mix of both sides.
-        a, b = f-half, f+half
-        near = any(a-2 <= s <= b+2 for s in starts) or any(dark[a:b+1])
-        far = 0 if near else min(clip.apart(a, b), clip.unlike(a, b))
-        if far > .45:
-            gap = sum((x-y)**2 for x, y in zip(clip.luma[a][::3], clip.luma[b][::3]))
-            off = sum((2*m-x-y)**2 for m, x, y in zip(clip.luma[f][::3], clip.luma[a][::3], clip.luma[b][::3]))/4
-            if off < .045*gap and (best is None or off/gap < best[0]):
-                best = off/gap, f
+    halves = sorted({max(3, round(part*clip.fps)) for part in (.18, .35)})
+    for f in range(halves[0], n-halves[0]):     # In a dissolve, the middle is a mix of both sides.
+        fits, near = [], False
+        for half in halves:
+            a, b = f-half, f+half
+            if a < 0 or b >= n or any(a-2 <= s <= b+2 for s in starts) or any(dark[a:b+1]):
+                near = near or half == halves[0]
                 continue
-        if best and (near or f-best[1] > half):
+            if min(clip.apart(a, b), clip.unlike(a, b)) > .45:
+                gap = sum((x-y)**2 for x, y in zip(clip.luma[a][::3], clip.luma[b][::3]))
+                off = sum((2*m-x-y)**2 for m, x, y in zip(clip.luma[f][::3], clip.luma[a][::3], clip.luma[b][::3]))/4
+                if off < (.075 if clip.recolored(a, b) > .2 else .045)*gap:
+                    fits.append(off/gap)
+        if fits:
+            if best is None or min(fits) < best[0]:
+                best = min(fits), f
+        elif best and (near or f-best[1] > halves[-1]):
             starts[best[1]] = "dissolve"
             best = None
     if best:

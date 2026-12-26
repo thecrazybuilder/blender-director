@@ -50,6 +50,7 @@ def build(scene, shot, film):
     looks.apply(scene, shot['style'], target=(0, 0, 1.4))
 ```
 
+- On hills, rocks or stairs put `mira.on(ground, ...)` around the walk. See [the rig's settings](rigging.md#pose).
 - `look=(x, y, z)` turns both eyes to a point. The head follows as far as `attention` says, from 0 to 1. Move the point before the body turns, because people look first. Always give a gaze, or the person stares into nothing.
 - `face={'sad': .8}` mixes `happy`, `sad`, `crying`, `angry`, `afraid`, `surprised`, `pain`, `disgusted`, the mouth shapes `say a`, `say e`, `say i`, `say o`, `say u`, `say m`, `say f`, and single shapes such as `mouth-open` or `eyebrows-inner-up`. Change over 5 to 10 frames, let the eyes lead the mouth, and stay below .8 except for a scream.
 - `feel` replaces `alive` when the face changes during a shot. Give it the turning points and it does what a face does between them:

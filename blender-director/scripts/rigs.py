@@ -7,7 +7,7 @@
 
 Characters face -Y with their left on +X. Z is up and the ground is z = 0. Units are meters and degrees.
 """
-from math import acos, asin, atan2, ceil, cos, degrees, floor, hypot, pi, radians, sin
+from math import acos, asin, atan2, ceil, cos, degrees, floor, hypot, pi, radians, sin, tan
 from pathlib import Path
 from zlib import crc32
 
@@ -20,6 +20,11 @@ import touch
 
 V = Vector
 Z = V((0, 0, 1))
+
+
+def _soft(x, width):
+    """The part of a number above 0, with a round corner."""
+    return 0. if x <= -width else x if x >= width else (x+width)**2/(4*width)
 
 
 def ease(t):
@@ -1061,7 +1066,7 @@ class Rig(Keyed):
         return point
 
     def pose(self, frame, at=(0, 0, 0), yaw=0., turn=None, reach=None, foot=None, curve=None, grip=None, palm=None, fingers=None, move=None, solid=True,
-             ground=None, wrap=None, against=None, shrug=True, joints=None):
+             ground=None, wrap=None, against=None, shrug=True, joints=None, floor=None):
         """Pose the whole character and key it. Use None as the frame to preview.
 
         at      where the character stands, with z lifting or lowering the body while its feet stay down
@@ -1082,6 +1087,7 @@ class Rig(Keyed):
         against [people] whose bodies hands and arms do not go through either. Pose those people first.
         shrug   the shoulder of a raised arm comes up by itself. Use False to leave it to turn.
         joints  {bone: matrix} turns seen from the bone before it, in place of everything else for that bone. From hands().
+        floor   {leg: (height, normal)} of the ground below a foot. From on().
         """
         if move:
             grip = {**move["grip"], **(grip or {})}
@@ -1131,7 +1137,7 @@ class Rig(Keyed):
                 start, first, joint, second, reached = self._two_bones(frame, limb, spec, point, base, ankle, bend)
                 solved[limb] = (start, first), (joint, second), (reached, turned), toes
             elif solve and part == 0:
-                solved[limb] = self._limb(frame, limb, spec, point, base, below, face, reach.get(limb), foot.get(limb))
+                solved[limb] = self._limb(frame, limb, spec, point, base, below, face, reach.get(limb), foot.get(limb), (floor or {}).get(limb))
             if solve:
                 tr[name] = solved[limb][part]
             else:
@@ -1449,7 +1455,7 @@ class Rig(Keyed):
 
     def _plain(self, pose):
         """The settings that Rig.pose() knows. People turn their gaze into angles of the neck and the head here."""
-        known = ("at", "yaw", "turn", "reach", "foot", "curve", "grip", "palm", "fingers", "move", "ground", "shrug", "joints")
+        known = ("at", "yaw", "turn", "reach", "foot", "curve", "grip", "palm", "fingers", "move", "ground", "shrug", "joints", "floor")
         return {k: v for k, v in pose.items() if k in known and v is not None}
 
     def hands(self, seconds, moves, **pose):
@@ -1509,13 +1515,16 @@ class Rig(Keyed):
             tr[hand] = wrist, Matrix.Rotation(angle, 3, along) @ turned
             tr[lower] = elbow, Matrix.Rotation(.5*angle, 3, (wrist-elbow).normalized()) @ fore
 
-    def _limb(self, frame, limb, spec, start, base, ground, face, goal, angles):
+    def _limb(self, frame, limb, spec, start, base, ground, face, goal, angles, floor=None):
         upper, lower, end = spec["bones"]
         a, b, c, tip = self.joints[upper][1], self.joints[lower][1], self.joints[end][1], self.joints[end][2]
         angles = (angles, 0, 0) if isinstance(angles, (int, float)) else angles or (0, 0, 0)
         toes = None
         if spec["planted"]:
             goal = ground+face @ self.home(limb) if goal is None else V(goal)
+            up, ahead = goal.z-(floor[0] if floor else 0), face
+            if floor:                                       # The whole foot tilts with the ground.
+                face = Z.rotation_difference(V(floor[1])).to_matrix() @ face
             ball, under = V((tip.x, tip.y, min(tip.z, 0))), V((c.x, c.y, 0))
 
             def ankle(nod):
@@ -1537,11 +1546,11 @@ class Rig(Keyed):
             turned, wrist = face @ rotation((nod, *angles[1:])), ankle(nod)
             if "toes" in spec:  # They lie on the ground under a lifted heel and point down once the foot has left it.
                 _, near, far = self.joints[spec["toes"]]
-                clear = degrees(asin(min(1., max(0., goal.z/(far-near).length))))
+                clear = degrees(asin(min(1., max(0., up/(far-near).length))))
                 toes = face @ rotation((min(nod, clear) if nod > 0 else nod, *angles[1:]))
         else:
             goal = wrist = V(goal)
-        bend = (face if spec["planted"] else base) @ spec["bend"]
+        bend = (ahead if spec["planted"] else base) @ spec["bend"]
         if "palm" in spec:
             way, rest = base.transposed() @ (goal-start), (c-a).normalized()
             free = _elbow(way/((b-a).length+(c-b).length), 1 if a.x >= 0 else -1)
@@ -1983,6 +1992,116 @@ class Rig(Keyed):
                 swing = 24*(1 if self.home(n).x >= 0 else -1)*along
                 out["turn"][spec["bones"][0]] = (swing, 0, 0)
                 out["turn"][spec["bones"][1]] = (-10*moving+.4*min(0., swing), 0, 0)
+        return out
+
+    def on(self, ground, tilt=True, **pose):
+        """Put a pose on uneven ground: pose(f, **rig.on(hill, **rig.walk(here, there, u))). Works around walk(), act(), alive() and any other
+        settings that were meant for a flat floor at height 0. Feet land on the ground and tilt with it, swinging feet clear it, and the
+        body follows its height and leans into the slope. ground is an object, several, or a function of x and y that gives the height.
+        Heights in the pose count from the ground. Call it last, only hands() goes around it. Use tilt=False for stairs."""
+        import land
+        things = ground if isinstance(ground, (list, tuple)) else [ground]
+
+        def level(p):
+            found = [z for z in (thing(p.x, p.y) if callable(thing) else land.height(thing, p.x, p.y) for thing in things) if z is not None]
+            if not found:
+                raise ValueError(f"{self.rig.name} is at ({p.x:.2f}, {p.y:.2f}), where there is no ground")
+            return max(found)
+        legs = [n for n, spec in self.limbs.items() if spec["planted"]]
+        if not legs:
+            raise ValueError("This plan has no legs")
+        out, move, at = dict(pose), pose.get("move"), V(pose.get("at") or (0, 0, 0))
+        face, size = Matrix.Rotation(radians(pose.get("yaw") or 0), 3, "Z"), min(self.leg_length(n) for n in legs)
+
+        def broad(p):
+            """The height without small bumps, as a body feels it."""
+            some = [(1-.5*a*a-.5*b*b, level(p+face @ V((.3*b*size, .5*a*size, 0)))) for a in (-1, -.5, 0, .5, 1) for b in (-1, 0, 1)]
+            return sum(w*z for w, z in some)/sum(w for w, _ in some)
+        reach, floor, feet, needs = dict(pose.get("reach") or {}), {}, {}, []
+        for n in legs:
+            ankle, tip = self.joints[self.limbs[n]["bones"][2]][1:]
+            rest = V((0, 0, ankle.z))
+            if move:
+                goal = move["feet"][n][0]-rest
+            else:
+                goal = V(reach[n]) if n in reach else V((at.x, at.y, 0))+face @ self.home(n)
+            high, long = ease(max(0., goal.z)/(.08*size)), max(.08*size, 1.4*(tip-ankle).xy.length)
+            along = face if not move else Matrix.Rotation(atan2(*(move["feet"][n][1] @ V((0, -1, 0))).xy*V((1, -1))), 3, "Z")
+            heel, toe, one, two = (goal+along @ V(p)*long for p in ((0, .25, 0), (0, -.75, 0), (.2, -.25, 0), (-.2, -.25, 0)))
+            if tilt:
+                back, front, sides = level(heel), level(toe), (level(one), level(two))
+                lean = max(-.8, min(.8, (front-back)/long)), max(-.5, min(.5, (sides[0]-sides[1])/(.4*long)))
+                under = back+.25*lean[0]*long+max(0., (sides[0]+sides[1])/2-(front+back)/2)
+                normal = along @ V((-lean[1], lean[0], 1))
+            else:
+                under, normal = level(goal+along @ V((0, -.3, 0))*long), V((0, 0, 1))
+            if high:                                            # On its way over stones a foot stays above all of them.
+                most = max(level(goal+V((cos(a), sin(a), 0))*.14*size) for a in (0, 1.05, 2.09, 3.14, 4.19, 5.24))
+                under, normal = under+1.4*max(0., most-under)*high, Z.lerp(normal.normalized(), 1-.4*high)
+            normal.normalize()
+            lean = Z.rotation_difference(normal).to_matrix()
+            needs.append((n, goal+rest, goal+V((0, 0, under))+lean @ rest))
+            if move:
+                _, turned, toes, bend = move["feet"][n]
+                feet[n] = goal+V((0, 0, under))+lean @ rest, lean @ turned, None if toes is None else lean @ toes, bend
+            else:
+                reach[n], floor[n] = goal+V((0, 0, under)), (under, normal)
+        turn = dict(pose.get("turn") or {})
+
+        def more(bone, *angles):
+            turn[bone] = tuple(a+b for a, b in zip(turn.get(bone, (0, 0, 0)), angles))
+        rows = sorted((self.home(n) for n in legs), key=lambda p: p.y)
+        front, back = rows[0], rows[-1]
+        if back.y-front.y > .5*size:                            # The back of an animal lies along the slope.
+            ends = [broad(at+face @ V((0, p.y, 0))) for p in (front, back)]
+            rise = (ends[0]-ends[1])/(back.y-front.y)
+            height = ends[1]+rise*(back.y-self.joints[self.root][1].y)
+            wide = max(abs(p.x) for p in rows)
+            cant = broad(at+face @ V((wide, 0, 0)))-broad(at-face @ V((wide, 0, 0))) if wide > .02*size else 0
+            pitch = degrees(atan2(rise, 1))
+            more(self.root, -pitch, -.6*degrees(atan2(cant, 2*wide or 1)), 0)
+            if "head" in self.joints:
+                more("head", .6*pitch, 0, 0)
+            crouch, forward = (.7, .15), -.2*rise
+        else:
+            height, ahead = broad(at), face @ V((0, -.6*size, 0))
+            pitch = degrees(atan2(broad(at+ahead)-broad(at-ahead), 1.2*size))
+            crouch, forward, lean = (.3, .03), .2*_soft(tan(radians(pitch)), .1), (.5 if pitch > 0 else .2)*pitch
+            bones = [n for n in ("spine", "chest") if n in self.joints]
+            for n in bones:
+                more(n, lean/len(bones), 0, 0)
+            if bones and "head" in self.joints:
+                more("head", -.6*lean, 0, 0)
+        out.update(turn=turn)
+
+        def place(z):
+            by = face @ V((0, -forward*size, 0))+V((0, 0, z))   # Uphill the weight goes over the front foot.
+            out["at"] = at+by
+            if move:
+                out["move"] = {**move, "root": move["root"]+by, "feet": feet}
+            else:
+                out.update(reach=reach, floor=floor)
+        place(height)
+        # Knees bend on a slope, most of all downhill, and as far as it takes for every foot to reach the ground.
+        steep = tan(radians(pitch))
+        sink = size*(crouch[0]*_soft(-steep, .1)+crouch[1]*_soft(steep, .1))
+        was, now = (self.pose_only(self._plain(p)) for p in (pose, out))
+        for n, *spots in needs:
+            lacks = []
+            for tr, foot in zip((was, now), spots):
+                hip = tr[self.limbs[n]["bones"][0]][0]
+                lacks.append(_soft(hip.z-foot.z-max(.3*size, max(0., (self.leg_length(n))**2-(foot-hip).xy.length_squared)**.5), .12*size))
+            ahead = (face @ V((0, -1, 0))).dot(foot-hip)        # The heel of a foot behind the body may lift instead.
+            sink = max(sink, (.2+.8*ease(1+ahead/(.3*size)))*(1 if "heel" in self.limbs[n] else .4)*(lacks[1]-lacks[0]))
+        place(height-min(.3*size, sink))
+        for n, (ankle, turned, toes, bend) in feet.items():
+            upper, _, end = self.limbs[n]["bones"]
+            hip, foot = now[upper][0]-V((0, 0, min(.3*size, sink))), self.joints[end]
+            ball, side, most = ankle+turned @ (foot[2]-foot[1]), turned @ V((1, 0, 0)), .999*self.leg_length(n)
+            tries = [Matrix.Rotation(radians(k/2), 3, side) for k in range(120)] if (ankle-hip).length > most else []
+            best = min(tries, key=lambda r: (max(0., (ball+r @ (ankle-ball)-hip).length-most), r.to_quaternion().angle), default=None)
+            if best:
+                feet[n] = ball+best @ (ankle-ball), best @ turned, toes, bend
         return out
 
     def _stroll(self, start, end, u, legs, stride, lift, bounce):

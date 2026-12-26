@@ -7,6 +7,7 @@ trial.py and job.py run the same checks. They point to places worth a look. They
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # Points of a face in meters, seen from between the eyes of an adult: left, back, up.
 FACE = {"left eye": (.031, -.012, 0), "right eye": (-.031, -.012, 0), "nose": (0, -.032, -.040), "mouth": (0, -.022, -.070),
         "left cheek": (.045, 0, -.045), "right cheek": (-.045, 0, -.045), "chin": (0, -.012, -.108), "forehead": (0, -.012, .045)}
+PLANTS = re.compile(r"grass|blade|reed|fern|leaf|leaves|flower|bush|weed|straw|clover", re.I)      # Feet sink into these.
 HALF = .115                                      # Half the height of a head.
 WHITE = ("cel", "ink", "paper")                  # Looks that may have pure white areas.
 
@@ -28,6 +30,7 @@ class Eye:
         import bpy
         from mathutils import Matrix, Vector
         self.scene, self.cam, self.V = scene, scene.camera, Vector
+        self.plants = {ob.name for ob in bpy.data.objects if ob.get("soft") or PLANTS.search(ob.name)}       # Repeated pieces are in no scene.
         self.graph = bpy.context.evaluated_depsgraph_get()
         real = self.cam.evaluated_get(self.graph)
         r = scene.render
@@ -131,7 +134,7 @@ class Someone:
             for end in (b.head_local, b.tail_local):
                 p = self.moved(b.name) @ V((end.x, end.y, 0))
                 up = .35*self.scale
-                ob, far = self.eye.cast(p+V((0, 0, up)), V((0, 0, -1)), self.own, 3*self.scale)
+                ob, far = self.eye.cast(p+V((0, 0, up)), V((0, 0, -1)), self.own | self.eye.plants, 3*self.scale)
                 if ob:
                     gaps.append((up*-1+far, ob.name))
         return min(gaps, default=None)
@@ -232,6 +235,21 @@ def _behind(eye, one):
     return middle[1] if .5 <= middle[0] < 3 and max(sides) < middle[0]-.5 else None
 
 
+def _frozen(rig, first, last):
+    """The longest time in which no joint moves, as its first frame and its number of frames. None without animation."""
+    data = rig.animation_data
+    if not data or not data.action:
+        return None
+    bags = [strip.channelbag(data.action_slot) for layer in data.action.layers for strip in layer.strips]
+    curves = [c for bag in bags if bag for c in bag.fcurves if c.data_path.startswith("pose.bones") and len(c.keyframe_points) > 1]
+    still = [all(abs(c.evaluate(f+1)-c.evaluate(f)) < 2e-5 for c in curves) for f in range(first, last)]
+    best = start = 0, first
+    for f, same in zip(range(first, last), still):
+        start = (start[0]+1, start[1]) if same else (0, f+1)
+        best = max(best, start, key=lambda run: run[0])
+    return best[1], best[0]
+
+
 def scan(scene, frames, steps=9):
     """Everything found in the scene. The frames are the ones that were or will be drawn. Movement is judged on more of them."""
     import bpy
@@ -290,7 +308,11 @@ def scan(scene, frames, steps=9):
         scale, name = rig.matrix_world.median_scale, rig.name.split(" •")[0]
         far = max(sum((a-b)**2 for a, b in zip(p, q))**.5 for row in rows for p, q in zip(row[0], rows[0][0]))
         if (last-first)/fps > 1.2 and far < .004*scale:
-            say(first, f"{name} does not move at all", "Use alive() on every frame, or a recorded movement")
+            say(first, f"{name} does not move at all", "Use alive() on every frame, or a recorded movement. Even someone asleep breathes")
+        else:
+            held = _frozen(rig, first, last)
+            if held and held[1] >= .9*fps:
+                say(held[0], f"{name} freezes for {held[1]/fps:.1f} s", "Keep breath, glances and small shifts of weight going, for example with alive() on every frame")
         rows = [row for row in rows if row[5]]
         gaps = [row[1] for row in rows if row[1]]
         air = [g for g, _ in gaps if .02*scale < g < .25*scale]

@@ -71,6 +71,19 @@ class StudyTest(unittest.TestCase):
         self.assertEqual([kind for _, kind in found], ["start", "dissolve"])
         self.assertAlmostEqual(found[1][0], 52, delta=5)
 
+    def test_short_dissolve_with_movement(self):
+        pan = "crop=560:315:x='min(n,70)':y=20,scale=640:360"
+        path = film(self.home/"c2.mp4", (still(1), pan, 60), (still(2), pan+",hue=h=70:s=2", 60), joins={1: 8}.items())
+        found = self.starts(path)
+        self.assertEqual([kind for _, kind in found], ["start", "dissolve"])
+        self.assertAlmostEqual(found[1][0], 57, delta=4)
+
+    def test_cut_into_a_hurry(self):
+        # After the cut every frame differs strongly from the one before, as in a fast chase. Only the colors tell.
+        rush = f"color=0x804020:s=40x24:r={FPS},noise=alls=60:allf=t+p,scale=640:360:flags=bicubic,format=yuv420p"
+        path = film(self.home/"r.mp4", (still(1), "eq=brightness=0.3", 40), (rush, "", 40))
+        self.assertEqual(self.starts(path), [(1, "start"), (41, "cut")])
+
     def test_something_passing_the_lens_is_no_cut(self):
         cover = "drawbox=enable='between(n,30,32)':color=black:t=fill"
         self.assertEqual(self.starts(film(self.home/"d.mp4", (still(1), cover, 72))), [(1, "start")])

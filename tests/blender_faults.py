@@ -14,6 +14,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]/"blender-director"/"scri
 import actors  # noqa: E402
 import faults  # noqa: E402
 import looks  # noqa: E402
+import plants  # noqa: E402
 
 
 def scene_with(height=0., still=False, target=1.45, view=2.2, turn=18.):
@@ -87,6 +88,18 @@ def bodies():
     assert "below the surface of Floor" in told(scene), told(scene)
     scene, _ = scene_with(still=True)
     assert "does not move at all" in told(scene), told(scene)
+    # A hold in the middle of a shot, between two parts that move.
+    scene, someone = scene_with()
+    for f in range(20, 50):
+        someone.pose(f, hips=(0, 0, .905+.012*sin(20/9)))
+    assert "Ada freezes for 1.2 s" in told(scene), told(scene)
+    # Blades of grass are not the ground.
+    scene, _ = scene_with(height=0)
+    box("Tall grass", (0, 0, .06), (3, 3, .12))
+    assert not told(scene), told(scene)
+    scene, _ = scene_with(height=0)
+    plants.grass(scene, 0., area=(0, 0, 1.5), tall=.12)
+    assert not told(scene), told(scene)
 
 
 def pictures():

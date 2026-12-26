@@ -2,16 +2,18 @@
 import os
 import sys
 import tempfile
-from math import cos, radians, sin
+from math import ceil, cos, radians, sin
 from pathlib import Path
 
 import bpy
 import numpy as np
+from mathutils import Vector
 
 if not bpy.app.background:
     raise RuntimeError("Only run this in a separate background process")
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1]/"blender-director"/"scripts")]
+import land  # noqa: E402
 import moves  # noqa: E402
 import rigs  # noqa: E402
 import walker  # noqa: E402
@@ -187,6 +189,46 @@ def shoulders_rise_with_the_arms():
     assert (once-again).length < 1e-4, (once, again)
 
 
+def walks_over_hills():
+    """Feet land on the ground whichever way it leans, stay clear of it in between, and the body does not jerk."""
+    ways = (("walk", (0, 1.6, 0), (0, -1.6, 0)), ("walk", (0, -1.6, 0), (0, 1.6, 0)), ("act", (0, 1.6, 0), None))
+    for plan, slope, stones, (how, start, end) in ((p, s, r, w) for p in (rigs.person(height=1.75), rigs.animal()) for s, r in ((.35, 0), (.2, .5)) for w in ways):
+        if how == "act" and "pelvis" in plan and "hind.L" in plan.limbs:
+            continue
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        rig, last = rigs.Rig("Someone", bpy.context.scene, plan), 72
+        hill = land.ground(bpy.context.scene, size=(8, 8), hills=.5*stones, wide=3, stones=stones, block=.5, seed=3, shape=lambda x, y: -slope*y)
+        toes, swing, body = [], [], []
+        for k in range(last):
+            flat = rig.act("50_01", k/FPS, at=start) if how == "act" else rig.walk(start, end, k/(last-1))
+            level, tr = rig.pose_only(flat), rig.pose(None, **rig.on(hill, **flat))
+            body.append([tuple(tr[rig.root][0])])
+            for spec in rig.limbs.values():
+                if spec["planted"]:
+                    bone = spec["bones"][2]
+                    _, ankle, tip = rig.joints[bone]
+                    was, now = (t[bone][0]+t[bone][1] @ (Vector((tip.x, tip.y, 0))-ankle) for t in (level, tr))
+                    (toes if was.z < .003 else swing if was.z > .02 else []).append(now.z-land.height(hill, now.x, now.y))
+        what = f"{how} on a slope of {slope} with stones {stones} toward {end}"
+        assert len(toes) > 50 and max(toes) < .06 and np.mean(np.abs(toes)) < .010 and min(toes) > -.015, (what, max(toes), np.mean(toes), min(toes))
+        assert min(swing) > -.005, (what, min(swing))
+        assert jolt(np.array(body)) < .8, (what, jolt(np.array(body)))
+        assert not [m for m in rig.misses if m[2] > .025], (what, rig.misses[:3])
+        assert abs(body[-1][0][2]-body[0][0][2]+slope*(body[-1][0][1]-body[0][0][1])) < .12, what
+    # Stairs. Soles stay level on them.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    rig = rigs.Rig("Someone", bpy.context.scene, rigs.person(height=1.75))
+    tr = rig.pose(None, **rig.on(lambda x, y: .16*ceil((-y-.05)/.3), tilt=False, at=(0, 0, -.05), reach={"leg.L": (.1, -.25, 0), "leg.R": (-.1, .05, 0)}))
+    left, right = (tr[f"leg.{s} foot"] for s in "LR")
+    assert abs(left[0].z-right[0].z-.16) < .002 and (left[1].col[2]-Vector((0, 0, 1))).length < .01, (left, right)
+    try:
+        rig.on(land.ground(bpy.context.scene, size=(2, 2)), at=(5, 0, 0))
+    except ValueError as error:
+        assert "no ground" in str(error), error
+    else:
+        raise AssertionError("Walking off the ground should be refused")
+
+
 def explains_what_is_wrong():
     rig = person(1.75)
     for recording, words in (("50_09", "Save it first"), ("50_04", "no part that repeats")):
@@ -199,7 +241,7 @@ def explains_what_is_wrong():
 
 
 CHECKS = (walks_with_planted_feet_at_any_size, lying_down_does_not_change_how_someone_stands, loops_the_busy_part_without_a_jolt, one_movement_flows_into_the_next, mirrors_and_adds_to_a_recording,
-          plays_bigger_without_breaking, travels_one_way_through_several_recordings, shoulders_rise_with_the_arms, explains_what_is_wrong)
+          plays_bigger_without_breaking, travels_one_way_through_several_recordings, shoulders_rise_with_the_arms, walks_over_hills, explains_what_is_wrong)
 with tempfile.TemporaryDirectory() as film:
     home = Path(film)/moves.FOLDER
     home.mkdir(parents=True)

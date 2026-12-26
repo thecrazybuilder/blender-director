@@ -79,7 +79,7 @@ def places():
     assert 5 < np.ptp(p[:, 2]) < 11
     roots = p[(np.hypot(p[:, 0]-1, p[:, 1]-1) > 1.1) & (p[:, 2] < 1)]
     assert len(roots) > 100 and max(abs(z-land.height(floor, x, y)) for x, y, z in roots[::9]) < .2, "Roots follow the ground"
-    assert len(oak.children) == 1 and len(oak.children[0].data.polygons) == 300
+    assert len(oak.children) == 1 and len(oak.children[0].data.vertices) == 42           # Twigs with leaves.
     assert all(ob.data.color_attributes.get("Shade") for ob in scene.objects if ob.type == "MESH")
 
     again = land.rock(fresh(), seed=5), land.rock(bpy.context.scene, seed=5)

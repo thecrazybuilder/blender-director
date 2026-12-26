@@ -1,6 +1,6 @@
 # Natural places
 
-`land` builds rock, cliffs, caves, ground, mountains, trees and the air between them from a few lines of stage code. Use it for any outdoor or underground set. For rooms, streets and objects use [scanned models](looks.md#realistic-sets), and combine both freely.
+`land` builds rock, cliffs, caves, ground, mountains, trees and the air between them from a few lines of stage code, and [`plants`](#plants) covers them with grass, flowers and forest. Use it for any outdoor or underground set. For rooms, streets and objects use [scanned models](looks.md#realistic-sets), and combine both freely.
 
 ```python
 import looks, land, people
@@ -40,11 +40,30 @@ def build(scene, shot, film):
 | `drift(scene, count, low, high, size, speed, glow, shape)` | Dust, snow, ash, embers or leaves in the air of a box. |
 | `fall(scene, pieces, first, ground, push)` | Stones drop, tumble, bounce and lie still. Returns the frame on which each one hits. |
 
-- `height(ground, x, y)` gives the height of any surface. Use it for everything that stands on uneven land: feet, props, trees. In a cave pass a height below the roof as the fourth value.
+- `height(ground, x, y)` gives the height of any surface. Use it for props and trees on uneven land. Characters stand and walk on it with [`rig.on(ground, **pose)`](rigging.md#pose). In a cave pass a height below the roof as the fourth value.
 - Nature mixes sizes. Place one or two large things, a few of half their size and many small ones, in uneven groups with free space between them. A row of equal shapes looks made. Hide the lower edge of everything that stands with stones, roots or moss.
 - Change `seed` until the shape suits the picture. The rest of the film can rely on it, because a seed always gives the same shape.
 - `block` is the usual size of the broken pieces in meters. Compare it with a person. `detail` is the distance between points. Set it to about .02 for what fills the picture and leave it alone elsewhere.
 - Keep the set in a helper that every shot imports, so all of them use the same place.
+
+## Plants
+
+```python
+import plants
+
+hill = land.ground(scene, (70, 90), (0, 30, 0), hills=1.2, wide=16, material=land.stone('Earth', (.07, .08, .035)))     # Greenish earth hides gaps.
+cam = looks.camera(scene, target=(0, 2, 1), lens=35, height=3)                            # Camera before the grass.
+plants.grass(scene, hill, flowers=5, avoid=[(-1.4, -6, -.6, 30), (0, 0, .5)])             # A path and a place to stand stay free.
+plants.bush(scene, (2.6, 3.5, land.height(hill, 2.6, 3.5)), 1.1)
+land.tree(scene, (-3.6, 7, land.height(hill, -3.6, 7)), height=7, leaves=4000, ground=hill)
+plants.forest(scene, 70, (-34, 24, 34, 60), hill, kind='mixed')
+```
+
+- `grass(scene, ground, area, tall, dense, color, flowers, petals, wind, avoid)` covers a ground. `tall=.05` is a lawn or moss, `.22` a meadow, `.7` high grass that hides things. It is thickest near the camera, so make the camera first or pass `near=(x, y)`. Keep it low or free where feet and small characters must be seen.
+- `forest(scene, count, area, ground, height, kind)` stands in the middle and the far distance. `kind` is `round`, `fir` or `mixed`, and `('ring', x, y, 25, 60)` as the area puts it all around. Close to the camera use `land.tree`, which has bark and roots.
+- `crown(scene, spots, ways)` puts leaves on anything: ivy on a wall, a hedge along a line, a garland.
+- `wind=(x, y)` blows through all of them in waves. .3 is a breeze and 1 a storm. Give the plants, the [clothes](people.md#cloth) and the haze the same direction. Use `wind=None` for a still place.
+- A meadow with a forest adds about as much render time as the rest of the picture. In a close shot against a blurred background, use fewer trees or none.
 
 ## Surface
 
