@@ -41,11 +41,23 @@ When separate sound tracks are available, [check event levels and sync](balance.
 
 Keep motion studies in the local work area, separate from the delivery. List any derived control data required to rebuild the scene in the appropriate shot's `assets`. Reference paths are relative to the film root. Archive only the approved production inputs. See [directing from motion studies](reference-motion.md) for an example and [reference discovery](finding.md) for source notes.
 
+## Look at a few frames first
+
+```sh
+python3 "$D/trial.py" work/film                                          # First, middle and last frame of every shot
+python3 "$D/trial.py" work/film --ids s040 --at 12,30,41                 # Chosen frames, in seconds instead of minutes
+python3 "$D/trial.py" work/film --ids s040 --final --beside clip.mp4     # Final light, with the same moments of a clip above
+```
+
+Look at a trial after every change to stage code, and render a whole shot only when its frames are right. It also measures how long the film will take. When it advises Cycles, which is often faster on a computer without a graphics card, set `"engine": "cycles"` in film.json. Cel and ink need Eevee.
+
+For more than a few shots, give each its own `script`, such as `"script": "s040.py"`, and keep the shared cast and set in a helper listed in `assets`. Then a change to one shot rebuilds only that shot. Do not edit files of a film while it renders.
+
 ## Plan and cache
 
 - Use distinct stable shot IDs, for example s010b. Order in the shots array is the edit. For a 60-minute plan use --seconds 3600 --shot 10 --fps 24. This creates 360 editable placeholders covering 86,400 frames in 60 groups. Only production of the planned scenes yields the film. Include a real story breakdown, cast sheets, continuity, blocking, sample shots and sequence reviews. A planning pass does not generate content.
 - Assets saved with polyhaven.py do not need to be declared. A shot rebuilds when an asset named in its stage code changes, and all of them are packed into project.zip. See [realistic sets](looks.md#realistic-sets).
-- Global fields include title, width, height, integer fps (1–120), style, continuity, assets and shots. Set the dimensions to even numbers. Paths are relative to film.json. Give helpers names that differ from the modules in scripts/. List imported helpers, linked models and dependencies in assets at film or shot level. Changes to declared dependencies invalidate cached renders. Keep simulation caches baked and include their files as dependencies. Undeclared external changes can leave stale results.
+- Global fields include title, width, height, integer fps (1–120), style, engine (`eevee` or `cycles`), continuity, assets and shots. Set the dimensions to even numbers. Paths are relative to film.json. Give helpers names that differ from the modules in scripts/. List imported helpers, linked models and dependencies in assets at film or shot level. Changes to declared dependencies invalidate cached renders. Keep simulation caches baked and include their files as dependencies. Undeclared external changes can leave stale results.
 - Each shot can have its own script filename (default stage.py), sequence, action, style, assets, local start, and arbitrary stage-specific data. For pre-authored shots use e.g. `{"id":"s040","blend":"source/take.blend","start":49,"frames":72}`. The saved scene supplies the actual style and fps. This mode does not call stage.py. Match resolution and frame rate across inputs. For stills with deliberate holds maintain exact frame counts.
 - Shot audio defaults to the scene mix. Set mute to true or supply audio as a full-scene replacement aligned to that scene's first frame. Global mix replaces all shot audio. Global score plays continuously above the selected audio, starting at time zero. Pre-balance the stems. End padding or trimming matches film duration. Use a full-length WAV or FLAC for continuous dialogue or music. A short score will leave silence after it ends.
 - Choose an unchanged resolution and mode when resuming. Keep the same IDs. Unchanged builds and verified movies are reused. Each change uses a new media cache path. Changing a shot's length moves the later ones. Those rebuild only if their stage code, or a helper it could import, uses `offset`. The film `title` works the same way. Keep completed sources under versioned project paths. Back up the plan and generated takes before creative revisions. To preserve a hand-edited generated file, move it to source/ and set that shot's blend path. Avoid concurrent jobs on the same shot.

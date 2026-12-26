@@ -14,12 +14,12 @@ python3 "$D/study.py" clip reference.mp4 --out work/study --start 12 --seconds 3
 2. Copy `plan.json` to `film.json`. It holds every shot with the exact number of frames, so the edit matches from the start. Fill in the style and the actions.
 3. Read `study.json` for each shot:
    - `begins`: start, cut, dissolve, black or from black, with `fade_in_seconds` and `fade_out_seconds`.
-   - `camera`: how far the picture travels over the whole shot. `right` and `up` count in picture widths, and `closer` is the change in size, so .2 means 20% larger. The `note` says it in words.
+   - `camera`: how far the picture travels over the whole shot. `right` and `up` count in picture widths, and `closer` is the change in size, so .2 means 20% larger. The `note` says it in words. `path` holds the same move about every half second. Give it to [`looks.travel`](looks.md#framing) to repeat the move.
    - `brightness`, `shadows` and `highlights` from 0 to 100, `warmth` below 0 for cool and above 0 for warm, `colorfulness`, and the main `colors` with their share of the picture.
    - `motion`: how much the picture changes, and `most_motion_at` for the peak. `loudness_db` for the shot, `sound_hits` for sudden sounds in seconds, and `loudness_each_second` for the rise and fall of the whole track.
 4. For a close look at fast action, use [frame sheets](review.md) of that shot.
 
-Build every shot in blocks first: correct length, camera, subject size and main movement. Render the whole film small, compare, and only then add models and light.
+Build every shot in blocks first: correct length, camera, subject size and main movement. [Look at a few frames](production.md#look-at-a-few-frames-first) beside the clip after each change. Render the whole film small, compare, and only then add models and light.
 
 ## After each draft
 

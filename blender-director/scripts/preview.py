@@ -164,6 +164,15 @@ def check_repair_cache(temp, cache):
         raise RuntimeError("Render inputs changed during recovery. Start a new run.")
 
 
+def draft(s):
+    """Fewer samples and no motion blur, for a quick look."""
+    s.render.use_motion_blur = False
+    if s.render.engine == "BLENDER_EEVEE":
+        s.eevee.taa_render_samples = min(4, s.eevee.taa_render_samples)
+    elif s.render.engine == "CYCLES":
+        s.cycles.samples = min(8, s.cycles.samples)
+
+
 def render(args, temp):
     import bpy
     bpy.ops.wm.open_mainfile(filepath=str(args.blend), load_ui=False, use_scripts=False)
@@ -194,11 +203,7 @@ def render(args, temp):
     h = max(4, 2 * round(w * ratio / 2))
     r.resolution_percentage, r.resolution_x, r.resolution_y = 100, w, h
     if not args.final:
-        r.use_motion_blur = False
-        if r.engine == "BLENDER_EEVEE":
-            s.eevee.taa_render_samples = min(4, s.eevee.taa_render_samples)
-        elif r.engine == "CYCLES":
-            s.cycles.samples = min(8, s.cycles.samples)
+        draft(s)
     ed = s.sequence_editor
     strips = list(ed.strips_all) if ed and r.use_sequencer else []
     has_audio = any(ob.type == "SPEAKER" and ob.data.sound for ob in s.objects)

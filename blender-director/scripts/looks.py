@@ -327,6 +327,30 @@ def restore(scene):
         scene.eevee.shadow_ray_count = scene[_TAG+'rays']
         del scene[_TAG+'rays']
 
+def works_in_cycles(scene):
+    """The cel and ink looks draw with light that only Eevee can turn into color."""
+    trees = [slot.material.node_tree for ob in scene.objects for slot in ob.material_slots if slot.material and slot.material.node_tree]
+    return not any(node.bl_idname == 'ShaderNodeShaderToRGB' for tree in set(trees) for node in tree.nodes)
+
+def engine(scene, name, samples=48):
+    """Choose the renderer after the look: 'eevee', or 'cycles', which is often the faster one on a computer without a graphics card
+    and has softer, more exact light. Set up for films: cleaned-up noise, few bounces and no caustics."""
+    if name not in ('eevee','cycles'):
+        raise ValueError("Expected 'eevee' or 'cycles'")
+    if name == 'eevee':
+        scene.render.engine = 'BLENDER_EEVEE'
+        return
+    if not works_in_cycles(scene):
+        raise ValueError('The cel and ink styles need Eevee. Remove "engine" from film.json or choose another style.')
+    scene.render.engine = 'CYCLES'
+    c = scene.cycles
+    c.samples, c.use_adaptive_sampling, c.adaptive_threshold = samples, True, .03
+    c.use_denoising, c.denoiser, c.denoising_input_passes = True, 'OPENIMAGEDENOISE', 'RGB_ALBEDO_NORMAL'
+    c.max_bounces, c.diffuse_bounces, c.glossy_bounces, c.transmission_bounces, c.transparent_max_bounces = 6, 2, 2, 4, 12
+    c.caustics_reflective = c.caustics_refractive = False
+    c.sample_clamp_indirect = 4
+    scene.render.use_persistent_data = True
+
 def lens(scene, *, distortion=.018, fringe=.006, glow=.12, vignette=.32, noise=.05):
     """Real-camera flaws, added after rendering: bent edges, color fringes, glow, dark corners and film noise.
     The realistic look installs this. Call again to adjust. Zero turns an effect off."""
@@ -634,6 +658,68 @@ def shot(camera,frame,target=(0,0,1),scale=1.0,azimuth=15,elevation=8,lens=50,he
     for data, paths in ((camera,('location','rotation_euler')), (camera.data,('lens','dof.focus_distance'))):
         for path in paths:
             data.keyframe_insert(data_path=path,frame=frame)
+    return camera
+
+def picture_point(camera, x, y, distance=None, floor=None):
+    """The world point seen at a place in the picture, from (0,0) at the bottom left to (1,1) at the top right. Say how far from the
+    camera it lies, or give the height of a floor it lies on. Uses the camera as it stands on the current frame."""
+    if (distance is None) == (floor is None):
+        raise ValueError('Give either a distance or a floor')
+    scene = next((s for s in camera.users_scene if s.camera==camera), camera.users_scene[0])
+    bpy.context.view_layer.update()
+    a, b, c, d = camera.data.view_frame(scene=scene)          # Top right, bottom right, bottom left, top left.
+    matrix = camera.matrix_world.normalized()
+    ray = (matrix.to_3x3() @ (c + (b-c)*x + (d-c)*y)).normalized()
+    if distance is None:
+        distance = (floor-matrix.translation.z)/ray.z if abs(ray.z) > 1e-6 else -1
+        if distance <= 0:
+            raise ValueError('The floor is not visible there. Choose a lower place in the picture.')
+    return matrix.translation + ray*distance
+
+def travel(camera, first, path, target, turn=0., smooth=True):
+    """Move the camera so that the picture travels like a measured one. Path is the one from study.json, or rows of
+    (seconds, right, up, closer) counted from the first row: right and up in picture widths, closer .2 for 20% larger.
+    Target is what the picture is measured at, usually the subject. The camera slides. With turn=1 it pans and tilts instead."""
+    scene = next((s for s in camera.users_scene if s.camera==camera), camera.users_scene[0])
+    rows = [tuple(map(float, row)) for row in path]
+    if len(rows) < 2 or any(b[0] <= a[0] for a, b in zip(rows, rows[1:])) or not 0 <= turn <= 1:
+        raise ValueError('Expected two or more rows with rising times and turn from 0 to 1')
+    scene.frame_set(first)
+    start = camera.matrix_world.normalized()
+    axes = start.to_3x3()
+    distance = (Vector(target)-start.translation).dot(-axes.col[2])
+    if distance <= 0:
+        raise ValueError('The target lies behind the camera')
+    corners = camera.data.view_frame(scene=scene)
+    wide = (corners[0].x-corners[3].x)/-corners[0].z            # Width of the picture at a distance of 1.
+    slopes = [[(b[k]-a[k])/(b[0]-a[0]) for a, b in zip(rows, rows[1:])] for k in (1,2,3)]
+    fps = scene.render.fps/scene.render.fps_base
+    camera.rotation_mode = 'QUATERNION'
+    for f in range(first, first+round((rows[-1][0]-rows[0][0])*fps)+1):
+        t = min(rows[-1][0], rows[0][0]+(f-first)/fps)
+        i = max(k for k in range(len(rows)-1) if rows[k][0] <= t)
+        a, b = rows[i], rows[i+1]
+        h = b[0]-a[0]
+        u = (t-a[0])/h
+        now = []
+        for k, slope in zip((1,2,3), slopes):
+            if smooth:  # Pass through every row without a kink or an overshoot.
+                m = [0 if j in (0, len(rows)-1) and len(rows) > 2 and abs(slope[min(j,len(slope)-1)]) < 1e-9 else
+                     slope[0] if j == 0 else slope[-1] if j == len(rows)-1 else
+                     0 if slope[j-1]*slope[j] <= 0 else 2*slope[j-1]*slope[j]/(slope[j-1]+slope[j]) for j in (i,i+1)]
+                now.append((2*u**3-3*u**2+1)*a[k]+(u**3-2*u**2+u)*h*m[0]+(3*u**2-2*u**3)*b[k]+(u**3-u**2)*h*m[1]-rows[0][k])
+            else:
+                now.append(a[k]+(b[k]-a[k])*u-rows[0][k])
+        right, up, closer = now
+        near = distance*2.718281828**-closer
+        side, rise = right*wide*near*(1-turn), up*wide*near*(1-turn)
+        camera.location = start.translation + axes @ Vector((side, rise, near-distance))
+        camera.rotation_quaternion = (axes @ Matrix.Rotation(-right*wide*turn, 3, 'Y') @ Matrix.Rotation(up*wide*turn, 3, 'X')).to_quaternion()
+        for name in ('location','rotation_quaternion'):
+            camera.keyframe_insert(name, frame=f)
+        camera.data.dof.focus_distance = near
+        camera.data.keyframe_insert('dof.focus_distance', frame=f)
+    scene.frame_set(first)
     return camera
 
 def track(camera, subject, first, last, offset=(0,0,0), smooth=4, bone=None, **framing):

@@ -14,7 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 if sys.platform=='darwin':
     # Desktop launches sometimes omit Homebrew. Prefer explicitly configured tools.
     os.environ['PATH']=os.pathsep.join([os.environ.get('PATH',os.defpath),'/opt/homebrew/bin','/usr/local/bin'])
-import director, media, audit, review, rig_check, find_refs, studio, polyhaven, people, moves, study
+import director, media, audit, review, rig_check, find_refs, studio, polyhaven, people, moves, study, trial
 FLAGS={a for a in sys.argv[1:] if a.startswith('--')}
 PLACES=[a for a in sys.argv[1:] if not a.startswith('--')]
 if FLAGS-{'--produce','--config'} or len(PLACES)>1:raise SystemExit(__doc__)
@@ -102,6 +102,11 @@ if PRODUCE:
     tool('read_project_file','Read a text file from a film, such as film.json or stage.py.',{'film':film_arg,'name':name_arg},['film','name'])
     tool('write_project_file','Save film.json, stage code or notes in a film. Python syntax and the plan are checked before saving. Stage code runs on this computer when rendered. Existing files need replace=true.',
         {'film':film_arg,'name':name_arg,'content':text,'replace':flag},['film','name','content'],readOnlyHint=False,destructiveHint=True,idempotentHint=True)
+    tool('try_frames','Render a few frames of a film in seconds and see them as one picture. Use it after every change to stage code, and before start_render. Give at with frame numbers of one shot, or get the first, middle and last frame of each. With beside, the same moments of a clip (R) appear above the film (D). Also tells how long the render will take and whether another renderer is faster.',
+        {'film':film_arg,'shots':{'type':'array','items':text,'maxItems':16,'description':'Shot ids. All by default'},'at':{'type':'array','items':integer,'maxItems':24},
+         'each':{'type':'integer','minimum':1,'maximum':12,'default':3},'width':{'type':'integer','minimum':160,'maximum':1920,'default':480},'final':{**flag,'description':'Final light and quality'},
+         'beside':{**path_arg,'description':'A clip with the same timing. '+path_arg['description']},'start':{'type':'number','description':'Seconds into the clip where the film begins','default':0}},
+        ['film'],readOnlyHint=False,idempotentHint=True)
     tool('start_render','Build and render a film in the background, then assemble the movie. Runs the film\'s stage code. Finished shots are reused, so call it again after a fix or a stop. Render a draft first and set max_shots=1 to test one shot.',
         {'film':film_arg,'final':flag,'width':{'type':'integer','minimum':64,'maximum':4096,'default':640,'description':'Draft width in even pixels'},
          'max_shots':{'type':'integer','minimum':1,'description':'Stop after this many new shots'}},['film'],readOnlyHint=False)
@@ -124,7 +129,7 @@ def check(value,schema,name):
 
 def arguments(name,a):
     if name not in SCHEMAS:
-        hidden=name in ('make_person','add_move','add_asset','create_film','read_project_file','write_project_file','start_render','stop_render')
+        hidden=name in ('make_person','add_move','add_asset','create_film','read_project_file','write_project_file','try_frames','start_render','stop_render')
         raise ValueError(f'{name} needs production mode. Ask the user to add --produce to this server\'s arguments.' if hidden else f'Unknown tool {name}')
     schema=SCHEMAS[name]
     if not isinstance(a,dict):raise ValueError('arguments must be an object')
@@ -190,6 +195,10 @@ def call(name,a):
     elif name=='start_render':
         if a['width']%2:raise ValueError('width must be even')
         answer=studio.start(film,final=a['final'],width=a['width'],max_shots=a.get('max_shots'))
+    elif name=='try_frames':
+        clip=file(a,MOVIES,'beside') if 'beside' in a else None
+        answer=trial.trial(film,','.join(a.get('shots',())),a.get('at'),a['each'],a['width'],a['final'],clip,a['start'])
+        return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},jpeg(Path(answer['sheet']).read_bytes())]
     elif name=='stop_render':answer=studio.stop(film)
     elif name=='estimate_film':
         fps=a.get('fps',24)

@@ -183,22 +183,26 @@ def _shift(clip, a, b):
 def _camera(clip, first, last):
     """Add up the camera's travel over a shot, with steps as long as the picture can be followed."""
     total, f, seen = [0., 0., 0.], first, 0
+    path = [[0., 0., 0., 0.]]
     while f < last:
         for gap in (1., .5, .25, .12):
             end = min(last, f+max(1, round(gap*clip.fps)))
             step = _shift(clip, f, end)
             if step:
                 total = [a+b for a, b in zip(total, step)]
+                path.append([round((end-first)/clip.fps, 2), *(round(v, 3) for v in total)])
                 seen += end-f
                 break
         f = end
+    path = [row for k, row in enumerate(path) if k in (0, len(path)-1) or (row[0] >= .5*round(row[0]/.5)-.13 and path[k-1][0] < .5*round(row[0]/.5)-.13
+                                                                       and path[-1][0]-row[0] > .3)]
     if seen < .5*(last-first):
         return dict(note="cannot be followed", seen=0)
     words = [f"{'moves or turns '+way if way else ''} {abs(v)*100:.0f}% of the width".strip() for v, way in
              ((total[0], "right" if total[0] > 0 else "left"), (total[1], "up" if total[1] > 0 else "down")) if abs(v) > .025]
     if abs(total[2]) > .025:
         words.append(f"moves {'in' if total[2] > 0 else 'out'} {abs(total[2])*100:.0f}%")
-    return dict(right=round(total[0], 3), up=round(total[1], 3), closer=round(total[2], 3), note=", ".join(words) or "holds still")
+    return dict(right=round(total[0], 3), up=round(total[1], 3), closer=round(total[2], 3), note=", ".join(words) or "holds still", path=path)
 
 
 def _look(clip, first, last):

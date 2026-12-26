@@ -14,7 +14,7 @@ import studio
 
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
-PRODUCTION = {"add_asset", "create_film", "read_project_file", "write_project_file", "start_render", "stop_render"}
+PRODUCTION = {"add_asset", "create_film", "read_project_file", "write_project_file", "try_frames", "start_render", "stop_render"}
 
 
 class Server(unittest.TestCase):

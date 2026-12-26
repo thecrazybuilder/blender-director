@@ -112,6 +112,7 @@ def validate(f):
     _project_paths(f,('mix','score'))
     if not shots or type(f['fps'])!=int or not 1<=f['fps']<=120:raise ValueError('Specify integer fps, 1–120, and at least one shot')
     if any(type(f[k])!=int or f[k]%2 or f[k]<16 for k in ('width','height')):raise ValueError('Even pixel dimensions required')
+    if f.get('engine') not in (None,'eevee','cycles'):raise ValueError('Set engine in film.json to "eevee" or "cycles", or leave it out')
     seen=set()
     for s in shots:
         _project_paths(s,('script','blend','audio'))
