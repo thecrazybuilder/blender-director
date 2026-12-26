@@ -117,7 +117,27 @@ class PeopleTest(unittest.TestCase):
         for name, (kind, pack_name, path, about) in people.catalog()["items"].items():
             self.assertIn(kind, people.KINDS, name)
             self.assertRegex(name, r"^[a-z0-9_]+$")
-            self.assertTrue(pack_name and "/" in path and len(about) > 3, name)
+            self.assertTrue((name.startswith("strand_") or pack_name and "/" in path) and len(about) > 3, name)
+
+    def test_haircuts(self):
+        for name in (*people.CUTS, *people.BEARDS):
+            self.assertIn("length", people._cut(name))
+        answer = self.make(hair="strand_bob=4a2620", cut={"length": "jaw", "fringe": .05, "mess": .7}, beard="strand_stubble")
+        self.assertIn("person", answer)
+        details = people.saved(self.film)[0]
+        self.assertEqual((details["hair"]["cut"]["length"], details["hair"]["cut"]["mess"], details["hair"]["color"]), ("jaw", .7, "4a2620"))
+        self.assertEqual(details["beard"]["color"], "4a2620")
+        self.assertEqual([p for p in details["parts"] if p["kind"] in ("hair", "beard")], [])
+        self.make(age=80, hair="strand_pixie")
+        self.assertEqual(people.saved(self.film)[0]["hair"]["color"], "8f8a86")
+        for more, says in ((dict(cut={"length": "knee"}), "one of brow"), (dict(cut={"length": 3}), "meters"), (dict(cut={"lenght": 1}), "has no lenght"),
+                           (dict(cut={"mess": 2}), "0 to 1 for mess"), (dict(cut={"comb": "sideways"}), "for comb")):
+            with self.assertRaisesRegex(ValueError, says):
+                self.make(hair="strand_bob", **more)
+        with self.assertRaisesRegex(ValueError, "strand_bob"):
+            self.make(hair="messy_bob", cut={"mess": .5})
+        with self.assertRaisesRegex(ValueError, "strand_bob"):
+            self.make(cut={"mess": .5})
 
     def test_saves_only_what_the_person_needs(self):
         answer = self.make(age=24, hair="messy_bob", hair_color="#4A2620", wear=["tank_top=8a8578", "slim_trousers", "leather_boots"], shape={"nose-hump": -.5, "eye-scale": .3})

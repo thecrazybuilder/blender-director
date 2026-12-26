@@ -34,6 +34,9 @@ for job in cfg['jobs']:
     if film.get('engine'):
         import looks
         looks.engine(scene,film['engine'])
+    elif any(ob.type=='CURVES' for ob in scene.objects):
+        import looks
+        if looks.engine_for_hair(scene):print('Rendering',shot['id'],'with Cycles, because Eevee is slow for hair without a graphics card.')
     if bpy.context.scene!=scene or not scene.camera:raise ValueError('Stage must leave the current scene active and set a camera.')
     if (scene.frame_start,scene.frame_end,r.fps,r.fps_base)!=(shot['start'],shot['start']+shot['frames']-1,film['fps'],1):raise ValueError('Stage changed shot timebase.')
     scene.frame_set(scene.frame_start)

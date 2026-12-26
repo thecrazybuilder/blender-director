@@ -42,11 +42,45 @@ UNITS = ("eye-left-closure eye-left-opened-up eye-left-slit eye-right-closure ey
          "mouth-elevation mouth-eversion mouth-open mouth-parling mouth-part-later mouth-protusion mouth-pursing mouth-retraction "
          "mouth-upward-retraction neck-platysma nose-compression nose-depression nose-left-dilatation nose-left-elevation "
          "nose-right-dilatation nose-right-elevation").split()
+# Haircuts that grow strand by strand. hair.py reads them, and cut= changes any of these choices.
+CUT = dict(length="chin", fringe=None, fringe_way="straight", comb="part", part=.35, side=1, tie=None, volume=.35, mess=.25, layers=.1, curl=0.,
+           locks=.6, sides=1., face=.3, strands=24000, thick=.00005)
+CUTS = {
+    "strand_bob": ("straight, to the chin, side parting", dict(mess=.12, locks=.5)),
+    "strand_choppy_bob": ("uneven bob to the jaw with a side fringe and messy tips", dict(length="chin", fringe="cheek", fringe_way="side", mess=.65, layers=.25, volume=.3, locks=.8)),
+    "strand_fringe_bob": ("to the neck, straight fringe to the brows", dict(length="neck", fringe="brow", part=0, mess=.15)),
+    "strand_pixie": ("short and soft, combed to the side", dict(length=.075, sides=.5, fringe=.085, fringe_way="side", mess=.5, volume=.35)),
+    "strand_shoulder": ("to the shoulders, light layers", dict(length="shoulders", mess=.3, layers=.25)),
+    "strand_long": ("long and straight, to the chest", dict(length="chest", mess=.2, layers=.2)),
+    "strand_waves": ("long loose waves", dict(length="chest", curl=.32, mess=.35, layers=.3, volume=.5, locks=.8)),
+    "strand_ponytail": ("tied at the back of the head", dict(length="shoulders", tie="middle", mess=.15, volume=.1, layers=0)),
+    "strand_high_ponytail": ("tied high", dict(length="neck", tie="high", mess=.15, volume=.1, layers=0)),
+    "strand_curls": ("full, springy curls to the jaw", dict(length="jaw", curl=.62, mess=.5, layers=.6, volume=.8, locks=.9)),
+    "strand_afro": ("round, tight curls", dict(length=.075, comb="up", curl=1., mess=.4, volume=.9, locks=.3, strands=16000)),
+    "strand_side_part": ("short sides, longer top combed to the side", dict(length=.085, sides=.22, part=.6, mess=.15, volume=.25, locks=.7)),
+    "strand_swept_back": ("short sides, top combed back", dict(length=.11, sides=.25, comb="back", mess=.2, volume=.4, locks=.7)),
+    "strand_messy_short": ("short and tousled", dict(length=.06, sides=.5, comb="forward", mess=.9, volume=.55, locks=.8)),
+    "strand_crop": ("very short", dict(length=.022, sides=.45, comb="forward", mess=.3, volume=.2, locks=.2)),
+    "strand_buzz": ("shaved to a few millimeters", dict(length=.006, sides=.8, comb="up", mess=.1, volume=0, locks=0, strands=30000)),
+}
+BEARD = {**CUT, "comb": "beard", "area": "full", "strands": 9000, "thick": .00006, "locks": .35, "volume": .12, "mess": .35, "sides": .45}
+BEARDS = {
+    "strand_stubble": ("a few days without shaving", dict(length=.0045, locks=0, mess=.2, sides=.9, strands=11000)),
+    "strand_short_beard": ("trimmed close", dict(length=.012, locks=.1)),
+    "strand_full_beard": ("full, a hand's width below the chin", dict(length=.045, sides=.3, volume=.25, locks=.5, strands=14000)),
+    "strand_long_beard": ("long and wild", dict(length=.16, sides=.2, volume=.35, mess=.7, locks=.7, curl=.2, strands=16000)),
+    "strand_goatee": ("around the mouth and chin", dict(length=.016, area="chin", strands=5000)),
+    "strand_moustache": ("upper lip only", dict(length=.014, area="lip", sides=1., strands=2200)),
+}
+LEVELS = ("brow", "eyes", "cheek", "ear", "jaw", "chin", "neck", "shoulders", "chest", "back", "waist")
 
 
 @cache
 def catalog():
-    return json.loads(Path(__file__).with_name("people.json").read_text(encoding="utf-8"))
+    parts = json.loads(Path(__file__).with_name("people.json").read_text(encoding="utf-8"))
+    parts["items"] = {**{k: ("hair", "", "", "real strands, "+about) for k, (about, _) in CUTS.items()},
+                      **{k: ("beard", "", "", "real strands, "+about) for k, (about, _) in BEARDS.items()}, **parts["items"]}
+    return parts
 
 
 def search(query="", kind=None, limit=20):
@@ -234,6 +268,33 @@ def _color(text):
     return text.lstrip("#").lower()
 
 
+def _cut(name, changes=None):
+    """A haircut from CUTS, or a beard, with a few choices changed."""
+    if name in BEARDS:
+        return {**BEARD, **BEARDS[name][1]}
+    changes = dict(changes or {})
+    if changes and name not in CUTS:
+        raise ValueError(f"cut changes hair made of strands. Choose hair from {', '.join(CUTS)}")
+    if name not in CUTS:
+        return None
+    if set(changes)-set(CUT):
+        raise ValueError(f"A cut has no {', '.join(sorted(set(changes)-set(CUT)))}. Use {', '.join(CUT)}")
+    cut = {**CUT, **CUTS[name][1], **changes}
+    options = {"comb": ("part", "back", "forward", "up"), "tie": (None, "low", "middle", "high"), "fringe_way": ("straight", "side"), "side": (1, -1)}
+    for key, allowed in options.items():
+        if cut[key] not in allowed:
+            raise ValueError(f"Use {', '.join(str(a) for a in allowed)} for {key}")
+    for key in ("length", "fringe"):
+        value = cut[key]
+        if isinstance(value, str) and value not in LEVELS or isinstance(value, (int, float)) and not .004 <= value <= .6 or value is None and key == "length":
+            raise ValueError(f"Use meters from .004 to .6 or one of {', '.join(LEVELS)} for {key}")
+    for key, low, high in (("part", 0, 1), ("volume", 0, 1), ("mess", 0, 1), ("layers", 0, 1), ("curl", 0, 1), ("locks", 0, 1), ("sides", 0, 1), ("face", 0, 1),
+                           ("strands", 500, 80000), ("thick", .00002, .0002)):
+        if not isinstance(cut[key], (int, float)) or not low <= cut[key] <= high:
+            raise ValueError(f"Use {low} to {high} for {key}")
+    return cut
+
+
 def _part(entry, *kinds):
     """'boots=5a4030' becomes a catalog item with a color."""
     key, _, color = entry.partition("=")
@@ -245,7 +306,7 @@ def _part(entry, *kinds):
 
 
 def make(film, name, *, gender="woman", age=30, looks="european", height=None, build=.5, muscle=.5, proportions=.6, skin=None, hair=None,
-         hair_color=None, eyes="brown", brows="natural_brows", lashes=None, beard=None, wear=(), shape=None, preview=True):
+         cut=None, hair_color=None, eyes="brown", brows="natural_brows", lashes=None, beard=None, wear=(), shape=None, preview=True):
     """Save a person in a film. The same call again only updates what changed.
 
     gender      woman, man, or a number from 0 (woman) to 1 (man)
@@ -253,6 +314,7 @@ def make(film, name, *, gender="woman", age=30, looks="european", height=None, b
     height      meters. An ordinary height for the age otherwise.
     build       0 thin, .5 average, 1 heavy
     muscle      0 weak, .5 average, 1 strong
+    cut         changes to a strand_ haircut, such as {"length": "jaw", "fringe": "brow", "mess": .6}. See CUT and CUTS.
     wear        clothes from search(), each with an optional color, such as "leather_boots=5a4030"
     shape       {name: amount} for details such as {"nose-scale-horiz": -.4}. Names come from search(kind="shape")."""
     film = Path(film).resolve()
@@ -278,8 +340,8 @@ def make(film, name, *, gender="woman", age=30, looks="european", height=None, b
     if eyes not in catalog()["eyes"]:
         raise ValueError(f"Choose eyes from {', '.join(catalog()['eyes'])}")
     main, who = max(looks, key=looks.get), "man" if sex >= .5 else "woman"
-    grown = min(1., .45+.55*((age-1)/16)**.8) if age < 17 else 1.
-    usual = (1.65+.13*sex)*grown
+    size = min(1., .45+.55*((age-1)/16)**.8) if age < 17 else 1.
+    usual = (1.65+.13*sex)*size
     if height and not .5*usual < height < 1.5*usual:
         raise ValueError(f"Use a height in meters. About {usual:.2f} is usual here.")
     tall = min(1., max(0., .5+((height or usual)/usual-1)/.30))
@@ -294,10 +356,25 @@ def make(film, name, *, gender="woman", age=30, looks="european", height=None, b
     parts.append(_part(skin or f"{'young' if age < 42 else 'middleage' if age < 62 else 'old'}_{main}_{who}", "skin"))
     parts.append(_part(brows, "brows"))
     parts.append(_part(lashes or ("natural_lashes" if who == "woman" else "fine_lashes"), "lashes"))
+    usual_color = "8f8a86" if age > 64 else {"european": "4a3224", "african": "14100e", "asian": "15110f"}[main]
+    grown = None
     if hair:
-        parts.append(_part(hair, "hair"))
+        part = _part(hair, "hair")
+        grown = _cut(part["id"], cut)
+        if grown:
+            grown = {"cut": grown, "color": part.get("color") or _color(hair_color or usual_color)}
+        else:
+            parts.append(part)
+    elif cut:
+        raise ValueError(f"Choose hair for the cut, one of {', '.join(CUTS)}")
+    whiskers = None
     if beard:
-        parts.append(_part(beard, "beard"))
+        part = _part(beard, "beard")
+        whiskers = _cut(part["id"])
+        if whiskers:
+            whiskers = {"cut": whiskers, "color": part.get("color") or (_color(hair_color) if hair_color else grown["color"] if grown else usual_color)}
+        else:
+            parts.append(part)
     if hair_color:
         for p in parts:
             if p["kind"] in ("hair", "beard", "brows"):
@@ -334,7 +411,7 @@ def make(film, name, *, gender="woman", age=30, looks="european", height=None, b
     missing = [str(t.relative_to(home)) for job in jobs.values() for t in job.values() if not t.exists()]
     if missing:
         raise ValueError(f"The server no longer has {', '.join(missing[:3])}. Choose another part.")
-    details = dict(name=name, gender=gender, age=age, looks=main, height=round(height or usual, 3), eyes=eyes, shapes=shapes, parts=parts,
+    details = dict(name=name, gender=gender, age=age, looks=main, height=round(height or usual, 3), eyes=eyes, shapes=shapes, parts=parts, **({"hair": grown} if grown else {}), **({"beard": whiskers} if whiskers else {}),
                    license="CC0", credit=CREDIT)
     (home / f"{name}.json").write_text(json.dumps(details, indent=1), encoding="utf-8")
     answer = dict(person=name, height_m=details["height"], wears=[p["id"] for p in parts if p["kind"] in CLOTHES],
@@ -404,6 +481,7 @@ def main():
     new.add_argument("--height", type=float, help="meters")
     for label, about, usual in (("build", "0 thin to 1 heavy", .5), ("muscle", "0 weak to 1 strong", .5), ("proportions", "0 to 1", .6)):
         new.add_argument("--"+label, type=float, default=usual, help=about)
+    new.add_argument("--cut", nargs="+", default=[], metavar="CHOICE=VALUE", help="change a strand_ haircut: "+", ".join(f"{k}={v}" for k, v in CUT.items()))
     for label in ("skin", "hair", "hair-color", "beard", "lashes"):
         new.add_argument("--"+label)
     new.add_argument("--eyes", default="brown")
@@ -417,6 +495,7 @@ def main():
             answer = search(args["query"], args["kind"], args["limit"])
         else:
             args["looks"], args["shape"] = _pairs(args["looks"]), _pairs(args["shape"])
+            args["cut"] = {k: float(v) if re.fullmatch(r"-?[\d.]+", v) else None if v == "none" else v for k, _, v in (e.partition("=") for e in args["cut"])}
             if re.fullmatch(r"[\d.]+", args["gender"]):
                 args["gender"] = float(args["gender"])
             args["preview"] = not args.pop("no_preview")

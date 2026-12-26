@@ -1,6 +1,7 @@
 """Blender 5.2 Eevee look presets. Import inside Blender. All colors are scene-linear."""
 from math import cos, radians, sin, isfinite
 import bpy
+import gpu
 from mathutils import Matrix, Vector
 
 STYLES = ('cinematic', 'cel', 'clay', 'ink', 'neon', 'realistic')
@@ -332,6 +333,21 @@ def works_in_cycles(scene):
     """The cel and ink looks draw with light that only Eevee can turn into color."""
     trees = [slot.material.node_tree for ob in scene.objects for slot in ob.material_slots if slot.material and slot.material.node_tree]
     return not any(node.bl_idname == 'ShaderNodeShaderToRGB' for tree in set(trees) for node in tree.nodes)
+
+def without_card():
+    """True on a computer that draws without a graphics card."""
+    try:
+        gpu.init()
+        return gpu.platform.device_type_get() == 'SOFTWARE'
+    except (SystemError, RuntimeError, AttributeError):
+        return False
+
+def engine_for_hair(scene, samples=32):
+    """Without a graphics card Eevee needs minutes for one picture with strands of hair. Cycles needs seconds."""
+    if scene.render.engine == 'BLENDER_EEVEE' and any(ob.type == 'CURVES' for ob in scene.objects) and works_in_cycles(scene) and without_card():
+        engine(scene,'cycles',samples)
+        return True
+    return False
 
 def engine(scene, name, samples=48):
     """Choose the renderer after the look: 'eevee', or 'cycles', which is often the faster one on a computer without a graphics card

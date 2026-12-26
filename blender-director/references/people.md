@@ -10,13 +10,17 @@ Search for hair and clothes, then make the person once per film. The first perso
 python3 "$D/people.py" search "short wavy" --kind hair
 python3 "$D/people.py" search --kind shoes
 python3 "$D/people.py" make work/film mira --gender woman --age 24 --build .4 --muscle .6 \
-  --hair layered_bob --hair-color 4a2620 --eyes green --wear tank_top=8a8578 slim_trousers=4b3a2c leather_boots
+  --hair strand_choppy_bob --hair-color 4a2620 --eyes green --wear tank_top=8a8578 slim_trousers=4b3a2c leather_boots
 ```
 
 It saves `assets/people/mira.jpg` with the whole body, a portrait and the main expressions. **Look at it before you animate.** Change the settings and make the person again until they fit the story.
 
 - `--age` 1 to 90, `--height` in meters, `--build` 0 thin to 1 heavy, `--muscle` 0 to 1. `--looks` takes `european`, `african`, `asian` or a mix such as `asian=.5 european=.5`.
-- Clothes and hair take a color as `name=rrggbb`. A dyed item keeps its folds and pattern. Everybody wears at least a top and something below, so forgotten clothes are added and reported.
+- Clothes and hair take a color as `name=rrggbb`. A dyed item keeps its folds. A loud print fades. Everybody wears at least a top and something below, so forgotten clothes are added and reported.
+- Choose hair and beards that begin with `strand_`. They are 10,000 to 30,000 real strands that catch light, end unevenly, swing late and settle. The other hair in the catalog is made of flat pieces and only holds up from a distance. Change a cut with `--cut`, for example `--cut length=jaw fringe=eyes fringe_way=side mess=.6`:
+  - `length` and `fringe` end at `brow`, `eyes`, `cheek`, `ear`, `jaw`, `chin`, `neck`, `shoulders`, `chest`, `back`, `waist`, or take meters such as `.06`. `fringe_way` is `straight` or `side`.
+  - `mess` makes tips uneven and lets single hairs stray. `locks` gathers strands. `volume` lifts, `layers` shortens the top, `curl` goes from waves (.3) to tight curls (1), `sides` shortens the sides of a short cut.
+  - `comb` is `part`, `back`, `forward` or `up`. `part` moves the parting out of the middle, `side=-1` puts it on the other side, `tie` makes a `low`, `middle` or `high` tail.
 - `--shape nose-hump=.6 chin-width=-.4` changes details from -1 to 1. List the names with `search nose --kind shape`. Three or four small changes make a face look like somebody. Avoid large ones.
 - For a person in a picture or a clip, note the age, build, hairstyle, clothes and colors, then pick the closest parts. Do not copy the face of a real person without their permission.
 
@@ -57,9 +61,9 @@ def build(scene, shot, film):
 
   The eyes jump first, then lids, brows and mouth follow, the head turns last, and the breath and parted lips show how strong it is. Two or three cues are enough for one shot. Keep most amounts between .2 and .7, because a strong feeling held back is easier to believe than a grimace.
 - `blink` closes the lids. `alive` already blinks, breathes and moves the eyes a little. Call it on every frame.
-- `mira.wears['tank_top']`, `mira.hair`, `mira.strands` (loose hairs) and `mira.body` are ordinary Blender objects, for example to add dust to a material.
+- `mira.wears['tank_top']`, `mira.hair` and `mira.body` are ordinary Blender objects, for example to add dust to a material.
 - `mira.scale`, `mira.details` and `mira.joints` give sizes and positions for sets and props.
 
-Hair and clothes follow the body but do not simulate wind. For close-ups, check the hands, the eyes and where clothes meet the skin in a still. Skin looks best with soft light from one side, a weaker fill and a rim light, as in the `realistic` and `cinematic` looks.
+Strands swing by themselves once every frame is posed and `finish` was called. For wind set `mira.wind = lambda t: (3+2*math.sin(2*t), 0, 0)` before `finish`, in meters per second squared. Clothes follow the body and do not simulate wind. For close-ups, check the hands, the eyes and where clothes meet the skin in a still. Skin looks best with soft light from one side, a weaker fill and a rim light, as in the `realistic` and `cinematic` looks.
 
 All parts are CC0 from the [MakeHuman community](https://static.makehumancommunity.org), free for any use. The file `NAME.json` keeps the choices, so the person can be made again.

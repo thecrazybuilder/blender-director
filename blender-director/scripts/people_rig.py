@@ -19,9 +19,11 @@ from mathutils.kdtree import KDTree
 from mathutils.bvhtree import BVHTree
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import autorig  # noqa: E402
+import looks  # noqa: E402
 import media  # noqa: E402
 import people  # noqa: E402
 import rigs  # noqa: E402
+import strands  # noqa: E402
 
 BODY = 13380                                            # The first points are the body. Helpers for clothes and joints follow.
 DIGITS = ("thumb", "index", "middle", "ring", "pinky")
@@ -131,6 +133,15 @@ def _tone(image):
     return (pixels[:, :3]**2.2).mean(0)
 
 
+def _loud(image):
+    """How strongly light and dark alternate on a cloth. Folds stay below .3 and printed patterns reach .5 and more."""
+    px = np.empty(len(image.pixels), np.float32)
+    image.pixels.foreach_get(px)
+    px = px.reshape(-1, 4)[::7]
+    light = np.log(np.maximum(px[px[:, 3] > .5][:, :3] @ np.array([.2126, .7152, .0722]), .01))
+    return float(light.std()) if len(light) else 0.
+
+
 def _grain(image):
     """How much more a picture changes across than along its height: above 1 strands run up and down, near 1 they curl, below 1 they lie flat."""
     wide, high = image.size
@@ -175,6 +186,12 @@ def _material(kind, note, color=None):
             link(output, gray.inputs[0])
             scale.operation, scale.inputs[1].default_value = "DIVIDE", usual
             link(gray.outputs[0], scale.inputs[0])
+            loud = _loud(cover.image) if kind in CLOTH else 0
+            if loud > .4:                               # A plain color was asked for, so a print fades into it.
+                calm = nodes.new("ShaderNodeMath")
+                calm.operation, calm.inputs[1].default_value = "POWER", .12/loud
+                link(scale.outputs[0], calm.inputs[0])
+                scale = calm
             limit = nodes.new("ShaderNodeClamp")
             limit.inputs["Max"].default_value = 2.6
             link(scale.outputs[0], limit.inputs["Value"])
@@ -201,13 +218,13 @@ def _material(kind, note, color=None):
         if curly:                                       # Curls scatter light. A shine would show the pieces the hair is made of.
             shader.inputs["Roughness"].default_value, shader.inputs["Specular IOR Level"].default_value = 1., .04
         elif cover and kind in ("hair", "beard"):       # The shine breaks up along the strands.
-            gray, strands = nodes.new("ShaderNodeRGBToBW"), nodes.new("ShaderNodeBump")
-            strands.inputs["Strength"].default_value, strands.inputs["Distance"].default_value = .5, .001
+            gray, lines = nodes.new("ShaderNodeRGBToBW"), nodes.new("ShaderNodeBump")
+            lines.inputs["Strength"].default_value, lines.inputs["Distance"].default_value = .5, .001
             link(cover.outputs["Color"], gray.inputs[0])
-            link(gray.outputs[0], strands.inputs["Height"])
+            link(gray.outputs[0], lines.inputs["Height"])
             if bumps:
-                link(normal.outputs[0], strands.inputs["Normal"])
-            link(strands.outputs[0], shader.inputs["Normal"])
+                link(normal.outputs[0], lines.inputs["Normal"])
+            link(lines.outputs[0], shader.inputs["Normal"])
     if kind == "skin":                                  # Light enters real skin and leaves nearby. Pores break up the shine.
         shader.inputs["Subsurface Weight"].default_value = .15
         shader.inputs["Subsurface Radius"].default_value = (1, .35, .2)
@@ -275,6 +292,8 @@ class Person(rigs.Rig):
             autorig.add_fingers(plan, arm, [[joint(f"{side[1].lower()}-finger-{k}-{i}") for i in (1, 2, 3, 4)] for k in range(1, 6)])
         order = names+[n for n in plan if n not in names]
         fingers = self.shares
+        self.hair = self.strands = self.wind = None
+        self.swings = {}
         super().__init__(name, scene, plan)
         self.shares = np.zeros((len(body), len(order)))
         self.shares[:, :len(names)] = fingers
@@ -294,10 +313,12 @@ class Person(rigs.Rig):
         skin = next(p for p in details["parts"] if p["kind"] == "skin")
         self.body = self._mesh("Body", world[used], uv, [[(number[a], b) for a, b in f] for f in shown],
                                _material("skin", next((home/"parts"/skin["id"]).glob("*.mhmat"), None)))
-        self.wears, self.hair, self.strands = {}, None, None
-        tones = [_linear(p["color"]) if "color" in p else _tone(image) for p, fit in fits if p["kind"] in ("hair", "beard")
+        self.wears = {}
+        grown = details.get("hair")
+        tones = [_linear(grown["color"])] if grown else []
+        tones += [_linear(p["color"]) if "color" in p else _tone(image) for p, fit in fits if p["kind"] in ("hair", "beard")
                  for image in [bpy.data.images.load(str(fit.picture()), check_existing=True)]]
-        hair = next((_linear(p["color"]) for p, _ in fits if p["kind"] == "hair" and "color" in p), None)
+        hair = tones[0] if grown else next((_linear(p["color"]) for p, _ in fits if p["kind"] == "hair" and "color" in p), None)
         self.weigh(self.body, self.shares[used])
         moving, skirts = [(self.body, lambda moves: moves[used])], []
         for (part, fit), at, (own_uv, own_faces) in zip(fits, placed, meshes):
@@ -329,6 +350,12 @@ class Person(rigs.Rig):
             elif part["kind"] == "hair":
                 self.hair = ob
                 self._loose(ob, w, tones[0] if tones else np.array([.03, .018, .01]), size, _grain(bpy.data.images.load(str(fit.picture()), check_existing=True)))
+        skin = [[a for a, _ in faces[k]] for k in groups["body"]]
+        cloth = [(at, rigs.triangles([[a for a, _ in f] for f in own])) for (part, _), at, (_, own) in zip(fits, placed, meshes) if part["kind"] in CLOTH]
+        if grown:
+            self._strands(grown, strands.Head(world, skin, joint, size, cloth), used, tones[0])
+        if details.get("beard"):
+            strands.build(scene, self.rig, strands.Head(world, skin, joint, size, cloth), details["beard"]["cut"], _linear(details["beard"]["color"]), name="Beard")
         if skirts:
             self._push(skirts, world, [faces[k] for k in groups["body"]], order, size)
         self._face(home, moving, body.shape)
@@ -338,6 +365,38 @@ class Person(rigs.Rig):
             first = next((i for i, m in enumerate(ob.modifiers) if m.type == "SHRINKWRAP"), None)
             if first is not None:                       # Finer cloth wraps around a thigh better.
                 ob.modifiers.move(len(ob.modifiers)-1, first)
+
+    def _strands(self, grown, head, used, color):
+        """Real hair that grows from the scalp. The skin below it is a little darker, as between real strands."""
+        self.strands = self.hair = strands.build(self.scene, self.rig, head, grown["cut"], color)
+        cut = grown["cut"]["length"]
+        self.long = cut if not isinstance(cut, str) else head.eye[2]-head.level(cut)
+        cover = np.clip((head.above[used]+4)/16, 0, 1)*(.55 if self.long < .012 else .85)
+        layer = self.body.data.color_attributes.new("Scalp", "FLOAT_COLOR", "POINT")
+        layer.data.foreach_set("color", np.column_stack([cover]*3+[np.ones(len(cover))]).astype(np.float32).ravel())
+        tree = self.body.data.materials[0].node_tree
+        shader = next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
+        mask, mix = tree.nodes.new("ShaderNodeAttribute"), tree.nodes.new("ShaderNodeMix")
+        mask.attribute_name, mix.data_type = "Scalp", "RGBA"
+        first, second = [i for i in mix.inputs if i.type == "RGBA"]
+        second.default_value = (*[float(c)*.7 for c in color], 1)
+        tree.links.new(shader.inputs["Base Color"].links[0].from_socket, first)
+        tree.links.new(mask.outputs["Fac"], next(i for i in mix.inputs if i.enabled and i.type == "VALUE"))
+        tree.links.new(next(o for o in mix.outputs if o.enabled), shader.inputs["Base Color"])
+
+    def _apply(self, frame, tr, only=None):
+        super()._apply(frame, tr, only)
+        if frame is not None and self.strands and "swing_input" in self.strands:
+            place, turn = tr["head"]
+            self.swings[frame] = turn, place+turn @ V((0, 0, .10*self.details["height"]/1.7))
+
+    def finish(self):
+        if self.strands and self.swings:
+            frames = sorted(self.swings)
+            runs = np.split(frames, np.flatnonzero(np.diff(frames) > 1)+1)
+            for run in runs:
+                strands.swing(self.strands, run.tolist(), *([self.swings[f][k] for f in run.tolist()] for k in (0, 1)), self.scene.render.fps, self.long, self.wind)
+        return super().finish()
 
     def _loose(self, hair, weights, color, size, grain, seed=4):
         """Single strands that lie over the hair and stray from it, so that it catches light and its outline is not a hard edge."""
@@ -863,15 +922,27 @@ def draw(film, name, out):
     scene = bpy.context.scene
     who = Person(scene, name, Path(film)/people.FOLDER)
     size, eyes = who.details["height"], (who.joints["eye.L"][1]+who.joints["eye.R"][1])/2
-    parts = [who.body, *(ob for ob in scene.objects if ob.type == "MESH" and ob is not who.body)]
+    parts = [who.body, *(ob for ob in scene.objects if ob.type in ("MESH", "CURVES") and ob is not who.body)]
     for ob in (who.body, *who.wears.values()):
         ob.modifiers["Smooth"].levels = 1
+
+    def keep(data, at, scale, turn):
+        still = bpy.data.objects.new("Copy", data)
+        still.matrix_world = Matrix.Translation(at) @ Matrix.Rotation(radians(turn), 4, "Z") @ Matrix.Scale(scale, 4)
+        scene.collection.objects.link(still)
 
     def copy(at, scale, turn=0., above=None):
         """A still copy, so that one render shows every pose."""
         bpy.context.view_layer.update()
         graph = bpy.context.evaluated_depsgraph_get()
         for ob in parts:
+            if ob.type == "CURVES":
+                data, now = ob.data.copy(), ob.evaluated_get(graph).data
+                spots = np.empty(3*len(now.points), np.float32)
+                now.position_data.foreach_get("vector", spots)
+                data.position_data.foreach_set("vector", spots)
+                keep(data, at, scale, turn)
+                continue
             data = bpy.data.meshes.new_from_object(ob.evaluated_get(graph), depsgraph=graph)
             if above is not None:
                 mesh = bmesh.new()
@@ -879,9 +950,7 @@ def draw(film, name, out):
                 bmesh.ops.bisect_plane(mesh, geom=[*mesh.verts, *mesh.edges, *mesh.faces], plane_co=(0, 0, above), plane_no=(0, 0, 1), clear_inner=True)
                 mesh.to_mesh(data)
                 mesh.free()
-            still = bpy.data.objects.new("Copy", data)
-            still.matrix_world = Matrix.Translation(at) @ Matrix.Rotation(radians(turn), 4, "Z") @ Matrix.Scale(scale, 4)
-            scene.collection.objects.link(still)
+            keep(data, at, scale, turn)
 
     # The bodies stand in the upper half, 1 high. The heads fill the lower half.
     wide, moods = 3.4, [{m: 1.} for m in MOODS]
@@ -917,6 +986,7 @@ def draw(film, name, out):
     render.resolution_x, render.resolution_y, render.resolution_percentage = 1600, round(1600*high/wide), 100
     render.image_settings.file_format, render.filepath = "JPEG", str(out)
     scene.view_settings.view_transform = "AgX"
+    looks.engine_for_hair(scene, 8)
     bpy.ops.render.render(write_still=True)
 
 

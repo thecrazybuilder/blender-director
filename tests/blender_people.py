@@ -333,10 +333,68 @@ def feelings():
         raise AssertionError("Cues out of order should be refused")
 
 
+def strands_of_hair():
+    """Real strands end where the cut says, stay outside the head, follow it exactly, fall forward when it bows and swing on after a stop."""
+    people.make(FILM, "nora", preview=False, age=22, hair="strand_bob", hair_color="5a2418", wear=["tank_top", "slim_trousers"])
+    people.make(FILM, "bert", preview=False, gender="man", hair="strand_crop", beard="strand_short_beard")
+    who = people.person(fresh(), "nora", FILM)
+    body, _ = seen(who.body)
+
+    def spots(ob):
+        data = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        flat = np.empty(3*len(data.points), np.float32)
+        data.position_data.foreach_get("vector", flat)
+        return flat.reshape(len(data.curves), -1, 3)
+    who.pose(1)
+    bpy.context.view_layer.update()
+    hair, eye = spots(who.hair), who.joints["eye.L"][1]
+    assert len(hair) > 20000
+    chin = eye.z-.105*who.details["height"]/1.65
+    ends = hair[:, -1, 2]
+    assert abs(np.quantile(ends, .1)-chin) < .02 and ends.min() > chin-.06, (np.quantile(ends, (.0, .1, .5)), chin)
+    faces = [f for f in seen(who.body)[1]]
+    tree = BVHTree.FromPolygons(body.tolist(), faces)
+    deep = [(V(p)-hit[0]).dot(hit[1]) for p in hair[::40, 1:].reshape(-1, 3) for hit in [tree.find_nearest(V(p))]]
+    assert np.mean(np.array(deep) < -.001) < .01, np.mean(np.array(deep) < -.001)
+    in_face = (np.abs(hair[:, :, 0]) < .03) & (hair[:, :, 1] < eye.y) & (hair[:, :, 2] < eye.z)
+    assert in_face.any(1).mean() < .003, "Hair without a fringe leaves the face free"
+    # A turned head takes its hair along. A bowed head lets it fall.
+    for f in range(1, 31):
+        who.pose(f, turn={"head": (0, 0, 60*min(1, f/6))})
+    for f in range(31, 61):
+        who.pose(f, turn={"head": (50*min(1, (f-30)/8), 0, 60)})
+    who.finish()
+
+    def local(f):
+        """Hair seen from the head."""
+        bpy.context.scene.frame_set(f)
+        bone = who.rig.pose.bones["head"]
+        undo = np.array(bone.bone.matrix_local @ bone.matrix.inverted())
+        return spots(who.hair) @ undo[:3, :3].T+undo[:3, 3]
+    rest, late, calm, still, bowed = (local(f) for f in (1, 3, 27, 30, 60))
+    top = rest[:, :, 2] > eye.z+.05
+    assert np.abs(rest-still)[top].max() < 1e-3 and np.abs(rest-bowed)[top].max() < 1e-3
+    tips = lambda a, b: np.median(np.linalg.norm((a-b)[:, -1], axis=1))
+    assert tips(late, still) > .006 and tips(calm, still) < .001, (tips(late, still), tips(calm, still))
+    side = np.abs(rest[:, -1, 0]) > np.quantile(np.abs(rest[:, -1, 0]), .8)
+    assert (bowed-rest)[side, -1, 1].mean() < -.02, "Hair at the sides falls forward"
+    points, faces = seen(who.body)                      # Still at the bowed frame.
+    tree = BVHTree.FromPolygons(points.tolist(), faces)
+    deep = np.array([(V(p)-hit[0]).dot(hit[1]) for p in spots(who.hair)[::60, 1:].reshape(-1, 3) for hit in [tree.find_nearest(V(p))]])
+    print(f"{(deep < -.004).mean():.1%} of the hair sinks into a bowed neck")
+    assert (deep < -.004).mean() < .06
+    man = people.person(fresh(), "bert", FILM)
+    beard = spots(bpy.data.objects["Beard"])[:, 0]
+    mouth = man.joints["eye.L"][1].z-.068*man.details["height"]/1.7
+    assert (beard[:, 2] < mouth+.068*man.details["height"]/1.7).all() and beard[:, 2].min() < mouth-.03
+    lips = (np.abs(beard[:, 0]) < .015) & (np.abs(beard[:, 2]-mouth) < .005)
+    assert lips.mean() < .01, lips.mean()
+
+
 for person, wanted in CAST.items():
     people.make(FILM, person, preview=False, **wanted)
 only = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
-for check in (stands_and_stays_dressed, nothing_shows_at_the_waist, arms_stay_outside, rests_on_things, eyes_and_mouth, alive_and_speaking, feelings):
+for check in (stands_and_stays_dressed, nothing_shows_at_the_waist, arms_stay_outside, rests_on_things, eyes_and_mouth, alive_and_speaking, feelings, strands_of_hair):
     if not only or check.__name__ in only:
         check()
         print(check.__name__, "ok")
