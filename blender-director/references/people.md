@@ -1,6 +1,6 @@
 # Realistic people
 
-`people` makes believable people with real faces, hair and clothes, and rigs them. Describe who you need, look at the picture it draws, then pose them in the stage. Use it for realistic and semi-realistic films. For a clay or cartoon look the [built-in actor](actors.md) often fits better, and for a character the user already has use [autorig](rigging.md#bring-in-a-finished-person).
+`people` makes believable people with real faces, hair and clothes, and rigs them. Describe who you need, look at the picture it draws, then pose them in the stage. Use it for realistic films, and with `--cartoon 1` for people from an animated film. For a clay look the [built-in actor](actors.md) often fits better, and for a character the user already has use [autorig](rigging.md#bring-in-a-finished-person).
 
 ## Make a person
 
@@ -16,6 +16,7 @@ python3 "$D/people.py" make work/film mira --gender woman --age 24 --build .4 --
 It saves `assets/people/mira.jpg` with the whole body, a portrait and the main expressions. **Look at it before you animate.** Change the settings and make the person again until they fit the story.
 
 - `--age` 1 to 90, `--height` in meters, `--build` 0 thin to 1 heavy, `--muscle` 0 to 1. `--looks` takes `european`, `african`, `asian` or a mix such as `asian=.5 european=.5`.
+- `--cartoon 1` turns the same person into one from an animated film: a large round head, big eyes with a light in them, a small nose, thin limbs, clear hands and painted skin. Clothes, hair, expressions and movement work the same way, and the body acts a little more. `.5` is halfway. Bold hair colors, one plain color for each piece of clothing and a haircut with a clear outline suit it best. Make everybody in a film with the same value.
 - Clothes and hair take a color as `name=rrggbb`. A dyed item keeps its folds. A loud print fades. Everybody wears at least a top and something below, so forgotten clothes are added and reported.
 - Choose hair and beards that begin with `strand_`. `none` is a bald head. They are 10,000 to 30,000 real strands that catch light, end unevenly, swing late and settle. The other hair in the catalog is made of flat pieces and only holds up from a distance. Change a cut with `--cut`, for example `--cut length=jaw fringe=eyes fringe_way=side mess=.6`:
   - `length` and `fringe` end at `brow`, `eyes`, `cheek`, `ear`, `jaw`, `chin`, `neck`, `shoulders`, `chest`, `back`, `waist`, or take meters such as `.06`. `fringe_way` is `straight` or `side`.

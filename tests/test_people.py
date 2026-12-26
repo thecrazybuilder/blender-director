@@ -181,9 +181,24 @@ class PeopleTest(unittest.TestCase):
         self.assertEqual(shapes, {"macrodetails/caucasian-female-young": 1., "macrodetails/universal-female-young-averagemuscle-averageweight": 1.})
         self.assertGreater(self.make(age=30, height=1.9)["height_m"], 1.89)
 
+    def test_cartoon(self):
+        read = lambda: json.loads((self.film/"assets/people/mira.json").read_text())
+        self.make()
+        self.assertNotIn("cartoon", read())
+        self.make(cartoon=1)
+        self.assertEqual(read()["cartoon"], 1)
+
+    def test_out_of_memory_is_said_plainly(self):
+        self.make()
+        noise = "EGL Error (0x3009): EGL_BAD_MATCH: Arguments are inconsistent"
+        for code, says in ((-9, "memory ran out"), (1, "Error: no such hair")):
+            with mock.patch.object(people.subprocess, "run", return_value=mock.Mock(returncode=code, stdout="Error: no such hair\n", stderr=noise)):
+                with self.assertRaisesRegex(ValueError, says):
+                    people.picture(self.film, "mira")
+
     def test_helpful_refusals(self):
         for more, says in ((dict(hair="long_hair"), "long_"), (dict(wear=["bob"]), "called bob"), (dict(wear=["fedora", "fedora"]), "once"),
-                           (dict(age=0), "age"), (dict(looks="martian"), "Mix looks"), (dict(looks="asian=x"), "name=number"), (dict(build=2), "build"),
+                           (dict(age=0), "age"), (dict(looks="martian"), "Mix looks"), (dict(looks="asian=x"), "name=number"), (dict(build=2), "build"), (dict(cartoon=2), "cartoon"),
                            (dict(hair_color="red"), "hex"), (dict(eyes="pink"), "Choose eyes"), (dict(shape={"nose": 1}), "Close: "),
                            (dict(shape={"nose-hump": 3}), "-1 to 1"), (dict(shape={"nose-hump": "big"}), "-1 to 1"), (dict(height=17), "meters")):
             with self.assertRaisesRegex(ValueError, says):

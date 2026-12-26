@@ -121,7 +121,12 @@ class Faced(rigs.Rig):
 
     def _show(self, frame, amounts, eyes):
         """Set the sliders of the face."""
-        self.used |= {u for u, v in amounts.items() if v > 1e-4}
+        fresh = {u for u, v in amounts.items() if v > 1e-4}-self.used
+        before = max((f for f in self.posed if f is not None and frame is not None and f < frame), default=None)
+        for unit in fresh if before is not None else ():    # A slider that starts later was at rest until now.
+            self.sliders[unit].value = 0
+            self.sliders[unit].keyframe_insert("value", frame=before)
+        self.used |= fresh
         for unit in sorted(self.used):
             self.sliders[unit].value = min(1.5, amounts.get(unit, 0.))
             if frame is not None:
@@ -337,20 +342,41 @@ def _eye_paint(iris, white, pupil, wide):
     tone = mix(step(hole, 1.08, .92), tone, (.002, .002, .003, 1))
     rim = mix(step(far, .72, 1.), _color(white), _color(np.array(white)*(.62, .50, .48)))
     front = math("MULTIPLY", step(far, 1.04*wide, .98*wide), math("LESS_THAN", y, 0.))
-    # A small window mirrored at the upper left of every eye, wherever the camera goes. Without that light an eye looks dead.
-    geometry, bounce, view, spot = new("ShaderNodeNewGeometry"), new("ShaderNodeVectorMath"), new("ShaderNodeVectorTransform"), new("ShaderNodeVectorMath")
-    bounce.operation, spot.operation = "REFLECT", "DOT_PRODUCT"
+    link(mix(front, rim, tone), tree.nodes["Principled BSDF"].inputs["Base Color"])
+    return glint(mat)
+
+
+def glint(mat, size=1.):
+    """A small window mirrored at the upper left of every eye, wherever the camera goes. Without that light an eye looks dead."""
+    tree = mat.node_tree
+    link, shader = tree.links.new, next(n for n in tree.nodes if n.type == "BSDF_PRINCIPLED")
+    geometry, bounce, view, spot, edge, mix, glow = (tree.nodes.new("ShaderNode"+n) for n in ("NewGeometry", "VectorMath", "VectorTransform", "VectorMath", "MapRange", "Mix", "Math"))
+    bounce.operation, spot.operation, glow.operation = "REFLECT", "DOT_PRODUCT", "MULTIPLY"
     link(geometry.outputs["Incoming"], bounce.inputs[0])
     link(geometry.outputs["Normal"], bounce.inputs[1])
     view.vector_type, view.convert_from, view.convert_to = "VECTOR", "WORLD", "CAMERA"
     link(bounce.outputs[0], view.inputs[0])
     link(view.outputs[0], spot.inputs[0])
     spot.inputs[1].default_value = V((.52, -.60, .60)).normalized()     # The mirrored ray points back into the eye, so this is the other way around.
-    glint = step(spot.outputs["Value"], .935, .955)
-    shader = tree.nodes["Principled BSDF"]
-    link(mix(glint, mix(front, rim, tone), (.95, .96, 1., 1)), shader.inputs["Base Color"])
-    shader.inputs["Emission Color"].default_value = .9, .95, 1., 1
-    link(math("MULTIPLY", glint, .35), shader.inputs["Emission Strength"])
+    edge.interpolation_type = "SMOOTHSTEP"
+    edge.inputs["From Min"].default_value, edge.inputs["From Max"].default_value = 1-.065*size, 1-.045*size
+    link(spot.outputs["Value"], edge.inputs["Value"])
+    mix.data_type, color = "RGBA", shader.inputs["Base Color"]
+    first, second = [i for i in mix.inputs if i.type == "RGBA"]
+    first.default_value, second.default_value = color.default_value, (.95, .96, 1., 1)
+    if color.links:
+        link(color.links[0].from_socket, first)
+    link(edge.outputs[0], next(i for i in mix.inputs if i.enabled and i.type == "VALUE"))
+    link(next(o for o in mix.outputs if o.enabled), color)
+    if shader.inputs["Alpha"].links:                    # It also shows on a clear cornea.
+        both = tree.nodes.new("ShaderNodeMath")
+        both.operation = "MAXIMUM"
+        link(shader.inputs["Alpha"].links[0].from_socket, both.inputs[0])
+        link(edge.outputs[0], both.inputs[1])
+        link(both.outputs[0], shader.inputs["Alpha"])
+    shader.inputs["Emission Color"].default_value, glow.inputs[1].default_value = (.9, .95, 1., 1), .35
+    link(edge.outputs[0], glow.inputs[0])
+    link(glow.outputs[0], shader.inputs["Emission Strength"])
     return mat
 
 

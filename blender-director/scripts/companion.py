@@ -83,11 +83,12 @@ tool('compare_with_clip','Compare a rendered draft with the clip it should resem
 if PRODUCE:
     tool('add_move','Save a recorded movement from find_moves in a film. Returns the line of stage code that plays it and a picture of its poses with their times in seconds, so you can choose the part you need. Any person from make_person, autorig or rigs can perform it. Read the moves guide.',
         {'film':film_arg,'id':{'type':'string','pattern':'^[0-9]{2,3}_[0-9]{2}$','description':'From find_moves, such as 16_35'}},['film','id'],external=True,readOnlyHint=False,idempotentHint=True)
-    tool('make_person','Create a realistic person with a face, hair and clothes, and save them in a film. Returns the line of stage code that uses them and a picture. Everything is CC0. Look up hair and clothes with find_people_parts first. Read the people guide for posing and expressions.',
+    tool('make_person','Create a person with a face, hair and clothes, realistic or in the style of an animated film (cartoon=1), and save them in a film. Returns the line of stage code that uses them and a picture. Everything is CC0. Look up hair and clothes with find_people_parts first. Read the people guide for posing and expressions.',
         {'film':film_arg,'name':{'type':'string','description':'Small letters, such as mira','maxLength':40},'gender':{'type':'string','enum':['woman','man'],'default':'woman'},
          'age':{'type':'number','minimum':1,'maximum':90,'default':30},'looks':{'type':'string','description':"european, african, asian, or a mix such as 'asian=.5 european=.5'",'default':'european'},
          'height':{'type':'number','description':'Meters. Usual for the age by default'},'build':{'type':'number','description':'0 thin to 1 heavy','default':.5},
-         'muscle':{'type':'number','description':'0 weak to 1 strong','default':.5},'skin':text,'hair':{'type':'string','description':'Prefer the strand_ haircuts, which are real strands, such as strand_bob'},
+         'muscle':{'type':'number','description':'0 weak to 1 strong','default':.5},
+         'cartoon':{'type':'number','description':'0 a real person to 1 someone from an animated film, with a large head, big eyes and painted skin','default':0},'skin':text,'hair':{'type':'string','description':'Prefer the strand_ haircuts, which are real strands, such as strand_bob'},
          'cut':{'type':'object','description':'Changes to a strand_ haircut: length and fringe in meters or as brow, eyes, cheek, ear, jaw, chin, neck, shoulders, chest, back, waist. fringe_way straight or side. comb part, back, forward or up. tie low, middle or high. part, volume, mess, layers, curl, locks, sides and face from 0 to 1'},
          'hair_color':{'type':'string','description':'Six hex digits, such as 4a2620'},
          'eyes':{'type':'string','enum':people.catalog()['eyes'],'default':'brown'},'brows':{'type':'string','default':'natural_brows'},'beard':text,

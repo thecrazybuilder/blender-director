@@ -310,7 +310,7 @@ def _part(entry, *kinds):
 
 
 def make(film, name, *, gender="woman", age=30, looks="european", height=None, build=.5, muscle=.5, proportions=.6, skin=None, hair=None,
-         cut=None, hair_color=None, eyes="brown", brows="natural_brows", lashes=None, beard=None, wear=(), shape=None, preview=True):
+         cut=None, hair_color=None, eyes="brown", brows="natural_brows", lashes=None, beard=None, wear=(), shape=None, cartoon=0., preview=True):
     """Save a person in a film. The same call again only updates what changed.
 
     gender      woman, man, or a number from 0 (woman) to 1 (man)
@@ -320,6 +320,7 @@ def make(film, name, *, gender="woman", age=30, looks="european", height=None, b
     muscle      0 weak, .5 average, 1 strong
     cut         changes to a strand_ haircut, such as {"length": "jaw", "fringe": "brow", "mess": .6}. See CUT and CUTS.
     wear        clothes from search(), each with an optional color, such as "leather_boots=5a4030"
+    cartoon     0 for a real person, 1 for one from an animated film: a large head, big round eyes, a small nose, thin limbs and painted skin
     shape       {name: amount} for details such as {"nose-scale-horiz": -.4}. Names come from search(kind="shape")."""
     film = Path(film).resolve()
     home = film / FOLDER
@@ -338,7 +339,7 @@ def make(film, name, *, gender="woman", age=30, looks="european", height=None, b
     looks = {k: v/sum(looks.values()) for k, v in looks.items() if v}
     if not 1 <= age <= 90:
         raise ValueError("Use an age from 1 to 90")
-    for label, value in (("build", build), ("muscle", muscle), ("proportions", proportions)):
+    for label, value in (("build", build), ("muscle", muscle), ("proportions", proportions), ("cartoon", cartoon)):
         if not 0 <= value <= 1:
             raise ValueError(f"Use 0 to 1 for {label}")
     if eyes not in catalog()["eyes"]:
@@ -418,7 +419,7 @@ def make(film, name, *, gender="woman", age=30, looks="european", height=None, b
     missing = [str(t.relative_to(home)) for job in jobs.values() for t in job.values() if not t.exists()]
     if missing:
         raise ValueError(f"The server no longer has {', '.join(missing[:3])}. Choose another part.")
-    details = dict(name=name, gender=gender, age=age, looks=main, height=round(height or usual, 3), eyes=eyes, shapes=shapes, parts=parts, **({"hair": grown} if grown else {}), **({"beard": whiskers} if whiskers else {}),
+    details = dict(name=name, gender=gender, age=age, looks=main, height=round(height or usual, 3), eyes=eyes, shapes=shapes, parts=parts, **({"hair": grown} if grown else {}), **({"beard": whiskers} if whiskers else {}), **({"cartoon": cartoon} if cartoon else {}),
                    license="CC0", credit=CREDIT)
     (home / f"{name}.json").write_text(json.dumps(details, indent=1), encoding="utf-8")
     answer = dict(person=name, height_m=details["height"], wears=[p["id"] for p in parts if p["kind"] in CLOTHES],
@@ -441,8 +442,9 @@ def picture(film, name):
                           str(Path(__file__).with_name("people_rig.py")), "--", str(film), name, str(out)],
                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     if run.returncode or not out.is_file():
-        lines = [line for line in (run.stdout+run.stderr).splitlines() if "Error" in line]
-        raise ValueError(f"Blender could not draw {name}. {lines[-1] if lines else ''}")
+        lines = [line for line in (run.stdout+run.stderr).splitlines() if "Error" in line and "EGL" not in line]    # Harmless without a screen.
+        why = "The system stopped it, most likely because memory ran out. Close other programs or renders and try again" if run.returncode in (-9, 137) else lines[-1] if lines else ""
+        raise ValueError(f"Blender could not draw {name}. {why}")
     return out
 
 
@@ -488,7 +490,7 @@ def main():
     new.add_argument("--age", type=float, default=30)
     new.add_argument("--looks", nargs="+", default=["european"], help="european, african, asian, or a mix such as asian=.5 european=.5")
     new.add_argument("--height", type=float, help="meters")
-    for label, about, usual in (("build", "0 thin to 1 heavy", .5), ("muscle", "0 weak to 1 strong", .5), ("proportions", "0 to 1", .6)):
+    for label, about, usual in (("build", "0 thin to 1 heavy", .5), ("muscle", "0 weak to 1 strong", .5), ("proportions", "0 to 1", .6), ("cartoon", "0 for a real person to 1 for one from an animated film", 0.)):
         new.add_argument("--"+label, type=float, default=usual, help=about)
     new.add_argument("--cut", nargs="+", default=[], metavar="CHOICE=VALUE", help="change a strand_ haircut: "+", ".join(f"{k}={v}" for k, v in CUT.items()))
     for label in ("skin", "hair", "hair-color", "beard", "lashes"):

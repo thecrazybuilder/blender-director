@@ -2,6 +2,7 @@
 
 The first run downloads about 60 MB of real parts and keeps them in the system's temporary folder.
 """
+import json
 import struct
 import sys
 import tempfile
@@ -276,6 +277,39 @@ def eyes_and_mouth():
         raise AssertionError("A missing person was accepted")
 
 
+def cartoon():
+    """The same person as in an animated film: everything still fits, and a face that starts later leaves the frames before it alone."""
+    note = FILM/"assets/people/mira.json"
+    drawn = json.loads(note.read_text())
+    real = people.person(fresh(), "mira", FILM, cloth=False)
+    tall = lambda who: (who.joints["head"][2]-who.joints["head"][1]).length
+    wide = lambda who: np.ptp(seen(next(ob for ob in bpy.data.objects if ob.name.startswith("Eyeballs")))[0][:, 2])
+    was, eyes = tall(real), wide(real)
+    (FILM/"assets/people/mira_drawn.json").write_text(json.dumps({**drawn, "name": "mira_drawn", "cartoon": 1.}))
+    who = people.person(fresh(), "mira_drawn", FILM, cloth=False)
+    assert tall(who) > 1.25*was and wide(who) > 1.6*eyes, (tall(who)/was, wide(who)/eyes)
+    skin, _ = seen(who.body)
+    assert abs(skin[:, 2].max()-who.details["height"]) < .06, skin[:, 2].max()        # Skin below clothes is left out.
+    teeth = bpy.data.objects["Teeth"]
+    for k, mood in enumerate(({}, {}, {"happy": 1.}, {"angry": 1.}), 1):
+        who.pose(k, look=(0, -3, 1.5), face=mood)
+    who.finish(0)
+    for k in (1, 4):                                    # Teeth stay behind closed lips.
+        bpy.context.scene.frame_set(k)
+        skin, polys = seen(who.body)
+        front = BVHTree.FromPolygons(skin.tolist(), polys)
+        spots = seen(teeth)[0]
+        spots = spots[spots[:, 1] < np.percentile(spots[:, 1], 30)][::9]
+        free = sum(front.ray_cast(V(p)+V((0, -.0005, 0)), V((0, -1, 0)))[0] is None for p in spots)
+        assert free < .03*len(spots), (k, free, len(spots))
+    slider = who.body.data.shape_keys.key_blocks["mouth-corner-puller"]
+    smile = []
+    for k in (1, 2, 3):
+        bpy.context.scene.frame_set(k)
+        smile.append(slider.value)
+    assert max(smile[:2]) < .01 and smile[2] > .7, smile
+
+
 def alive_and_speaking():
     who = people.person(fresh(), "kai", FILM)
     shut = [who.alive(k/24)["blink"] for k in range(24*30)]
@@ -514,7 +548,7 @@ def hands_that_act():
 for person, wanted in CAST.items():
     people.make(FILM, person, preview=False, **wanted)
 only = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
-for check in (stands_and_stays_dressed, nothing_shows_at_the_waist, arms_stay_outside, rests_on_things, eyes_and_mouth, alive_and_speaking, feelings, seen_and_lit, strands_of_hair, hands_that_act):
+for check in (stands_and_stays_dressed, nothing_shows_at_the_waist, arms_stay_outside, rests_on_things, eyes_and_mouth, cartoon, alive_and_speaking, feelings, seen_and_lit, strands_of_hair, hands_that_act):
     if not only or check.__name__ in only:
         check()
         print(check.__name__, "ok")

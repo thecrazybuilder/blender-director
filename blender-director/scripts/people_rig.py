@@ -24,6 +24,7 @@ import looks  # noqa: E402
 import people  # noqa: E402
 import rigs  # noqa: E402
 import strands  # noqa: E402
+import toon  # noqa: E402
 
 BODY = 13380                                            # The first points are the body. Helpers for clothes and joints follow.
 DIGITS = ("thumb", "index", "middle", "ring", "pinky")
@@ -238,6 +239,12 @@ class Person(faces.Faced):
         for path, amount in details["shapes"].items():
             at, moves = _target(home, path)
             np.add.at(body, at, moves*amount)
+        weights = json.loads((home/"body"/"weights.json").read_text(encoding="utf-8"))["weights"]
+        self.toon, self.shape = details.get("cartoon", 0), None
+        if self.toon:
+            self.shape, self.plain = self._stylize(home, body, faces, groups, weights), body
+            body = self.shape(body)
+            self.acting, self.lively = self.acting+.6*self.toon, self.lively+.4*self.toon
         fits = [(p, _Fit(home/"parts"/p["id"])) for p in details["parts"] if p["kind"] != "skin"]
         fits += [(dict(id=key, kind={"eyeballs": "eyes"}.get(key, key)), _Fit(home/"parts"/key)) for key in people.ALWAYS]
         placed = [fit.place(body) for _, fit in fits]
@@ -251,7 +258,6 @@ class Person(faces.Faced):
         world, placed = into(body), [into(p) for p in placed]
         joint = lambda key: V(world[groups_points(faces, groups, "joint-"+key)].mean(0))
 
-        weights = json.loads((home/"body"/"weights.json").read_text(encoding="utf-8"))["weights"]
         plan = self._skeleton(world, joint, size)
         names = list(plan)
         self.shares = np.zeros((len(body), len(names)))
@@ -294,6 +300,8 @@ class Person(faces.Faced):
         skin = next(p for p in details["parts"] if p["kind"] == "skin")
         self.body = self._mesh("Body", world[used], uv, [[(number[a], b) for a, b in f] for f in shown],
                                _material("skin", next((home/"parts"/skin["id"]).glob("*.mhmat"), None)))
+        if self.toon:
+            toon.paint(self.body.data.materials[0], "skin", self.toon)
         self.wears = {}
         grown = details.get("hair")
         tones = [_linear(grown["color"])] if grown else []
@@ -323,6 +331,8 @@ class Person(faces.Faced):
                     if hangs is not None:
                         skirts.append((ob, hangs))
             self.weigh(ob, w)
+            if self.toon and part["kind"] == "eyes":
+                toon.paint(ob.data.materials[0], "eyes", self.toon)
             moving.append((ob, fit.carry))
             if part["kind"] in ("hair", "beard", "brows", "lashes"):
                 ob["soft"] = True                       # Hands may go through it.
@@ -357,6 +367,16 @@ class Person(faces.Faced):
                 fabric.wear(self, ob, self.under, size, part["kind"] == "bottom", np.linalg.norm(at-fit.carry(world), axis=1),
                             next((kind for word, kind in FABRICS.items() if word in part["id"]), "cotton"),
                             np.vstack(tops) if tops and part["kind"] == "bottom" else None)
+
+    def _stylize(self, home, body, faces, groups, weights):
+        shares = {}
+        for bone, rows in weights.items():
+            rows = np.array(rows, float).reshape(-1, 2)
+            np.add.at(shares.setdefault(_ours(bone), np.zeros(len(body))), rows[:, 0].astype(int), rows[:, 1])
+        ball = _Fit(home/"parts"/"eyeballs").place(body)
+        return toon.Shape(body, lambda key: body[groups_points(faces, groups, "joint-"+key)].mean(0), lambda bone: np.clip(shares.get(bone, np.zeros(len(body))), 0, 1),
+                          self.details["cartoon"], float(np.ptp(ball[ball[:, 0] > 0][:, 1])/2),
+                          *({a for g, own in groups.items() if g.endswith(ends) for k in own for a, _ in faces[k]} for ends in (("teeth", "tongue"), ("l-eye", "r-eye"))))
 
     def _strands(self, grown, head, used, color):
         """Real hair that grows from the scalp. The skin below it is a little darker, as between real strands."""
@@ -556,6 +576,8 @@ class Person(faces.Faced):
             at, moves = _target(home, f"expression/units/{race}/{unit}")
             full = np.zeros(shape)
             np.add.at(full, at, moves)
+            if self.shape:
+                full = self.shape(self.plain+full)-self.shape(self.plain)
             for ob, carry in meshes:
                 own = carry(full)
                 own = np.column_stack((own[:, 0], -own[:, 2], own[:, 1]))*self.scale
@@ -575,7 +597,7 @@ class Person(faces.Faced):
                     driver.type = "AVERAGE"
                     source = driver.variables.new().targets[0]
                     source.id_type, source.id, source.data_path = "KEY", self.body.data.shape_keys, f'key_blocks["{unit}"].value'
-        self.lids = {s: self._lift(s) for s in ("left", "right")}
+        self.lids = {s: self._lift(s)+.55*self.toon for s in ("left", "right")}      # Round eyes look young and awake.
 
     def _lift(self, side):
         """How far the upper lid must open at rest to leave the pupil free. Age and face shape can pull it down."""
