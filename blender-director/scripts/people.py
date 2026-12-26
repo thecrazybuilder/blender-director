@@ -17,6 +17,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 import zipfile
@@ -131,25 +132,40 @@ def _fetch(url, jobs):
     """Save chosen files of an archive as {name in the archive or folder/: target}. Returns bytes saved."""
     total = 0
     with _archive(url) as source:
-        for info in source.infolist():
-            name = PurePosixPath(info.filename)
-            for wanted, target in jobs.items():
-                if wanted.endswith("/"):
-                    if info.is_dir() or not info.filename.startswith(wanted) or name.suffix.lower() not in SUFFIXES:
-                        continue
-                    target = target / name.name             # Items are flat folders.
-                elif info.filename != wanted:
-                    continue
-                if info.file_size > LIMIT:
-                    raise ValueError(f"{name.name} is unexpectedly large")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".part-", delete=False) as out:
+        for wanted, target in jobs.items():
+            folder = wanted.endswith("/")                   # Items are flat folders.
+            found = [i for i in source.infolist() if not i.is_dir() and (i.filename == wanted if not folder else
+                     i.filename.startswith(wanted) and PurePosixPath(i.filename).suffix.lower() in SUFFIXES)]
+            if not found:
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # Everything arrives beside its place and moves there when complete, so an interruption leaves nothing half done.
+            with tempfile.TemporaryDirectory(dir=target.parent, prefix=".part-", ignore_cleanup_errors=True) as temp:
+                fresh = Path(temp) / "new"
+                fresh.mkdir()
+                for info in found:
+                    name = PurePosixPath(info.filename).name
+                    if info.file_size > LIMIT:
+                        raise ValueError(f"{name} is unexpectedly large")
                     data = source.read(info)                # Checks that it arrived undamaged.
-                    out.write(data)
-                os.chmod(out.name, 0o644)
-                os.replace(out.name, target)
-                total += len(data)
+                    (fresh / name).write_bytes(data)
+                    total += len(data)
+                try:
+                    os.replace(fresh if folder else fresh / name, target)
+                except OSError:
+                    if not target.exists():                 # Another person with the same clothes may have been quicker.
+                        raise
     return total
+
+
+def _patiently(url, jobs):
+    for wait in (1, 3, None):
+        try:
+            return _fetch(url, {k: t for k, t in jobs.items() if not t.exists()})
+        except (OSError, zipfile.BadZipFile):
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def _mix(value, *steps):
@@ -312,7 +328,7 @@ def make(film, name, *, gender="woman", age=30, looks="european", height=None, b
     try:
         shares = [(url, dict(list(files.items())[k::n])) for url, files in jobs.items() for n in [-(-len(files)//12)] for k in range(n)]
         with ThreadPoolExecutor(8) as pool:
-            saved_bytes = sum(pool.map(lambda share: _fetch(*share), shares))
+            saved_bytes = sum(pool.map(lambda share: _patiently(*share), shares))
     except (OSError, zipfile.BadZipFile) as error:
         raise ValueError(f"The download stopped. Try again. {error}") from None
     missing = [str(t.relative_to(home)) for job in jobs.values() for t in job.values() if not t.exists()]
@@ -326,7 +342,10 @@ def make(film, name, *, gender="woman", age=30, looks="european", height=None, b
     if added:
         answer["added"] = "Everybody wears a top and something below. Added "+", ".join(e.partition("=")[0] for e in added)+"."
     if preview:
-        answer["picture"] = str(picture(film, name))
+        try:
+            answer["picture"] = str(picture(film, name))
+        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+            answer["no_picture"] = f"{name} is saved, but the picture failed. {error}"
     return answer
 
 

@@ -20,7 +20,7 @@ The unit tests need Python 3.11 or newer and either FFmpeg or `imageio-ffmpeg`:
 python3 -m unittest discover -s tests
 ```
 
-These checks need Blender 5.2 or newer and do not render:
+These checks need Blender 5.2 or newer and do not render. `blender_people.py` downloads about 60 MB the first time:
 
 ```sh
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/test_performance.py
@@ -30,6 +30,7 @@ blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/bl
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_rigs.py
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_characters.py
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_autorig.py
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_people.py
 python3 tests/blender_batch.py
 ```
 

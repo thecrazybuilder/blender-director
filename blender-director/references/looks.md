@@ -57,7 +57,7 @@ python3 "$D/polyhaven.py" add work/film painted_wooden_chair_02
 - `looks.lens(scene, distortion, fringe, glow, vignette, noise)` adjusts the camera flaws. Keep them subtle.
 - `looks.handheld(camera, first, last, amount, seed, offset)` adds an operator's small movements after all camera keys are set. Leave it out for a tripod or a smooth crane.
 
-Use 1k for most objects and 2k for surfaces close to the camera. Assets are CC0, free for any use. They are saved with their details in the film and packed into `project.zip`. Real-world size makes mistakes obvious, so check each object against a 1.7 m person. The built-in actor is stylized and looks out of place in a realistic set. Prefer objects, places, machines and animals, or a detailed character file from the user.
+Use 1k for most objects and 2k for surfaces close to the camera. Assets are CC0, free for any use. They are saved with their details in the film and packed into `project.zip`. Real-world size makes mistakes obvious, so check each object against a 1.7 m person. For people use [realistic people](people.md) or a detailed character file from the user. The built-in actor is stylized and looks out of place in a realistic set.
 
 ## Compose around the action
 

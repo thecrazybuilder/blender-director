@@ -699,7 +699,7 @@ class Rig(Keyed):
                 w = relax(w, edges, 2, .5)
             piece = _pieces(len(at), edges)
             tris = triangles([tuple(f.vertices) for f in ob.data.polygons])
-            w = self._drape(w, at, same[tris] if split else tris, edges, piece, names)
+            w = self._drape(w, at, self._hanging(at, same[tris] if split else tris, edges, piece), names)
             loose = np.zeros(len(at))
             if piece.max() or len(soft) > 1:
                 order, stiff = np.argsort(piece, kind="stable"), []
@@ -755,14 +755,18 @@ class Rig(Keyed):
                     group.add((i,), float(top[i, column]), "REPLACE")
         self._attach(ob)
 
-    def _drape(self, w, at, tris, edges, piece, names):
-        """Hang skirts and coat tails from the hips. Their sides follow the legs and their middle does not."""
+    def _legs(self):
+        """The bones of two legs, their lines from hip to ankle and the middle of the hips and ankles."""
         legs = [spec["bones"] for spec in self.limbs.values() if spec["planted"]]
-        if len(legs) != 2 or not len(edges):
-            return w
         lines = [np.array([self.plan[bones[0]][1], self.plan[bones[1]][1], self.plan[bones[2]][1]]) for bones in legs]
-        hip, foot = np.mean([line[0] for line in lines], 0), np.mean([line[2] for line in lines], 0)
-        long, top = hip[2]-foot[2], self.plan[legs[0][0]][0]
+        return legs, lines, np.mean([line[0] for line in lines], 0), np.mean([line[2] for line in lines], 0)
+
+    def _hanging(self, at, tris, edges, piece):
+        """How much each point belongs to a skirt or a coat tail, from 0 to 1. None if nothing hangs."""
+        if sum(spec["planted"] for spec in self.limbs.values()) != 2 or not len(edges):
+            return None
+        _, lines, hip, foot = self._legs()
+        long = hip[2]-foot[2]
         high = np.full(piece.max()+1, -np.inf)
         np.maximum.at(high, piece, at[:, 2])
         start = hip[2]-.16*long                         # Below the crotch.
@@ -772,10 +776,16 @@ class Rig(Keyed):
         np.maximum.at(high, part, at[:, 2])             # Cloth hangs down from the hips without a break. A strap on a boot does not.
         hangs *= high[part] > start-.06*long
         if hangs.max() < .5:
-            return w
+            return None
         fade = np.clip((hip[2]-at[:, 2])/(.16*long), 0, 1)
-        hangs = relax(hangs[:, None], edges, 12, .5)[:, 0]*fade*fade*(3-2*fade)
-        out, root = w.copy(), names.index(top)
+        return relax(hangs[:, None], edges, 12, .5)[:, 0]*fade*fade*(3-2*fade)
+
+    def _drape(self, w, at, hangs, names):
+        """Hang skirts and coat tails from the hips. Their sides follow the legs and their middle does not."""
+        if hangs is None:
+            return w
+        legs, lines, hip, foot = self._legs()
+        out, root, long = w.copy(), names.index(self.plan[legs[0][0]][0]), hip[2]-foot[2]
         for line, bones in zip(lines, legs):
             s = 1 if line[0][0] >= hip[0] else -1
             own = (at[:, 0] >= hip[0]) == (s > 0)

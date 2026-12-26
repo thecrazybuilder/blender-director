@@ -168,9 +168,18 @@ class PeopleTest(unittest.TestCase):
                 self.make(name)
 
     def test_interrupted_or_moved_downloads(self):
-        with mock.patch.dict(ARCHIVES, {"/hair01": b"broken"}), self.assertRaisesRegex(ValueError, "Try again"):
+        with mock.patch.object(people.time, "sleep"), mock.patch.dict(ARCHIVES, {"/hair01": b"broken"}), self.assertRaisesRegex(ValueError, "Try again"):
             self.make(hair="bun")
         self.assertEqual(people.saved(self.film), [])
+        read = zipfile.ZipFile.read
+
+        def dies(archive, info, *more):                 # The connection drops halfway through an item.
+            if info.filename.endswith("part.png") and "bun" in info.filename:
+                raise OSError("gone")
+            return read(archive, info, *more)
+        with mock.patch.object(people.time, "sleep"), mock.patch.object(zipfile.ZipFile, "read", dies), self.assertRaisesRegex(ValueError, "Try again"):
+            self.make(hair="bun")
+        self.assertFalse((self.film/people.FOLDER/"parts/bun").exists())
         with mock.patch.dict(ARCHIVES, {"/hair01": pack({"hair/other/part.obj": "x"})}), self.assertRaisesRegex(ValueError, "Choose another"):
             self.make(hair="bun")
         with mock.patch.object(people, "_trusted", self.check), self.assertRaisesRegex(ValueError, "unexpected download address"):
@@ -181,6 +190,12 @@ class PeopleTest(unittest.TestCase):
                 self.check(url)
         self.make(hair="bun")
         self.assertEqual([p for p in (self.film/people.FOLDER).rglob(".*")], [])
+
+    def test_a_failed_picture_keeps_the_person(self):
+        with mock.patch.object(people, "picture", side_effect=ValueError("no graphics")):
+            answer = people.make(self.film, "ann", hair="bun")
+        self.assertIn("no graphics", answer["no_picture"])
+        self.assertEqual(people.saved(self.film)[0]["name"], "ann")
 
     def test_packaging_and_rebuilds(self):
         film = director.newfilm(2, 1, 24, "640x360", "realistic", "T")

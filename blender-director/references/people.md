@@ -1,0 +1,55 @@
+# Realistic people
+
+`people` makes believable people with real faces, hair and clothes, and rigs them. Describe who you need, look at the picture it draws, then pose them in the stage. Use it for realistic and semi-realistic films. For a clay or cartoon look the [built-in actor](actors.md) often fits better, and for a character the user already has use [autorig](rigging.md#bring-in-a-finished-person).
+
+## Make a person
+
+Search for hair and clothes, then make the person once per film. The first person downloads about 30 MB, later ones less. With MCP use `find_people_parts` and `make_person`. `D` is this skill's scripts folder.
+
+```sh
+python3 "$D/people.py" search "short wavy" --kind hair
+python3 "$D/people.py" search --kind shoes
+python3 "$D/people.py" make work/film mira --gender woman --age 24 --build .4 --muscle .6 \
+  --hair layered_bob --hair-color 4a2620 --eyes green --wear tank_top=8a8578 slim_trousers=4b3a2c leather_boots
+```
+
+It saves `assets/people/mira.jpg` with the whole body, a portrait and the main expressions. **Look at it before you animate.** Change the settings and make the person again until they fit the story.
+
+- `--age` 1 to 90, `--height` in meters, `--build` 0 thin to 1 heavy, `--muscle` 0 to 1. `--looks` takes `european`, `african`, `asian` or a mix such as `asian=.5 european=.5`.
+- Clothes and hair take a color as `name=rrggbb`. A dyed item keeps its folds and pattern. Everybody wears at least a top and something below, so forgotten clothes are added and reported.
+- `--shape nose-hump=.6 chin-width=-.4` changes details from -1 to 1. List the names with `search nose --kind shape`. Three or four small changes make a face look like somebody. Avoid large ones.
+- For a person in a picture or a clip, note the age, build, hairstyle, clothes and colors, then pick the closest parts. Do not copy the face of a real person without their permission.
+
+## Pose and animate
+
+`people.person` returns a rig with every method in [the rigging guide](rigging.md): `pose`, `walk`, `wave`, `alive`, `reach`, `grip`. It adds a gaze, a face, blinks and speech. The name must appear in the stage code or the shot. Files are packed by themselves, so `assets` needs no entry.
+
+```python
+import bpy, looks, people
+
+def build(scene, shot, film):
+    bpy.ops.mesh.primitive_plane_add(size=30)
+    mira = people.person(scene, 'mira')
+    talk = mira.voice('sound/line.wav', start=1.0)          # Optional. A clean recording moves the lips.
+    here, there = (0, 2.4, 0), (0, 0, 0)
+    arrive = mira.walk_time(here, there)
+    for f in range(1, scene.frame_end+1):
+        t = (f-1)/scene.render.fps
+        pose = mira.walk(here, there, t/arrive)
+        worry = min(1, max(0, t-arrive)/.6)
+        face = {'afraid': .7*worry, **talk(t)}
+        mira.pose(f, **mira.alive(t, look=(1.5, -4, 1.5), face=face, **pose))
+    mira.finish()
+    looks.camera(scene, target=(0, 0, 1.45), lens=60, height=.7)
+    looks.apply(scene, shot['style'], target=(0, 0, 1.4))
+```
+
+- `look=(x, y, z)` turns both eyes to a point. The head follows as far as `attention` says, from 0 to 1. Move the point before the body turns, because people look first. Always give a gaze, or the person stares into nothing.
+- `face={'sad': .8}` mixes `happy`, `sad`, `crying`, `angry`, `afraid`, `surprised`, `pain`, `disgusted`, the mouth shapes `say a`, `say e`, `say i`, `say o`, `say u`, `say m`, `say f`, and single shapes such as `mouth-open` or `eyebrows-inner-up`. Change over 5 to 10 frames, let the eyes lead the mouth, and stay below .8 except for a scream.
+- `blink` closes the lids. `alive` already blinks, breathes and moves the eyes a little. Call it on every frame.
+- `mira.wears['tank_top']`, `mira.hair` and `mira.body` are ordinary Blender objects, for example to add dust to a material.
+- `mira.scale`, `mira.details` and `mira.joints` give sizes and positions for sets and props.
+
+Hair and clothes follow the body but do not simulate wind. For close-ups, check the hands, the eyes and where clothes meet the skin in a still. Skin looks best with soft light from one side, a weaker fill and a rim light, as in the `realistic` and `cinematic` looks.
+
+All parts are CC0 from the [MakeHuman community](https://static.makehumancommunity.org), free for any use. The file `NAME.json` keeps the choices, so the person can be made again.

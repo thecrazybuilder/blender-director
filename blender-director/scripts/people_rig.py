@@ -273,7 +273,7 @@ class Person(rigs.Rig):
         tones = [_linear(p["color"]) if "color" in p else _tone(image) for p, fit in fits if p["kind"] in ("hair", "beard")
                  for image in [bpy.data.images.load(str(fit.picture()), check_existing=True)]]
         self.weigh(self.body, self.shares[used])
-        moving = [(self.body, lambda moves: moves[used])]
+        moving, skirts = [(self.body, lambda moves: moves[used])], []
         for (part, fit), at, (own_uv, own_faces) in zip(fits, placed, meshes):
             sheet = home/"parts"/"eyes"/(details["eyes"]+".mhmat") if part["kind"] == "eyes" else fit.material
             color = _linear(part["color"]) if "color" in part else None
@@ -288,17 +288,55 @@ class Person(rigs.Rig):
                 w /= np.maximum(w.sum(1, keepdims=True), 1e-6)
                 if part["kind"] in ("bottom", "full"):
                     edges = np.array([e.vertices[:] for e in ob.data.edges])
-                    w = self._drape(w, at, rigs.triangles([tuple(f.vertices) for f in ob.data.polygons]), edges, rigs._pieces(len(at), edges), order)
+                    hangs = self._hanging(at, rigs.triangles([tuple(f.vertices) for f in ob.data.polygons]), edges, rigs._pieces(len(at), edges))
+                    w = self._drape(w, at, hangs, order)
+                    if hangs is not None:
+                        skirts.append((ob, hangs))
             self.weigh(ob, w)
             moving.append((ob, fit.carry))
             if part["kind"] in people.CLOTHES:
                 self.wears[part["id"]] = ob
             elif part["kind"] == "hair":
                 self.hair = ob
+        if skirts:
+            self._push(skirts, world, [faces[k] for k in groups["body"]], order, size)
         self._face(home, moving, body.shape)
         for ob in (self.body, *self.wears.values()):    # Rounder outlines in the picture, fast in the viewport.
             smooth = ob.modifiers.new("Smooth", "SUBSURF")
             smooth.levels, smooth.render_levels = 0, 1
+            first = next((i for i, m in enumerate(ob.modifiers) if m.type == "SHRINKWRAP"), None)
+            if first is not None:                       # Finer cloth wraps around a thigh better.
+                ob.modifiers.move(len(ob.modifiers)-1, first)
+
+    def _push(self, skirts, world, faces, order, size):
+        """Let the legs push a skirt out of their way. They are hidden copies, because skin under clothes is left out."""
+        own = [n for n, name in enumerate(order) if name.startswith("leg")]
+        leg = self.shares[:, own].sum(1) > .5
+        faces = [[a for a, _ in f] for f in faces]
+        faces = [f for f in faces if all(leg[a] for a in f)]
+        used = np.unique([a for f in faces for a in f])
+        number = np.full(len(world), -1)
+        number[used] = np.arange(len(used))
+        world = world.copy()
+        for boot in (ob for k, ob in self.wears.items() if "boots" in k):       # The legs are as thick as what they wear.
+            tree = BVHTree.FromPolygons([v.co for v in boot.data.vertices], [p.vertices for p in boot.data.polygons])
+            normals = np.zeros_like(world)
+            for f in faces:
+                normals[f] += np.cross(world[f[2]]-world[f[0]], world[f[-1]]-world[f[1]])
+            for i in used:
+                p, n, gone = V(world[i]), V(normals[i]).normalized(), 0.
+                while (hit := tree.ray_cast(p+n*(gone+1e-4), n, .06*size-gone))[0] is not None:
+                    gone += hit[3]+1e-4
+                world[i] = p+n*(gone+.012*size if gone else 0)
+        legs = self._mesh("Legs", world[used], [], [[(number[a], 0) for a in f] for f in faces], None)
+        self.weigh(legs, self.shares[used])
+        legs.hide_render = legs.hide_viewport = True
+        for ob, hangs in skirts:
+            group = ob.vertex_groups.new(name="Skirt")
+            for i in np.flatnonzero(hangs > .01):
+                group.add([int(i)], min(1., 3*float(hangs[i])), "REPLACE")
+            m = ob.modifiers.new("Outside the legs", "SHRINKWRAP")
+            m.target, m.wrap_method, m.wrap_mode, m.offset, m.vertex_group = legs, "NEAREST_SURFACEPOINT", "OUTSIDE", .008*size, group.name
 
     def _skeleton(self, world, joint, size):
         plan = rigs.Plan()
@@ -329,7 +367,8 @@ class Person(rigs.Rig):
         if len(uv):
             data.uv_layers.new(name="UV").data.foreach_set("uv", np.array([uv[b] for f in faces for _, b in f]).ravel())
         data.polygons.foreach_set("use_smooth", np.ones(len(faces), bool))
-        data.materials.append(mat)
+        if mat:
+            data.materials.append(mat)
         data.update()
         ob = bpy.data.objects.new(name, data)
         self_scene = bpy.context.scene
@@ -545,7 +584,7 @@ def _layers(world, faces, groups, fits, placed, meshes, size, trunk):
         base[k], way[k] = fit.carry(world), fit.carry(normals)
         way[k] /= np.maximum(np.linalg.norm(way[k], axis=1, keepdims=True), 1e-9)
         out[k] = ((placed[k]-base[k])*way[k]).sum(1)
-    # People wear trousers over shoes but tucked into boots, and tops over trousers unless they are tucked in.
+    # People wear trousers over shoes but tucked into boots, skirts over boots, and tops over trousers unless they are tucked in.
     order = {"hair": 0, "shoes": 1, "top": 5, "bottom": 3, "full": 3, "gloves": 6, "hat": 7}
     worn = {k: order[part["kind"]] for k, (part, _) in enumerate(fits) if k in rows}
     knee = world[groups_points(faces, groups, "joint-l-knee")][:, 2].mean()
@@ -555,6 +594,8 @@ def _layers(world, faces, groups, fits, placed, meshes, size, trunk):
             worn[k] = 2
         elif "boots" in name and np.ptp(placed[k][:, 2]) > .5*knee:
             worn[k] = 4
+        elif any(word in name for word in ("skirt", "dress", "gown", "robe")):
+            worn[k] = 4.5
     for n, a in enumerate(rows):
         for b in rows[n+1:]:
             kinds = fits[a][0]["kind"], fits[b][0]["kind"]
@@ -576,10 +617,19 @@ def _layers(world, faces, groups, fits, placed, meshes, size, trunk):
             pairs = np.array(sorted({tuple(sorted((f[i][0], f[i-1][0]))) for f in meshes[inner][1] for i in range(len(f))}))
             i, j = np.vstack((pairs, pairs[:, ::-1])).T
             slope = (1.5 if fits[inner][0]["kind"] == "shoes" else .35)*np.linalg.norm(placed[inner][i]-placed[inner][j], axis=1)
+            if worn[outer] == 4:                        # Coarse cloth has to dive in before the edge of a boot.
+                np.minimum.at(low, i, np.where(both[j], low[j], np.inf))
             for _ in range(20):                         # Past the hem of the outer layer, come back out gently.
                 np.minimum.at(low, i, low[j]+slope)
             placed[inner] += way[inner]*(low-out[inner])[:, None]
             out[inner] = low
+            if "hat" in kinds:                          # Thick hair may stand far off the scalp below it.
+                middle = V(base[inner].mean(0))
+                for n, p in enumerate(placed[inner]):
+                    line = V(p)-middle
+                    hit = trees[outer].ray_cast(middle, line)
+                    if hit[0] is not None and hit[3] < line.length+.004*size:
+                        placed[inner][n] = middle+line.normalized()*max(.5*hit[3], hit[3]-.006*size)
             trees[inner] = BVHTree.FromPolygons(placed[inner].tolist(), whole[inner])
             if outer in solid and fits[inner][0]["kind"] != "shoes":     # One can look into a trouser leg.
                 gone = buried(both, meshes[inner][1])

@@ -166,7 +166,7 @@ def call(name,a):
     elif name=='find_people_parts':answer=people.search(a['query'],a.get('kind'),a['limit'])
     elif name=='make_person':
         answer=people.make(film,**{k:v for k,v in a.items() if k!='film'})
-        return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},jpeg(Path(answer['picture']).read_bytes())]
+        return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},*([jpeg(Path(answer['picture']).read_bytes())] if 'picture' in answer else [])]
     elif name in ('study_clip','compare_with_clip'):
         clip=file(a,MOVIES)
         part=dict(start=a['start'],seconds=a.get('seconds'))

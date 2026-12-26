@@ -1,0 +1,34 @@
+# Take a reference clip apart
+
+Use this when the user gives a clip to recreate, to match in style, or to continue. It measures what a viewer feels but cannot name: where the cuts are, how the camera moves, how dark and how warm each shot is, how much moves and where the sound hits. Use only clips the user may use, and keep them out of Git and out of the finished film.
+
+## Before you build
+
+With MCP use `study_clip`. `D` is this skill's scripts folder.
+
+```sh
+python3 "$D/study.py" clip reference.mp4 --out work/study --start 12 --seconds 30
+```
+
+1. Look at every `shots-N.jpg`. Each row is one shot from its first to its last frame. Write one line per shot: who does what, the size of the subject in the picture, the camera height, the light direction and what the viewer should feel.
+2. Copy `plan.json` to `film.json`. It holds every shot with the exact number of frames, so the edit matches from the start. Fill in the style and the actions.
+3. Read `study.json` for each shot:
+   - `begins`: start, cut, dissolve, black or from black, with `fade_in_seconds` and `fade_out_seconds`.
+   - `camera`: how far the picture travels over the whole shot. `right` and `up` count in picture widths, and `closer` is the change in size, so .2 means 20% larger. The `note` says it in words.
+   - `brightness`, `shadows` and `highlights` from 0 to 100, `warmth` below 0 for cool and above 0 for warm, `colorfulness`, and the main `colors` with their share of the picture.
+   - `motion`: how much the picture changes, and `most_motion_at` for the peak. `loudness_db` for the shot, `sound_hits` for sudden sounds in seconds, and `loudness_each_second` for the rise and fall of the whole track.
+4. For a close look at fast action, use [frame sheets](review.md) of that shot.
+
+Build every shot in blocks first: correct length, camera, subject size and main movement. Render the whole film small, compare, and only then add models and light.
+
+## After each draft
+
+With MCP use `compare_with_clip`.
+
+```sh
+python3 "$D/study.py" compare reference.mp4 out/draft.mp4 --out work/compare-01 --start 12 --seconds 30
+```
+
+The sheets show the reference (R) above your draft (D) at the same moments. `compare.json` gives a likeness from 0 to 100 for each shot, plain sentences on what differs, and `fix_first` with the weakest shots. Work on those, in this order: cut timing, camera and subject size, movement, light and color, detail.
+
+The number compares timing, layout, light, color and movement. It does not hear the sound or understand the story, so a high value can still hide a wrong pose or expression. Always look at the sheets, and have [independent reviewers](review.md) watch both clips. To judge one movement at speed, use [a side-by-side clip](compare-clips.md).

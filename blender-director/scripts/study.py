@@ -238,9 +238,9 @@ def _shots(clip):
 
 def _hits(clip):
     """Moments where the sound suddenly gets louder."""
-    out = []
+    out, least = [], max(-55, max(clip.sound, default=0)-24)
     for i in range(2, len(clip.sound)):
-        if clip.sound[i]-max(clip.sound[i-2:i]) > 9 and clip.sound[i] > -38 and (not out or i/10-out[-1] > .3):
+        if clip.sound[i]-max(clip.sound[i-2:i]) > 7 and clip.sound[i] > least and (not out or i/10-out[-1] > .3):
             out.append(i/10)
     return out[:40]
 
@@ -267,7 +267,8 @@ def clip(path, out, start=0., seconds=None):
     fps = round(source.fps)
     high = 2*round(1920/source.aspect/2)
     result = dict(clip=str(source.path), start=start, seconds=round(source.count/source.fps, 3), frames=source.count, fps=round(source.fps, 3),
-                  picture=f"1920x{high}", shots=rows, sound_hits=_hits(source), sheets=[str(s) for s in sheets], plan=str(out/"plan.json"))
+                  picture=f"1920x{high}", shots=rows, sound_hits=_hits(source),
+                  loudness_each_second=[round(max(source.sound[i:i+10])) for i in range(0, len(source.sound), 10)], sheets=[str(s) for s in sheets], plan=str(out/"plan.json"))
     plan = dict(title="Study", fps=fps, width=1920, height=high, style="cinematic", continuity={}, assets=[],
                 shots=[dict(id=f"s{r['shot']:04d}", sequence="seq001", frames=max(1, round(r["last"]*fps/source.fps)-round((r["first"]-1)*fps/source.fps)),
                             action="Black" if r["begins"] == "black" else "") for r in rows])
