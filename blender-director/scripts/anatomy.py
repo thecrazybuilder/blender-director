@@ -221,7 +221,7 @@ def chain(plan, name, mat=None, radii=(.03, .01)):
     bm, spots = bmesh.new(), [i*(len(radii)-1)/(len(points)-1) for i in range(len(points))]
     thick = [radii[int(s)]+(radii[min(int(s)+1, len(radii)-1)]-radii[int(s)])*(s-int(s)) for s in spots]
     _tube(bm, points, thick)
-    return [_finish(bm, name, mat)]
+    return [_finish(bm, name, mat, max(.8*min(radii), .25*max(radii)))]
 
 
 def paint(parts, mat, where):

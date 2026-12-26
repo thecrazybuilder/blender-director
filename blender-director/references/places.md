@@ -61,6 +61,16 @@ plants.forest(scene, 70, (-34, 24, 34, 60), hill, kind='mixed')
 
 - `grass(scene, ground, area, tall, dense, color, flowers, petals, wind, avoid)` covers a ground. `tall=.05` is a lawn or moss, `.22` a meadow, `.7` high grass that hides things. It is thickest near the camera, so make the camera first or pass `near=(x, y)`. Keep it low or free where feet and small characters must be seen.
 - `forest(scene, count, area, ground, height, kind)` stands in the middle and the far distance. `kind` is `round`, `fir` or `mixed`, and `('ring', x, y, 25, 60)` as the area puts it all around. Close to the camera use `land.tree`, which has bark and roots.
+- `branch(scene, points, thick, leaf, shape)` is a branch for a close look, with single leaves that hang from twigs. It bends under weight and somebody can [cling to it](rigging.md#hang-cling-and-climb):
+
+  ```python
+  bough = plants.branch(scene, [(-1.3, 0, 1.75), (-.4, 0, 1.86), (1.1, 0, 1.66)], .034, leaf=.08, clear=[(1., 1.9)])     # No twigs where Nut hangs.
+  weight = .35+.12*math.sin(6*t)                                                         # 0 is free, 1 pulls the tip down by a quarter.
+  bough.bend(f, weight)
+  nut.pose(f, **nut.feel(t, cues, **nut.cling(bough.bar(weight), 1.45, thick=bough.thick(1.45))))
+  ```
+
+- `ferns(scene, spots, size)` stand on a forest floor. `framing(scene, cam, ('bottom left', 'top right'), distance=.9)` lets leaves reach into the picture close to the camera. With a low f-stop they blur, which gives depth to any outdoor shot. Use them on one or two sides and keep faces free.
 - `crown(scene, spots, ways)` puts leaves on anything: ivy on a wall, a hedge along a line, a garland.
 - `wind=(x, y)` blows through all of them in waves. .3 is a breeze and 1 a storm. Give the plants, the [clothes](people.md#cloth) and the haze the same direction. Use `wind=None` for a still place.
 - A meadow with a forest adds about as much render time as the rest of the picture. In a close shot against a blurred background, use fewer trees or none.

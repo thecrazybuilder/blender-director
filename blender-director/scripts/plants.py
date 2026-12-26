@@ -6,7 +6,7 @@ from math import cos, pi, sin
 
 import bpy
 import numpy as np
-from mathutils import Vector as V
+from mathutils import Matrix, Vector as V
 
 import land
 
@@ -362,7 +362,6 @@ def _turns(ups, chance, lean):
 
 
 def _spin(a):
-    from mathutils import Matrix
     return Matrix.Rotation(a, 3, "Z")
 
 
@@ -478,3 +477,178 @@ def forest(scene, count=60, area=None, ground=0., height=(7, 12), kind="round", 
             out.append(crown(scene, places, ways, (.115 if k == "round" else .085)*middle, (.024 if k == "round" else .028)*middle, tones[k], 40 if k == "round" else 60, wind, k == "fir", seed+7,
                              f"{name} {'leaves' if k == 'round' else 'needles'}", amount=longs/middle*chance.uniform(.8, 1.2, len(longs))))
     return out
+
+
+# Close to the camera
+
+LEAVES = {                                      # Half the width at the places 0 to 1 along a leaf, as a part of its length, and teeth at the edge.
+    "oval": (lambda u: .27*np.sin(pi*u**.85)**.8, .05), "long": (lambda u: .10*np.sin(pi*u**.7)**.8, 0.), "round": (lambda u: .42*np.sin(pi*u**.9)**.6, .06),
+    "heart": (lambda u: .40*np.sin(pi*np.clip(u, 0, 1)**.55)**.75, 0.), "lobed": (lambda u: .34*np.sin(pi*u**.9)**.7*(.72+.38*np.cos(u*2*pi*3.5)), 0.)}
+
+
+def _leaf(name, chance, shape, material):
+    """One leaf along +X for a close look, folded along its middle, curled and with a stalk."""
+    wide, teeth = LEAVES[shape]
+    n = 15
+    u = np.linspace(0, 1, n)
+    half = np.maximum(wide(u), 0)*(1+teeth*np.where(np.arange(n) % 2, 1, -1))*chance.uniform(.88, 1.12)
+    fold, curl, twist, rows = chance.uniform(.15, .5), chance.uniform(.10, .55), chance.uniform(-.35, .35), []
+    for v in (-1, -.5, 0, .5, 1):
+        y, high = v*half, fold*np.abs(v)*half+.018*np.sin(u*17+v*2)*abs(v)
+        rows.append(np.stack([.16+u*(1-.12*curl), y*np.cos(twist*u)-high*np.sin(twist*u), y*np.sin(twist*u)+high*np.cos(twist*u)-curl*.5*u**2], 1))
+    points = np.concatenate([*rows, [(0, .008, .03), (0, -.008, .03), (.17, -.008, 0), (.17, .008, 0)]])
+    faces = [(r*n+i, r*n+i+1, r*n+n+i+1, r*n+n+i) for r in range(4) for i in range(n-1)]+[(5*n, 5*n+1, 5*n+2, 5*n+3)]
+    up = np.concatenate([np.clip(np.full(n, tone)+.22*u, 0, 1) for tone in (.62, .52, .98, .52, .62)]+[np.full(4, .8)])      # The middle vein is lighter.
+    return _piece(name, points, faces, up, np.full(len(points), chance.random()), [material])
+
+
+class Branch:
+    """A leafy branch that bends under weight. ob is its wood and leaves are its leaves."""
+
+    def __init__(self, ob, leaves, line, radius):
+        self.ob, self.leaves, self._line, self._radius = ob, leaves, line, radius
+        self.length = float(np.linalg.norm(np.diff(line, axis=0), axis=1).sum())
+
+    def bar(self, weight=0.):
+        """Points along the middle for rig.cling(), as the branch hangs under this weight."""
+        u = np.linspace(0, 1, len(self._line))
+        rows = self._line+_sag(u, self.length)*weight
+        return [V(p) for p in (*rows[:-1:4], rows[-1])]
+
+    def thick(self, place):
+        """Its radius at a distance in meters from the first point."""
+        return float(np.interp(place/self.length, np.linspace(0, 1, len(self._radius)), self._radius))
+
+    def bend(self, frame, weight):
+        """Bend it on a frame: 0 free, 1 with the tip down by a quarter of its length, below 0 for the spring back up."""
+        for ob in (self.ob, self.leaves):
+            if ob:
+                key = ob.data.shape_keys.key_blocks["Weight"]
+                key.value = weight
+                key.keyframe_insert("value", frame=frame)
+
+
+def _sag(u, long):
+    return np.stack([0*u, 0*u, -.25*long*np.asarray(u)**1.8], -1)
+
+
+def branch(scene, points, thick=.03, leaf=.07, shape="oval", dense=1., color=(.05, .13, .02), twigs=9, clear=(), wind=BREEZE, seed=1, material=None, name="Branch"):
+    """A branch for a close look, through some points from the trunk to the tip. Thick is its radius at the trunk in meters, leaf the length of
+    a leaf, shape one of oval, long, round, heart and lobed. dense=0 is bare. clear lists stretches (from, to) in meters from the first point
+    without twigs, for somebody who sits or hangs there. Returns a Branch, which can bend and be held with rig.cling()."""
+    if shape not in LEAVES:
+        raise ValueError(f"shape is one of {', '.join(LEAVES)}")
+    chance = np.random.default_rng(seed)
+    line, long = land._along(np.array([tuple(p) for p in points], float), 72)
+    u = np.linspace(0, 1, len(line))
+    radius = thick*(1-.80*u**.9)*(1+.10*land.noise(np.stack([u*long/max(thick, .005)*.10, 0*u+seed, 0*u], -1)))
+    parts, shares, spots, ways, homes = [land._tube(line, radius, int(np.clip(700*thick, 14, 48)), .16, seed)], [u], [], [], []
+
+    def grow(start, way, far, r, share, depth):
+        n = 9 if depth else 14
+        rows, d = [np.array(start)], np.array(way, float)
+        for _ in range(n-1):
+            d = d+chance.normal(size=3)*.10+[0, 0, .03 if depth == 0 else -.02]
+            d /= np.linalg.norm(d)
+            rows.append(rows[-1]+d*far/n)
+        rows, v = np.array(rows), np.linspace(0, 1, n)
+        parts.append(land._tube(rows, r*(1-.75*v), 8, 0, seed))
+        shares.append(np.full(n, share))
+        if depth == 0:
+            for k in range(int(3+chance.integers(3))):
+                i = int(n*(.25+.6*(k+chance.random())/5))
+                side = np.cross(rows[min(i+1, n-1)]-rows[i], (0, 0, 1))*(1 if k % 2 else -1)
+                side /= max(np.linalg.norm(side), 1e-9)
+                along = (rows[min(i+1, n-1)]-rows[i])/max(np.linalg.norm(rows[min(i+1, n-1)]-rows[i]), 1e-9)
+                grow(rows[i], .75*along+.75*side+chance.normal(size=3)*.15, far*chance.uniform(.35, .55), r*.5, share, 1)
+        count = int(far/leaf*2.3*dense)
+        for k in range(count):                          # Leaves stand by turns on both sides and hang a little.
+            w = .15+.85*(k+.5*chance.random())/max(count, 1)
+            i = min(n-2, int(w*(n-1)))
+            at, along = rows[i]+(rows[i+1]-rows[i])*(w*(n-1)-i), rows[i+1]-rows[i]
+            along /= np.linalg.norm(along)
+            side = np.cross(along, (0, 0, 1))
+            side /= max(np.linalg.norm(side), 1e-9)
+            spots.append(at)
+            homes.append(share)
+            ways.append(along*(.55+.9*w**4)+side*(1 if k % 2 else -1)*(.9-.7*w**6)+np.array([0, 0, -.22])+chance.normal(size=3)*.22)
+    for k in range(twigs):
+        s = .22+.76*(k+.6*chance.random())/max(twigs, 1)
+        i = min(len(line)-2, int(s*len(line)))
+        if any(a <= s*long <= b for a, b in clear):
+            continue
+        along = (line[i+1]-line[i])/np.linalg.norm(line[i+1]-line[i])
+        side = np.cross(along, (0, 0, 1)) if abs(along[2]) < .95 else np.array([1., 0, 0])
+        side = side/np.linalg.norm(side)*(1 if k % 2 else -1)
+        grow(line[i], .62*along+.70*side+[0, 0, chance.uniform(-.15, .40)], long*.36*(1.15-.65*s)*chance.uniform(.8, 1.2), radius[i]*.45, u[i], 0)
+    if twigs:
+        grow(line[-1], line[-1]-line[-3], .10*long, radius[-1], 1., 0)
+    ob = land._joined(scene, name, parts, land._material(scene, material, "bark", color=(.13, .085, .055), grain=3.))
+    around = np.concatenate([np.repeat(s, p.shape[1]) for s, (p, _) in zip(shares, parts)])
+    leaves = None
+    if spots:
+        green = leaf_green(name+" leaves", color, patches=.2, gloss=.38, through=.4)
+        pieces = [_leaf(name, chance, shape, green) for _ in range(6)]
+        turns = []
+        for way in ways:                                # The upper side looks up.
+            x = V(way).normalized()
+            y = V((0, 0, 1)).cross(x).normalized()+V(chance.normal(size=3)*.25)
+            y = (y-x*y.dot(x)).normalized()
+            turns.append(Matrix((x, y, x.cross(y))).transposed().to_euler())
+        leaves = scatter(scene, name+" leaves", spots, np.array(turns), leaf*chance.uniform(.65, 1.15, len(spots)), chance.integers(6, size=len(spots)), pieces, wind, wave=1.2, swing=.30)
+        leaves.parent, leaves.matrix_parent_inverse = ob, ob.matrix_basis.inverted()
+    for thing, share in ((ob, around), (leaves, np.array(homes))):
+        if thing:
+            thing.shape_key_add(name="Basis")
+            key = thing.shape_key_add(name="Weight", from_mix=False)
+            key.slider_min, key.slider_max = -1., 2.
+            now = np.empty(3*len(share), np.float32)
+            thing.data.vertices.foreach_get("co", now)
+            key.data.foreach_set("co", (now.reshape(-1, 3)+_sag(share, long)).astype(np.float32).ravel())
+    return Branch(ob, leaves, line, radius)
+
+
+def ferns(scene, spots, size=.5, color=(.06, .16, .02), wind=BREEZE, seed=1, name="Ferns"):
+    """Ferns at the given points, for a forest floor and the front of a picture. Size is about their height in meters."""
+    chance = np.random.default_rng(seed)
+    green, pieces = leaf_green(name, color, patches=.3, through=.45), []
+    for _ in range(4):
+        parts, fronds = [], int(chance.integers(8, 13))
+        for k in range(fronds):
+            a, long, lean = 2*pi*(k+.6*chance.random())/fronds, chance.uniform(.75, 1.15), chance.uniform(.35, .8)
+            u = np.linspace(0, 1, 26)
+            angle = lean+1.35*u**1.5                    # Up and out, then over.
+            r, z = np.cumsum(np.sin(angle))/26*long, np.cumsum(np.cos(angle))/26*long
+            line = np.stack([r*cos(a), r*sin(a), z], 1)
+            side, own = np.array([-sin(a), cos(a), 0]), chance.random()
+            stalk = np.concatenate([line-side*.006*(1-.8*u)[:, None], line+side*.006*(1-.8*u)[:, None]])
+            parts.append((stalk, [(i, i+26, i+27, i+1) for i in range(25)], np.full(52, .3), np.full(52, own), 0))
+            for i in range(4, 26):
+                far = .27*long*np.sin(pi*(.12+.88*(u[i]))**.75)+.012
+                along = line[i]-line[i-1]
+                along /= np.linalg.norm(along)
+                for s in (1, -1):
+                    way = side*s*.92+along*.42-np.array([0, 0, .16])
+                    base, half = line[i], along*.155*far+.0022
+                    leaflet = np.stack([base, base+way*far*.35+half, base+way*far*.75+.62*half, base+way*far, base+way*far*.75-.62*half, base+way*far*.35-half])
+                    parts.append((leaflet, [(0, 1, 5), (1, 2, 4, 5), (2, 3, 4)], np.array([.35, .5, .7, 1, .7, .5]), np.full(6, own), 0))
+        pieces.append(_piece(name, *_join(parts)[:4], [green]))
+    spots = np.array([tuple(p) for p in ([spots] if isinstance(spots[0], (int, float)) else spots)], float)
+    return scatter(scene, name, spots, _turns([(0, 0, 1)]*len(spots), chance, .3), size*chance.uniform(.7, 1.2, len(spots)), chance.integers(4, size=len(spots)), pieces, wind, wave=.8, swing=.18)
+
+
+def framing(scene, camera, sides=("left", "top right"), distance=1., leaf=None, shape="oval", color=(.03, .08, .012), wind=BREEZE, seed=1, name="Front leaves"):
+    """Leaves close to the camera that reach in from the edge of the picture. They give it depth, most of all when the camera has a low f-stop
+    and focuses far behind them. Sides are left, right, top, bottom and corners such as "top left". Distance is in meters from the camera."""
+    import looks
+    ends = {"left": ((-.22, .62), (.16, .50)), "right": ((1.22, .60), (.84, .48)), "top": ((.30, 1.30), (.52, .86)), "bottom": ((.62, -.30), (.44, .14)),
+            "top left": ((-.20, 1.20), (.24, .84)), "top right": ((1.20, 1.20), (.76, .84)), "bottom left": ((-.20, -.20), (.20, .15)), "bottom right": ((1.20, -.20), (.80, .15))}
+    made, tall = [], (looks.picture_point(camera, .5, 1, distance)-looks.picture_point(camera, .5, 0, distance)).length
+    for k, side in enumerate(sides):
+        if side not in ends:
+            raise ValueError(f"sides are {', '.join(ends)}")
+        a, b = ends[side]
+        middle = (a[0]*.45+b[0]*.55, a[1]*.45+b[1]*.55+.05)
+        line = [looks.picture_point(camera, *p, distance*far) for p, far in ((a, 1.), (middle, .95), (b, 1.05))]
+        made.append(branch(scene, line, .012*tall, leaf or .15*tall, shape, .8, color, 6, wind=wind, seed=seed+k, name=f"{name} {side}"))
+    return made

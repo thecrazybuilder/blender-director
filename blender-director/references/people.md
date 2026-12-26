@@ -60,7 +60,7 @@ def build(scene, shot, film):
   mira.pose(f, **mira.feel(t, cues, **pose))
   ```
 
-  The eyes jump first, then lids, brows and mouth follow, the head turns last, and the breath and parted lips show how strong it is. Two or three cues are enough for one shot. Keep most amounts between .2 and .7, because a strong feeling held back is easier to believe than a grimace.
+  The eyes jump first, then lids, brows and mouth follow, the head turns last, and the breath and parted lips show how strong it is. The body goes along: shoulders, back, arms and knees shrink, sag or open up. `'body': 0` in a cue leaves it still. Two or three cues are enough for one shot. Keep most amounts between .2 and .7, because a strong feeling held back is easier to believe than a grimace.
 - `blink` closes the lids. `alive` already blinks, breathes and moves the eyes a little. Call it on every frame.
 - `mira.wears['tank_top']`, `mira.hair` and `mira.body` are ordinary Blender objects, for example to add dust to a material.
 - `mira.where('eyes', f)` is the point between the eyes on a frame you have posed. Aim cameras, lights and the gaze of others at it. `mira.where('arm.R', f)` is the right hand, `'leg.L'` the left foot, and any bone name its joint. Works on every rig.

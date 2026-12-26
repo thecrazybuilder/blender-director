@@ -216,7 +216,7 @@ def _cover(ob, rig, length, color, dense, mess, clumps, lie, share, plush, seed,
     way -= normals*(way*normals).sum(1)[:, None]
     way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9)
     # Short on the face, the feet and the ears.
-    long = np.ones(len(at))
+    long, brush = np.ones(len(at)), np.zeros(len(at))
     ease = lambda t: np.clip(t, 0, 1)**2*(3-2*np.clip(t, 0, 1))
     if head:
         long = share["face"]+(1-share["face"])*ease((far/size-.15)/.75)
@@ -226,6 +226,8 @@ def _cover(ob, rig, length, color, dense, mess, clumps, lie, share, plush, seed,
         ends.update({link: .4*share["feet"] for digits in rig.plan.fingers.values() for chain in digits for link in rig.plan.chains[chain]})
         factor = np.array([sum(g.weight*ends.get(kinds[g.group], 1.) for g in v.groups)/max(1e-6, sum(g.weight for g in v.groups)) if v.groups else 1. for v in mesh.vertices])
         long *= rigs.relax(factor, edges, 6, .5)
+        if share["tail"] > 3:                           # A bushy tail is a brush: its hairs stand off and stick together in tufts.
+            brush = np.clip((long-1.5)/2, 0, 1)
     bald = np.zeros(len(at), bool)
     for e in getattr(rig, "eyes", ()):
         d = np.linalg.norm((world-np.array(e["middle"]))/[1, 1, e["tall"]], axis=1)/e["size"]
@@ -251,20 +253,21 @@ def _cover(ob, rig, length, color, dense, mess, clumps, lie, share, plush, seed,
     u, v = np.where(u+v > 1, 1-u, u), np.where(u+v > 1, 1-v, v)
     bary = np.column_stack([1-u-v, u, v])
     blend = lambda values: (values[tris[tri]]*bary.reshape(count, 3, *[1]*(values.ndim-1))).sum(1)
-    root, normal, flow, reach = blend(world), blend(normals), blend(way), blend(long)*length
+    root, normal, flow, reach, brush = blend(world), blend(normals), blend(way), blend(long)*length, blend(brush)
+    lie, mess, clumps = lie*(1-.40*brush), np.maximum(mess, .55*brush), np.maximum(clumps, .5*brush)
     normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
     side = np.cross(normal, flow)
     wild = pick.normal(size=(count, 3))
-    flow = flow+side*(.45*mess*wild[:, :1])
+    flow = flow+side*(.45*mess[:, None]*wild[:, :1])
     flow -= normal*(flow*normal).sum(1)[:, None]
     flow /= np.maximum(np.linalg.norm(flow, axis=1, keepdims=True), 1e-9)
     reach = reach*np.clip(1+.30*mess*wild[:, 1], .4, 1.6)
     rise = np.radians(np.clip(78-62*lie+16*mess*wild[:, 2], 6, 88))
     steps = 5
     t = np.linspace(0, 1, steps)
-    lines = root[:, None]+reach[:, None, None]*(flow[:, None]*(np.cos(rise)[:, None]*t+.25*lie*t*t)[:, :, None]
-                                                + normal[:, None]*(np.sin(rise)[:, None]*(t-.42*lie*t*t))[:, :, None])
-    if clumps > 0:
+    lines = root[:, None]+reach[:, None, None]*(flow[:, None]*(np.cos(rise)[:, None]*t+.25*lie[:, None]*t*t)[:, :, None]
+                                                + normal[:, None]*(np.sin(rise)[:, None]*(t-.42*lie[:, None]*t*t))[:, :, None])
+    if clumps.max() > 0:
         groups = pick.choice(count, max(1, count//14), replace=False)
         tree = KDTree(len(groups))
         for i, g in enumerate(groups.tolist()):

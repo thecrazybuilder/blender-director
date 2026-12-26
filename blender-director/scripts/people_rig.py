@@ -387,7 +387,8 @@ class Person(faces.Faced):
             place, turn = tr["head"]
             self.swings[frame] = turn, place+turn @ V((0, 0, .10*self.details["height"]/1.7))
 
-    def finish(self):
+    def finish(self, follow=1.):
+        super().finish(follow)
         if self.strands and self.swings:
             frames = sorted(self.swings)
             runs = np.split(frames, np.flatnonzero(np.diff(frames) > 1)+1)
@@ -396,7 +397,6 @@ class Person(faces.Faced):
         soft = [ob for ob in self.wears.values() if ob.get("fabric")]
         if soft and self.wind:
             fabric.blow(soft, self.wind, self.scene)
-        super().finish()
         for fc in self._curves() if soft else ():               # Cloth settles while the person already moves on at the same speed.
             if fc.data_path == f'pose.bones["{self.root}"].location':
                 fc.extrapolation = "LINEAR"

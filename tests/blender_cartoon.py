@@ -1,5 +1,6 @@
-"""Check cartoon.py: every animal and monster stands on the ground at its height, has a closed skin, looks, opens its mouth, walks and wears fur. No rendering."""
+"""Check cartoon.py: every animal and monster stands on the ground at its height, has a closed skin, bends without tearing, looks, opens its mouth, walks and wears fur. No rendering."""
 import sys
+import tempfile
 from pathlib import Path
 
 import bmesh
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"blender-director"/"s
 import anatomy  # noqa: E402
 import cartoon  # noqa: E402
 import faces  # noqa: E402
+import rig_check  # noqa: E402
 import rigs  # noqa: E402
 
 
@@ -68,6 +70,11 @@ for kind, height in (("cat", .3), ("fox", .5), ("dog", .7), ("horse", 1.9), ("ra
     assert low > -.02*height, (kind, "sinks into the ground", low/height)
     colors = {bpy.context.scene.objects[who.parts[0].name].material_slots[f.material_index].name for f in who.parts[0].data.polygons}
     assert {f"{kind.title()} coat", f"{kind.title()} pale", f"{kind.title()} inner ear"} <= colors, (kind, colors)
+    # Every joint bends to a hard pose without tearing the skin.
+    with tempfile.TemporaryDirectory() as home:
+        bpy.ops.wm.save_as_mainfile(filepath=str(Path(home)/"who.blend"))
+        answer = rig_check.evaluate(str(Path(home)/"who.blend"), None, str(Path(home)/"poses.png"), home)
+    assert answer["passed"], (kind, answer["problems"])
     print(kind, "ok", flush=True)
 
 # Every head is one closed skin on its own, and changes to it are seen.

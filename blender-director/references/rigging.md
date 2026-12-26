@@ -150,6 +150,7 @@ beast.pose(f, **beast.feel(t, [(0, {"happy": .5}, ball_at), (1.2, {"afraid": .8}
 - `eyes` also takes `white`, `pupil` ("round", "slit", "wide"), `iris_size`, `tall` for upright cartoon eyes, `out` for how much of the ball stands out, `turn` for eyes at the side of a head, `open` for sleepy (.4) to wide (.8) lids, `lids` and `rim` for their colors and `socket` for the swelling around them. Large eyes low on the face look young and friendly, small ones high up look old or dangerous.
 - `mouth` also takes `curve` for the line at rest, `inside`, `tongue`, `teeth` with `fangs=True` or `buck=True`, `lips` and `drop` for how far it opens. On a snout a mouth that is as long as the snout opens like a jaw. A beak or a metal jaw is an object of its own: `mouth={"jaw": lower_beak, "hinge": (y, z)}`.
 - Moods and sounds are those of people: `happy`, `sad`, `crying`, `angry`, `afraid`, `surprised`, `pain`, `disgusted`, `laughing`, `sly`, `worried`, `screaming`, `tired`, `say a` and so on. Everyday words such as `smile`, `scared` or `grin` work too. Chains named `ear` and `tail` join in, and `alive` flicks and sways them.
+- `feel` moves the whole body with the face: it shrinks and lifts the hands in fear, sags when sad, opens up with joy. Add `"body": .5` to a cue for less or `1.5` for more. Hold a strong pose for half a second or more before the next one, so that it can be read.
 - `add_face(eyes=..., mouth=..., brows=...)` gives a face to a finished model from [`autorig.person`](#bring-in-a-finished-person) that has none, such as a mannequin or a robot.
 - Look at the face from the front, from the side and with `blink=1` before animating.
 
@@ -187,7 +188,7 @@ Model a person or a creature with human arms (`plan.arm(..., human=True)`) with 
 - `palm={"arm.R": (0, -1, 0)}` turns a person's palm toward a direction in the world. A shorter vector such as `(0, -.5, 0)` turns it part of the way, so ease its length from 0 to 1. `fingers={"arm.R": direction}` bends the wrist until the fingers point that way.
 - Arms and hands of a person stop at the body, the clothes and the head, so a hand on the chest, the face or a thigh rests on the surface. Aim `reach` a little inside for firm contact. `ground=0` also stops them at a floor or table of that height. `solid=False` turns all of this off.
 - The shoulder of a raised arm comes up beside the neck by itself, on top of what `turn` gives it. `shrug=False` leaves the shoulders to `turn`.
-- `curve={"tail": (nod, tilt, turn)}` bends a whole chain by that total.
+- `curve={"tail": (nod, tilt, turn)}` bends a whole chain by that total. `turn={"tail1": ...}` swings the chain from its root.
 - `rig.walk(start, end, u, gait="walk")` returns these settings for a straight walk, with `u` from 0 to 1. Use `gait="trot"` for a faster animal. Change the result before posing, for example to turn the head.
 - `rig.on(ground, **pose)` puts any of these settings on hills, rocks or stairs: `rig.pose(f, **rig.on(hill, **rig.alive(t, **rig.walk(here, there, u))))`. Give `walk()` and `act()` flat points at height 0 as if there were no hill. Feet land on the ground and tilt with it, swinging feet clear the stones, knees bend on the way down, a person leans into the climb and the back of an animal lies along the slope. `ground` is an object from `land`, any other mesh, a list of them or a function of x and y. Only `hands()` goes around it. For stairs use a function with `tilt=False`. Walk around slopes steeper than about 25 degrees.
 - `rig.walk_time(start, end)` returns the seconds a person's walk should take. Less looks rushed, so move the start closer or lengthen the shot instead. Pass the same `stride` to both if you set one.
@@ -196,7 +197,24 @@ Model a person or a creature with human arms (`plan.arm(..., human=True)`) with 
 - `rig.alive(seconds, **pose)` adds breathing, small shifts of weight and glances to any settings. A character that holds still looks like a statue, so use it on every frame of a person's shot, also while they stand, walk or wave. Each character gets its own rhythm from its name. The feet stay where they are unless you give them a point with `reach`.
 - `rig.hands(seconds, moves, **pose)` makes a person's hands do something. See [below](#hands-that-act). Use it instead of `reach` for everything a hand touches.
 - `rig.misses` lists limbs that could not reach as (frame, limb, meters).
-- `rig.finish()` ends the bake. Pose every frame, in order.
+- `rig.finish()` ends the bake. Pose every frame, in order. It also adds follow-through: tails, ears, free arms, the back and the head lag behind a move, swing a little past its end and come to rest, more in a run than in a stroll. Feet stay planted, hands stay on what they touch and recorded people keep their recording. Do not animate that lag by hand. `finish(follow=.5)` makes it weaker, `follow=0` turns it off for machines and puppets.
+
+### Hang, cling and climb
+
+`rig.cling(bar, place)` holds on to a branch, rope, pole, trunk or ledge with hands and feet, for people, upright animals and animals on four legs:
+
+```python
+branch = [(-1.2, 0, 2.0), (0, 0, 2.05), (1.2, 0, 2.2)]                   # Points along its middle.
+who.pose(f, **who.feel(t, cues, **who.cling(branch, 1.1, thick=.03, swing=8*math.sin(3*t))))              # Hangs below it.
+who.pose(f, **who.cling(trunk, .8+.3*t, way=(0, 1, 0), thick=.16))       # Climbs on the far side of a trunk.
+who.pose(f, **who.cling(branch, 1.1, way="hang", thick=.03, kick=25*math.sin(6*t)))                       # Dangles by the hands.
+who.pose(f, **who.cling([(-2, 0, 3), (2, 0, 3)], 2, way="ledge", yaw=180, thick=0))                       # Clings to the edge of a cliff.
+```
+
+- `place` is the distance in meters from the first point to the middle of the body. Change it over time and the hands and feet let go and grab again by turns. Hold it still and everything holds.
+- `way` is `"under"`, `"on"`, `"hang"`, `"ledge"`, or the direction from the middle of a pole or trunk to the body. `hug` pulls the body close, `head=-1` turns it around, `swing` lets it swing around the bar.
+- `free=("arm.R",)` lets go with one hand, which hangs down or does what `hands()` says: `who.hands(t, {"arm.R": [(1.2, nut)]}, **who.cling(..., free=("arm.R",)))`.
+- Bend the branch where the weight hangs, and let it bounce when somebody lands on it or lets go.
 
 ### Hands that act
 

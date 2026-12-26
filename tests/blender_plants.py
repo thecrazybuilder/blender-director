@@ -5,6 +5,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
+from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Vector
 
 if not bpy.app.background:
@@ -77,6 +78,40 @@ def trees_and_haze():
     assert not plain, f"No haze on {plain}"
 
 
+def close_to_the_camera():
+    """A branch bends with its leaves, keeps a stretch free and tells where to hold on. Front leaves come in from the edge."""
+    import looks
+    scene, hill, _ = meadow(area=(0, 0, 1))
+    bough = plants.branch(scene, [(-1, 0, 2), (0, 0, 2.1), (1, 0, 2)], .03, leaf=.08, clear=[(.8, 1.3)])
+    assert abs(bough.length-2.01) < .05 and .004 < bough.thick(1.9) < bough.thick(.1) < .035
+    leaves = np.array([v.co for v in bough.leaves.data.vertices])
+    assert 100 < len(leaves) < 900
+    free, bent = bough.bar(), bough.bar(1.)
+    assert abs(free[-1].x-1) < .05 and .4 < (free[-1]-bent[-1]).z < .6 and (free[0]-bent[0]).length < 1e-6
+    bough.bend(1, 0.)
+    bough.bend(10, 1.)
+    low = []
+    for f in (1, 10):
+        scene.frame_set(f)
+        graph = bpy.context.evaluated_depsgraph_get()
+        low.append(np.array([v.co for v in bough.ob.evaluated_get(graph).data.vertices])[:, 2].min())
+    assert low[0]-low[1] > .3, low
+    bare = plants.branch(scene, [(0, 0, 1), (0, 0, 2)], .02, dense=0)
+    assert bare.leaves is None
+    plants.ferns(scene, [(0, 1, 0), (1, 1, 0)], .5)
+    cam = looks.camera(scene, target=(0, 0, 1), height=2)
+    left, = plants.framing(scene, cam, ("left",), .8)
+    tip = world_to_camera_view(scene, cam, left.bar()[-1])
+    assert 0 < tip.x < .25 and .3 < tip.y < .7 and .6 < tip.z < 1, tip
+    for call, words in ((lambda: plants.branch(scene, [(0, 0, 1), (0, 0, 2)], shape="star"), "shape is one of"), (lambda: plants.framing(scene, cam, ("middle",)), "sides are")):
+        try:
+            call()
+        except ValueError as error:
+            assert words in str(error), error
+        else:
+            raise AssertionError(words)
+
+
 def explains_what_is_wrong():
     scene, hill, _ = meadow(area=(0, 0, 1))
     for call, words in ((lambda: plants.grass(scene, 0.), "Give area="), (lambda: plants.grass(scene, hill, avoid=((0, 0, 90),)), "no room"),
@@ -89,7 +124,7 @@ def explains_what_is_wrong():
             raise AssertionError(words)
 
 
-for check in (grass_covers_the_ground, wind_moves_it, trees_and_haze, explains_what_is_wrong):
+for check in (grass_covers_the_ground, wind_moves_it, trees_and_haze, close_to_the_camera, explains_what_is_wrong):
     check()
     print("ok", check.__name__, flush=True)
 print("Passed plants")
