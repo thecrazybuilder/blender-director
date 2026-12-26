@@ -315,9 +315,29 @@ def joints(points, tris):
                     heel=np.array([sole[sole[:, 1] > rear-.02][:, 0].mean(), rear-.008, 0]),
                     hip=np.array([.45*width, section(level(hip), trunk)[:, 1].mean(), hip]))
         side["knee"] = center((hip+ankle)/2)
+    # Armor leaves its gaps at the joints, so a plate around the forearm ends at the elbow.
+    spots, same = np.unique(np.round(skin/1e-5).astype(int), axis=0, return_inverse=True)
+    tied = same.ravel()[tris]
+    piece = rigs._pieces(len(spots), np.concatenate((tied[:, :2], tied[:, 1:])))[same.ravel()]
+    def bracer(side, elbow):
+        line, wrist = side["line"], side["wrist"]
+        q = skin*[side["s"], 1, 1]
+        near = np.flatnonzero(q[:, 0] > line[side["end"]][0])
+        band = np.concatenate([np.argmin(((part[:, None]-line[None, :side["end"]])**2).sum(2), 1)
+                               for part in np.array_split(q[near], len(near)//20000+1)])
+        whole = np.bincount(piece)
+        for k in np.unique(piece[near]):
+            own = band[piece[near] == k]
+            if len(own) < whole[k]:
+                continue
+            low, high = np.quantile(own, (.02, .98))
+            around = np.ptp(q[piece == k], axis=0)[1:].min() > .6*side["wide"][int((low+high)/2)]
+            if around and abs(low-wrist) < .4*(elbow-wrist) and 0 < high-elbow < .35*(elbow-wrist):
+                return min(int(high), side["end"]-4)
+        return elbow
     back = lambda h, by: section(level(h), trunk & (np.abs(p[:, 0]) < .1))[:, 1].mean()+by
     low, high = hip+.01, neck-.025
-    found = dict(pelvis=(0, back(low, 0), low), waist=(0, back(low+.2*(high-low), .003), low+.2*(high-low)),
+    found = dict(pelvis=(0, back(low, 0), low), waist=(0, back(low+.28*(high-low), .003), low+.28*(high-low)),
                  chest=(0, back(low+.6*(high-low), .01), low+.6*(high-low)), neck=(0, back(neck, 0), high),
                  head=(0, back(neck, 0), neck+.03), top=(0, back(neck, 0), 1))
     found = {k: np.array(v) for k, v in found.items()}
@@ -325,6 +345,7 @@ def joints(points, tris):
         line, wrist = side["line"], _at(side["line"], side["wrist"])
         middle = range(side["wrist"]+4, side["end"]+1)
         elbow = min(middle, key=lambda i: abs(np.linalg.norm(line[i]-side["shoulder"])-1.03*np.linalg.norm(line[i]-wrist)))
+        elbow = bracer(side, elbow)
         side.update(wrist=wrist, elbow=line[elbow], fingers=line[1], trunk=trunk, pit=pit)
         long = np.linalg.norm(line[1]-wrist)
         # The flanks stay with the body when an arm goes up.
@@ -344,7 +365,7 @@ def _read(scene, path):
     """Everything in a model file, linked to the scene."""
     path = Path(path).expanduser()
     if not path.is_file():
-        raise ValueError(f"No model at {path}")
+        raise ValueError(f"No model at {path}. Put it in the film folder and list it in the shot's assets")
     before = set(bpy.data.objects)
     if path.suffix.lower() == ".blend":
         with bpy.data.libraries.load(str(path)) as (source, wanted):
@@ -560,10 +581,10 @@ def _hang(plan, body, side, arm, size):
         elbow = a+down*(b-a).length
         wrist = elbow+bent*(c-b).length
         tip = wrist+bent*(d-c).length
-        # Upper arms may rest against the chest. Forearms and hands stay clear of the hips.
+        # A sleeve may press against the shirt. Forearms and hands stay clear of the hips.
         spots = np.array([a+down*(b-a).length, *(elbow+bent*(c-b).length*t for t in (.33, .67, 1)), *(wrist+(tip-wrist)*t for t in (.35, .7))])
         gap = np.array([np.linalg.norm(skin-p, axis=1).min() for p in spots])/size
-        if (gap > np.array([.75, .75, .75, .75, .65, .6])*side["r"]+.004).all():
+        if (gap > np.array([.5, .65, .65, .75, .65, .6])*side["r"]+.004).all():
             break
     first = (b-a).normalized().rotation_difference(down).to_matrix()
     second = (first @ (c-b)).normalized().rotation_difference(bent).to_matrix() @ first

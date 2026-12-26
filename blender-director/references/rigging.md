@@ -17,11 +17,13 @@ def build(scene, shot, film):
     bpy.ops.mesh.primitive_plane_add(size=40)
     hero = autorig.person("Hero", scene, "models/hero.glb", height=1.75)
     here, there = (0, 1.8, 0), (0, 0, 0)
+    arrive = hero.walk_time(here, there)                    # Seconds at a relaxed pace.
     for f in range(1, scene.frame_end+1):
-        pose = hero.walk(here, there, (f-1)/60)
-        if f > 61:
-            pose = hero.wave((f-61)/72, at=there, yaw=pose["yaw"])
-        hero.pose(f, **pose)
+        t = (f-1)/scene.render.fps
+        pose = hero.walk(here, there, t/arrive)
+        if t > arrive+.3:                                   # A short pause, then the wave.
+            pose = hero.wave((t-arrive-.3)/3, at=there, yaw=pose["yaw"])
+        hero.pose(f, **hero.alive(t, **pose))               # Breathing and small shifts of weight.
     hero.finish()
     looks.camera(scene, target=(0, 0, .95), height=2.4)
     looks.apply(scene, shot["style"], target=(0, 0, 1))
@@ -31,7 +33,7 @@ def build(scene, shot, film):
 - The model needs a head, two arms and two legs, standing straight with its arms away from its sides. A T-pose or A-pose is best. It may face any way, have any size and carry an old skeleton, which is replaced. The character ends up at the center of the scene, facing −Y.
 - An error says what is wrong with an unsuitable model, for example one that is sitting or has its arms against its body. Pick another model or change its pose in Blender. Four-legged animals need a [plan](#model-plan-bind-pose).
 - Hands that are modeled with separate fingers get finger bones for `grip`. Other hands stay in one piece.
-- Loose skirts, capes and very baggy trousers follow the nearest bones. Check them in motion.
+- Long hair slides over clothes. Loose skirts, capes and very baggy trousers follow the nearest bones, so check them in motion.
 - Use only models you have the right to use, and keep their license with the film.
 - Building takes about 5 to 20 seconds for each character. Run the [pose test](#test-the-joints) once and look at its pictures.
 
@@ -134,8 +136,10 @@ The knee or elbow must be slightly bent, because that sets which way it folds. A
 - `grip={"arm.R": 1}` makes a fist, 0 is a relaxed hand and −1 a flat one. It needs fingers.
 - `palm={"arm.R": (0, -1, 0)}` turns a person's palm toward a direction in the world. A shorter vector such as `(0, -.5, 0)` turns it part of the way, so ease its length from 0 to 1.
 - `curve={"tail": (nod, tilt, turn)}` bends a whole chain by that total.
-- `rig.walk(start, end, u, gait="walk")` returns these settings for a straight walk, with `u` from 0 to 1. Use `gait="trot"` for a faster animal. Change the result before posing, for example to turn the head. A person's step takes about .5 s.
+- `rig.walk(start, end, u, gait="walk")` returns these settings for a straight walk, with `u` from 0 to 1. Use `gait="trot"` for a faster animal. Change the result before posing, for example to turn the head.
+- `rig.walk_time(start, end)` returns the seconds a person's walk should take. Less looks rushed, so move the start closer or lengthen the shot instead. Pass the same `stride` to both if you set one.
 - `rig.wave(u, at, yaw, arm="arm.R")` returns the settings for a person's friendly wave, from hand down to hand down. Give it about 3 s.
+- `rig.alive(seconds, **pose)` adds breathing, small shifts of weight and glances to any settings. A character that holds still looks like a statue, so use it on every frame of a person's shot, also while they stand, walk or wave. Each character gets its own rhythm from its name.
 - `rig.misses` lists limbs that could not reach as (frame, limb, meters).
 - `rig.finish()` ends the bake. Pose every frame, in order.
 

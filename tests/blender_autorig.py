@@ -91,6 +91,88 @@ def finds():
         assert reach(1) < reach(0)-.02 and reach(-1) >= reach(0)-1e-4
 
 
+def moves():
+    """Nothing starts or stops dead, nobody freezes, and a crowd does not move in unison."""
+    scene = fresh()
+    a, b = (rigs.Rig(name, scene, rigs.person()) for name in ("Ann", "Ben"))
+    here, there = Vector((0, 1.6, 0)), Vector((0, 0, 0))
+    arrive = a.walk_time(here, there)
+    assert 1.5 < arrive < 4 and a.walk_time(here, there, stride=.6) < arrive
+
+    def settings(rig, t):
+        return rig.walk(here, there, t/arrive) if t < arrive+.3 else rig.wave((t-arrive-.3)/3, at=there)
+    names = ("pelvis", "chest", "head", "arm.L hand", "arm.R hand")
+    for rig, life in ((a, False), (a, True)):
+        track = []
+        for i in range(int((arrive+4)*24)):
+            pose = settings(rig, i/24)
+            tr = rig.pose(None, **(rig.alive(i/24, **pose) if life else pose))
+            track.append([tr[n][0] for n in names])
+        steps = [[q-p for p, q in zip(one, two)] for one, two in zip(track, track[1:])]
+        for one, two in zip(steps, steps[1:]):
+            for name, p, q in zip(names, one, two):
+                assert (q-p).length < (.022 if "hand" in name else .006), (life, name, len(track), (q-p).length)
+        still = [max(v.length for v in step[:3]) for step in steps]
+        assert not life or sum(d < 2e-5 for d in still) < 3, "The body freezes"
+    assert not a.misses, a.misses[:3]
+    ann, ben = (rig.pose(None, **rig.alive(2, **rig.wave(.45)))["arm.R hand"][0] for rig in (a, b))
+    assert .005 < (ann-ben).length < .3, (ann, ben)
+
+
+def dressed():
+    """A plate stays stiff, small parts that touch stay together, and a raised arm lifts clothes without hiding the hair."""
+    scene = fresh()
+    mesh, true = body(scene, 0)
+    shoulder, elbow, wrist = (true[f"arm.R {part}"]*1.7 for part in ("upper", "lower", "hand"))
+    plate = tube(elbow-(wrist-elbow)*.16, elbow+(wrist-elbow)*.93, .058)          # This armor bends higher up.
+    flower = [ball((-.125, -.125, 1.33), (.016,)*3), ball((-.148, -.120, 1.318), (.010,)*3)]
+    bpy.ops.object.select_all(action="DESELECT")
+    for ob in (mesh, plate, *flower):
+        ob.select_set(True)
+    bpy.context.view_layer.objects.active = mesh
+    counts = [len(ob.data.vertices) for ob in (mesh, plate, *flower)]
+    bpy.ops.object.join()
+    lock = tube((-.055, -.06, 1.60), (-.175, -.100, 1.15), .014)
+    bpy.context.view_layer.objects.active = lock
+    cut = lock.modifiers.new("Cut", "REMESH")
+    cut.mode, cut.voxel_size = "VOXEL", .006
+    bpy.ops.object.modifier_apply(modifier=cut.name)
+    before = [v.co.copy() for v in lock.data.vertices]
+    rig = autorig.person("Hero", scene, [mesh, lock])
+    hair, skin = (next(ob for ob in rig.parts if ("Loose hair" in ob.vertex_groups) == loose) for loose in (True, False))
+    assert [m.type for m in hair.modifiers] == ["ARMATURE", "SHRINKWRAP"]
+
+    def shape(ob):
+        graph = bpy.context.evaluated_depsgraph_get()
+        graph.update()
+        return [ob.matrix_world @ v.co for v in ob.evaluated_get(graph).data.vertices]
+    edge = lambda pts, own: [(pts[i]-pts[j]).length for i, j in zip(own, own[7:]+own[:7])]
+    starts = [sum(counts[:k]) for k in range(5)]
+    plain, stiff = [v.co.copy() for v in skin.data.vertices], [list(range(*starts[k:k+2])) for k in (1, 2, 3)]
+    stiff = [stiff[0], stiff[1]+stiff[2]]
+    rig.pose(None, **rig.wave(.45))
+    bpy.context.view_layer.update()
+    now = shape(skin)
+    for name, own, slack in (("plate", stiff[0], .018), ("flower", stiff[1], .0005)):
+        worst = max(abs(p-q) for p, q in zip(edge(plain, own), edge(now, own)))
+        assert worst < slack, (name, worst)
+    from mathutils.bvhtree import BVHTree
+
+    def hidden():
+        """How far the hair sinks into the body in front of the shoulder."""
+        bpy.context.view_layer.update()
+        tree, deep = BVHTree.FromObject(skin, bpy.context.evaluated_depsgraph_get()), 0
+        for p in shape(hair):
+            q, normal, _, _ = tree.find_nearest(p)
+            deep = max(deep, (q-p).dot(normal)) if p.z < 1.45 else deep
+        return deep
+    rig.pose(None, turn={"arm.R upper": (-60, 0, 0)})
+    slides = hidden()
+    hair.modifiers[1].show_viewport = False
+    assert slides < .012 and hidden() > 2*slides+.005, f"Hair is {slides:.3f} m inside the body, {hidden():.3f} without sliding"
+    assert len(before) == len(hair.data.vertices)
+
+
 def files():
     """The example in the guide, with a file that has an old skeleton, a prop, long hair and glowing materials."""
     scene = fresh()
@@ -173,7 +255,7 @@ def refuses():
 
 if __name__ == "__main__":
     chosen = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
-    for test in (finds, files, refuses):
+    for test in (finds, moves, dressed, files, refuses):
         if not chosen or test.__name__ in chosen:
             test()
             print("Passed", test.__name__, flush=True)
