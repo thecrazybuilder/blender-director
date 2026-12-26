@@ -22,6 +22,8 @@ It saves `assets/people/mira.jpg` with the whole body, a portrait and the main e
 
 ## Pose and animate
 
+For whole-body action such as running, sitting down, fighting or falling, [play a recording of a real person](moves.md) and add the gaze, face and hands described here.
+
 `people.person` returns a rig with every method in [the rigging guide](rigging.md): `pose`, `walk`, `wave`, `alive`, `reach`, `grip`. It adds a gaze, a face, blinks and speech. The name must appear in the stage code or the shot. Files are packed by themselves, so `assets` needs no entry.
 
 ```python

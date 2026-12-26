@@ -7,7 +7,7 @@ If `create_film` is not in your tool list, the server is read-only. Ask the user
 ## Workflow
 
 1. Call `check_setup`. If something is missing, tell the user how to fix it.
-2. Read the `direction` guide. It sets the creative and review standards. Read `people`, `actors`, `rigging`, `looks`, `motion` or `acting` when the film needs them. To recreate or match a clip, call `study_clip` and read the `study` guide first. The `example` guide is a complete stage file.
+2. Read the `direction` guide. It sets the creative and review standards. Read `people`, `moves`, `actors`, `rigging`, `looks`, `motion` or `acting` when the film needs them. To recreate or match a clip, call `study_clip` and read the `study` guide first. The `example` guide is a complete stage file.
 3. Call `create_film` with a folder name, length, frame rate, size and style. To continue earlier work, use `list_films` instead.
 4. Rewrite `film.json` with `write_project_file` and `replace=true`. Give every shot a stable id, a length in frames and an action. Match shot lengths to the story.
 5. Write `stage.py`. It defines `build(scene, shot, film)` and is called once per shot. Start with plain blocks for the sets and props. Get the camera, timing and movement right first, because those decide whether the film works.
@@ -46,11 +46,11 @@ def build(scene, shot, film):
     looks.apply(scene, shot["style"], target=(0, 0, 1))
 ```
 
-The scene starts empty at frame 1 with the right length, size and frame rate. The stage must set a camera. `actors`, `people`, `rigs`, `autorig`, `looks`, `polyhaven`, `acting`, `beats`, `sound`, `motion` and `performance` can be imported directly. Put shared models in a helper such as `cast.py` and list it in `assets`, so changes to it rebuild the shots.
+The scene starts empty at frame 1 with the right length, size and frame rate. The stage must set a camera. `actors`, `people`, `moves`, `rigs`, `autorig`, `looks`, `polyhaven`, `acting`, `beats`, `sound`, `motion` and `performance` can be imported directly. Put shared models in a helper such as `cast.py` and list it in `assets`, so changes to it rebuild the shots.
 
 ## Limits
 
 - Finished shots are kept when a render stops or the chat closes. Call `start_render` with the same mode to resume. A Mac or Windows computer stays awake by itself during a render, but a closed laptop can still sleep. On Linux, ask the user to turn off automatic sleep.
 - Editing one shot's fields or length rebuilds only that shot, unless other shots' code uses `shot["offset"]`. Changing `stage.py` rebuilds every shot that uses it. For long films give shots separate `script` files.
-- `write_project_file` handles text files only. `add_asset` downloads models, surfaces and skies from Poly Haven, and `make_person` downloads people. Ask the user to copy any other models, pictures, voices and music into the film folder, then list them in `assets`, `audio`, `mix` or `score`.
+- `write_project_file` handles text files only. `add_asset` downloads models, surfaces and skies from Poly Haven, `make_person` downloads people and `add_move` downloads recorded movement. Ask the user to copy any other models, pictures, voices and music into the film folder, then list them in `assets`, `audio`, `mix` or `score`.
 - Landmark tracking, side-by-side clips and sound balancing are command-line tools. They need an AI with shell access.

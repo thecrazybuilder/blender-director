@@ -7,7 +7,8 @@
 
 Characters face -Y with their left on +X. Z is up and the ground is z = 0. Units are meters and degrees.
 """
-from math import asin, atan2, ceil, cos, degrees, floor, pi, radians, sin
+from math import asin, atan2, ceil, cos, degrees, floor, hypot, pi, radians, sin
+from pathlib import Path
 from zlib import crc32
 
 import bpy
@@ -917,7 +918,7 @@ class Rig(Keyed):
             point.z = 0
         return point
 
-    def pose(self, frame, at=(0, 0, 0), yaw=0., turn=None, reach=None, foot=None, curve=None, grip=None, palm=None):
+    def pose(self, frame, at=(0, 0, 0), yaw=0., turn=None, reach=None, foot=None, curve=None, grip=None, palm=None, move=None):
         """Pose the whole character and key it. Use None as the frame to preview.
 
         at      where the character stands, with z lifting or lowering the body while its feet stay down
@@ -930,7 +931,10 @@ class Rig(Keyed):
         curve   {chain: (nod, tilt, turn)} spread along a tail, ear or tentacle
         grip    {arm: amount} closes the fingers. 0 is relaxed, 1 a fist and -1 a flat hand.
         palm    {arm: direction} turns the palm that way in the world. A vector shorter than 1 turns it part of the way.
+        move    recorded movement from act(). Everything above except at, yaw and foot adds to it.
         """
+        if move:
+            grip = {**move["grip"], **(grip or {})}
         turn, reach, foot, curve, grip, palm = (dict(d or {}) for d in (turn, reach, foot, curve, grip, palm))
         for given, known, kind in ((turn, self.joints, "bone"), (reach, self.limbs, "limb"),
                                    (foot, self.limbs, "limb"), (curve, self.plan.chains, "chain"), (grip, self.curl, "hand with fingers"),
@@ -953,17 +957,23 @@ class Rig(Keyed):
         tr, solved = {}, {}
         for name, (parent, a, _) in self.joints.items():
             if parent is None:
-                point, base = at+face @ a, face
+                point, base = (move["root"], Matrix.Identity(3)) if move else (at+face @ a, face)
             else:
                 above, base = tr[parent]
                 point = above+base @ (a-self.joints[parent][1])
             if name in toes_of:
                 tr[name] = point, solved[toes_of[name]][3] @ rotation(turn.get(name, (0, 0, 0)))
                 continue
+            if move:
+                base = base @ move["local"].get(name, Matrix.Identity(3))
             limb, part = limb_of.get(name, (None, 0))
             spec = self.limbs.get(limb)
             solve = limb and (spec["planted"] or limb in reach)
-            if solve and part == 0:
+            if solve and part == 0 and move and spec["planted"] and limb not in reach:
+                ankle, turned, toes, bend = move["feet"][limb]
+                start, first, joint, second, reached = self._two_bones(frame, limb, spec, point, base, ankle, bend)
+                solved[limb] = (start, first), (joint, second), (reached, turned), toes
+            elif solve and part == 0:
                 solved[limb] = self._limb(frame, limb, spec, point, base, ground, face, reach.get(limb), foot.get(limb))
             if solve:
                 tr[name] = solved[limb][part]
@@ -1028,6 +1038,13 @@ class Rig(Keyed):
             way, rest = (base.transposed() @ (goal-start)).normalized(), (c-a).normalized()
             free = V(((1 if a.x >= 0 else -1)*.5*(1+way.z), .25+.75*max(0., -way.z), -1)).normalized()
             bend = base @ spec["bend"].lerp(free, ease(degrees(way.angle(rest, 0))/60))
+        start, first, joint, second, reached = self._two_bones(frame, limb, spec, start, base, wrist, bend)
+        last = turned if spec["planted"] else second @ rotation(angles)
+        return (start, first), (joint, second), (reached, last), toes
+
+    def _two_bones(self, frame, limb, spec, start, base, wrist, bend):
+        """Bend an elbow or knee so that the limb ends at a point."""
+        a, b, c = (self.joints[n][1] for n in spec["bones"])
         joint, reached = solve_ik(start, wrist, bend, (b-a).length, (c-b).length)
         if (reached-wrist).length > .0001:
             self.misses.append((frame, limb, round((reached-wrist).length, 4)))
@@ -1042,8 +1059,7 @@ class Rig(Keyed):
             side = base @ rest_side
         first = frame_of(joint-start, side) @ frame_of(b-a, rest_side).transposed()
         second = frame_of(reached-joint, side) @ frame_of(c-b, rest_side).transposed()
-        last = turned if spec["planted"] else second @ rotation(angles)
-        return (start, first), (joint, second), (reached, last), toes
+        return start, first, joint, second, reached
 
     def leg_length(self, limb):
         a, b, c = (self.joints[n][1] for n in self.limbs[limb]["bones"])
@@ -1057,6 +1073,109 @@ class Rig(Keyed):
         """Ground points that keep the feet in place while the body above them moves."""
         face = Matrix.Rotation(radians(yaw), 3, "Z")
         return {n: V((at[0], at[1], 0))+face @ self.home(n) for n, spec in self.limbs.items() if spec["planted"]}
+
+    def act(self, recording, seconds, at=(0, 0, 0), yaw=0., start=0., speed=1., loop=False, mirror=False):
+        """Settings for pose() from a recording that moves.py saved in the film.
+
+        seconds   time since this person began the movement
+        at, yaw   where the hips are above at the start and which way the movement travels, or faces if it stays
+        start     seconds to skip at the beginning of the recording
+        loop      repeat the part that repeats best, for a long run or walk
+        mirror    swap left and right"""
+        need = start+seconds*speed
+        fit = self._take(recording, mirror, loop, need)
+        root, local, feet = fit.at(need)
+        first, *_ = fit.at(start)
+        i = min(fit.count-1, round(start*fit.rate))
+        span = fit.root[min(fit.count-1, i+round(1.5*fit.rate)) if loop else -1]-first
+        heads = atan2(span[0], -span[1]) if hypot(span[0], span[1]) > .8 else fit.yaw[i]
+        face = Matrix.Rotation(radians(yaw)-heads, 3, "Z")
+        place = lambda p: V(at)+face @ V((p[0]-first[0], p[1]-first[1], p[2]))
+        stand, out = {}, {n: Matrix(r.tolist()) for n, r in local.items()}
+        out[self.root] = face @ out[self.root]
+        for limb, (ankle, turned, bend, down) in feet.items():
+            turned = face @ Matrix(turned.tolist())
+            ahead = turned @ V((0, -1, 0))
+            level = Matrix.Rotation(atan2(ahead.x, -ahead.y), 3, "Z")        # Toes stay on the ground under a lifted heel.
+            toes = level if ahead.z < 0 and down > .5 else turned.to_quaternion().slerp(level.to_quaternion(), .5*down if ahead.z < 0 else 0).to_matrix()
+            stand[limb] = place(ankle), turned, toes, face @ V(bend)
+        now = place(root)
+        hold = min(.6, .2*max(0., fit.pace[min(fit.count-1, round(need*fit.rate))]-1))         # Recordings have no fingers. People who run half close them.
+        return dict(move=dict(root=now, local=out, feet=stand, grip=dict.fromkeys(self.curl, hold)), at=(now.x, now.y, at[2] if len(at) > 2 else 0),
+                    yaw=yaw+degrees(float(np.interp(need*fit.rate, np.arange(fit.count), fit.yaw))-heads))
+
+    def perform(self, seconds, script, at=(0, 0, 0), yaw=0., blend=.4):
+        """Recordings one after another. Each starts where the last one is at that moment and goes on in its direction.
+
+        script    [(time, recording), (time, recording, {'loop': True, 'yaw': 30})], with times on the same clock as seconds
+        yaw       in a recording's settings, a turn away from the last direction
+        blend     seconds for the change from one to the next"""
+        before = done = old = clock = None
+        for n, (begin, recording, *more) in enumerate(script):
+            if n and seconds < begin:
+                break
+            own = dict(more[0]) if more else {}
+            fade, turn = own.pop("blend", blend), own.pop("yaw", 0.)
+            if n:
+                last = before(begin)
+                at, yaw = own.pop("at", last["at"]), last["yaw"]
+                if own.get("loop") and "start" not in own:      # Come in on the same foot.
+                    new = self._take(recording, own.get("mirror", False), True, 2.)
+                    here = old.step(clock(begin))
+                    own["start"] = min((k/30 for k in range(45)), key=lambda s: np.linalg.norm(new.step(s)-here))
+            speed, start = own.get("speed", 1.), own.get("start", 0.)
+            clock = lambda t, begin=begin, speed=speed, start=start: start+max(0., t-begin)*speed
+            before = lambda t, r=recording, begin=begin, own=own, at=at, yaw=yaw+turn: self.act(r, max(0., t-begin), at=at, yaw=yaw, **own)
+            now = before(seconds)
+            old = self._take(recording, own.get("mirror", False), own.get("loop", False), clock(seconds))
+            done = now if not n or seconds >= begin+fade else self.blend(done, now, ease((seconds-begin)/fade))
+        return done
+
+    def _take(self, recording, mirror, loop, need):
+        import moves
+        path = Path(recording) if str(recording).endswith(".bvh") else Path.cwd()/moves.FOLDER/f"{recording}.bvh"
+        if not path.is_file():
+            raise FileNotFoundError(f"The film has no recording {recording}. Save it first with the add_move tool or moves.py add.")
+        takes, key = self.__dict__.setdefault("takes", {}), (str(path), mirror, loop)
+        if key not in takes or loop and takes[key].seconds < need:
+            take = moves.Take(path, mirror)
+            takes[key] = moves.Fit(self, take.loop(max(20., 2*need)) if loop else take)
+        return takes[key]
+
+    def blend(self, a, b, w):
+        """Settings between two sets for pose(), for example from a walk into a recorded fall. 0 gives a and 1 gives b.
+        Move w from 0 to 1 over a fifth of a second to half a second while both keep moving."""
+        w = max(0., min(1., w))
+        body = ("at", "yaw", "turn", "reach", "foot", "curve", "palm", "move")
+        whole = []
+        for p in (a, b):
+            tr = Rig.pose(self, None, **{k: v for k, v in p.items() if k in body})
+            local, feet = {}, {}
+            for n, (parent, *_) in self.joints.items():
+                local[n] = (tr[parent][1].transposed() if parent else Matrix.Identity(3)) @ tr[n][1]
+            for limb, spec in self.limbs.items():
+                if spec["planted"]:
+                    hip, knee, ankle = (tr[n] for n in spec["bones"])
+                    toes = tr[spec["toes"]][1] if "toes" in spec else ankle[1]
+                    feet[limb] = ankle[0], ankle[1], toes, hip[1] @ spec["bend"]
+            whole.append((tr[self.root][0], local, feet))
+        turn = lambda x, y: x.to_quaternion().slerp(y.to_quaternion(), w).to_matrix()
+
+        def between(x, y):
+            some = x if x is not None else y
+            if isinstance(some, dict):                  # Such as face or grip. What one side does not name is 0 there.
+                x, y = x or {}, y or {}
+                return {k: x.get(k, 0)+(y.get(k, 0)-x.get(k, 0))*w for k in {**x, **y}}
+            if x is None or y is None:
+                return some
+            return tuple(p+(q-p)*w for p, q in zip(x, y)) if hasattr(some, "__len__") else x+(y-x)*w
+        (r0, l0, f0), (r1, l1, f1) = whole
+        out = {k: between(a.get(k), b.get(k)) for k in {**a, **b} if k not in body}
+        swing = (b.get("yaw", 0)-a.get("yaw", 0)+180) % 360-180
+        grips = [(p.get("move") or {"grip": dict.fromkeys(self.curl, 0)})["grip"] for p in (a, b)]
+        return {**out, "at": between(tuple(a.get("at", (0, 0, 0))), tuple(b.get("at", (0, 0, 0)))), "yaw": a.get("yaw", 0)+swing*w,
+                "move": dict(root=r0.lerp(r1, w), grip=between(*grips), local={n: turn(l0[n], l1[n]) for n in l0},
+                             feet={n: (f0[n][0].lerp(f1[n][0], w), turn(f0[n][1], f1[n][1]), turn(f0[n][2], f1[n][2]), f0[n][3].lerp(f1[n][3], w)) for n in f0})}
 
     def alive(self, seconds, **pose):
         """Add breathing, small shifts of weight and glances to settings for pose(). Nobody stands perfectly still.
@@ -1079,7 +1198,9 @@ class Rig(Keyed):
             if bone in self.joints:
                 turn[bone] = tuple(a+b for a, b in zip(angles, turn.get(bone, (0, 0, 0))))
         for arm in self.curl:
-            grip[arm] = grip.get(arm, 0)+.05*drift(4.7, 23+len(arm)+(self.joints[f"{arm} hand"][1].x > 0))
+            grip[arm] = grip.get(arm, (pose.get("move") or {"grip": {}})["grip"].get(arm, 0))+.05*drift(4.7, 23+len(arm)+(self.joints[f"{arm} hand"][1].x > 0))
+        if pose.get("move"):                            # A recorded person already shifts their weight.
+            return {**pose, "turn": {**(pose.get("turn") or {}), "chest": add["chest"]} if "chest" in self.joints else pose.get("turn"), "grip": grip}
         yaw, at = pose.get("yaw", 0.), V(pose.get("at", (0, 0, 0)))
         reach = {**self._stay(at, yaw), **(pose.get("reach") or {})}
         at += Matrix.Rotation(radians(yaw), 3, "Z") @ V((-.013*size*side, 0, -.006*size-.0015*size*breath))   # With soft knees.

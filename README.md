@@ -66,6 +66,7 @@ If you also use another Blender connection, mention Blender Director by name.
 ## Features
 
 - **Realistic people:** describe a person and get one with a real face, hair and clothes, ready to walk, look around, react and talk. Built from [MakeHuman](https://static.makehumancommunity.org) parts.
+- **Real movement:** about 2,400 recordings of people walking, running, fighting, dancing, falling and acting. Any person in your film can perform them, with their feet planted. From the [CMU motion capture library](https://mocap.cs.cmu.edu).
 - **Characters:** a ready-made clay-style actor with walking, gestures, hand poses, expressions and lip sync.
 - **Rigging:** gives any person, animal or creature a skeleton that bends smoothly and walks with planted feet, then tests every joint.
 - **Bring your own character:** drop in a 3D model of a person and it finds the joints and fingers by itself, ready to walk and wave.

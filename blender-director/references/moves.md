@@ -1,0 +1,55 @@
+# Recorded movement
+
+`moves` gives people real human movement: about 2,400 recordings of walks, runs, fights, sports, dances, falls, gestures and moods. A recorded run has the weight, timing and small irregularities that posed keys lack. Use it for full-body action on realistic and semi-realistic people. Pose by hand, or exaggerate a recording, when the style is cartoon or clay.
+
+## Find and save a movement
+
+With MCP use `find_moves` and `add_move`. `D` is this skill's scripts folder.
+
+```sh
+python3 "$D/moves.py" search "scared look around" --seconds 5
+python3 "$D/moves.py" add work/film 79_73 16_35
+```
+
+Search with plain verbs and moods, one action at a time. Try a second word when the first finds little: `stumble`, `trip`, `fall`. Results give the length, distance and speed. `more_takes` lists other recordings of the same action, so two people in a shot can move differently.
+
+`add` saves the recording and draws `assets/moves/ID.jpg`, sixteen poses with their times. **Look at the picture** and note at which second the part you need starts. The left side is blue and the right side is orange.
+
+## Play it
+
+It works on every rig with two arms and two legs from [people](people.md), [autorig](rigging.md#bring-in-a-finished-person) or `rigs.person`. The size is adapted, feet that carry weight stay planted, and shoes stay above the ground.
+
+```python
+import bpy, looks, people
+
+def build(scene, shot, film):
+    bpy.ops.mesh.primitive_plane_add(size=60)
+    mira = people.person(scene, 'mira')
+    script = [(0, '07_01', {'loop': True}),            # Walk,
+              (2, '16_35', {'loop': True}),            # break into a run after two seconds,
+              (5, '90_18', {'start': .4})]             # and go down three seconds later.
+    for f in range(1, scene.frame_end+1):
+        t = (f-1)/scene.render.fps
+        pose = mira.perform(t, script, at=(0, 6, 0), yaw=0)
+        mira.pose(f, **mira.alive(t, look=(0, -8, 1.4), face={'afraid': .6}, attention=.4, **pose))
+    mira.finish()
+    looks.camera(scene, target=(0, 1, 1), lens=35)
+    looks.apply(scene, shot['style'], target=(0, 1, 1))
+```
+
+- `perform(t, script, at, yaw)` plays recordings one after another. Each begins where the last one is at that moment and continues in its direction. `yaw` is the direction of travel, or where the person faces when they stay in place. 0 is toward -Y.
+- `act(ID, t, at, yaw, start, speed, loop, mirror)` plays one recording. `start` skips seconds at the beginning, `mirror` swaps left and right, and `loop` repeats the part that repeats best. A recording that does not loop holds its last pose, so begin the next one before it ends.
+- `blend(a, b, w)` mixes any two poses, for example a hand-posed `pose()` dictionary with a recording. Move `w` from 0 to 1 over .2 to .5 seconds.
+- Everything else adds to the recording. `turn={'head': (0, 0, 20)}` turns a bone further, `reach={'arm.R': (x, y, z)}` puts a hand on a prop, and `face`, `look`, `grip` and `alive` work as usual.
+- Keep `speed` between .85 and 1.2. Look for a faster recording rather than speeding up a slow one.
+
+## Make it believable
+
+- Recordings have no faces, eyes or fingers. Always add a gaze and an expression. Hands are relaxed and half close in a run. Set `grip` for a fist or a held prop.
+- Recordings know nothing about your set. Move the set or the person until a seat is under the hips and a wall is where the hand goes, or correct the hands with `reach`. `act(...)['move']['root']` gives the position of the hips.
+- Offset people in a group by a third of a second or more and give each their own take.
+- A skirt or an open coat follows the legs but does not fall by itself. Choose trousers for people who fall, lie down, climb or sit on the floor.
+- Cut the preparation away with `start`. Many recordings begin and end with someone standing still.
+- Watch the draft at normal speed and compare it with a [reference](finding.md) of the same action. Check the hands against the body and props, because proportions differ from person to person.
+
+The movement comes from the CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu), converted by Bruce Hahne. It is free in any film, including commercial ones. Do not sell the recordings themselves. A line in the credits is appreciated.

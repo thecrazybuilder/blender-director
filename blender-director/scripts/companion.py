@@ -14,7 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 if sys.platform=='darwin':
     # Desktop launches sometimes omit Homebrew. Prefer explicitly configured tools.
     os.environ['PATH']=os.pathsep.join([os.environ.get('PATH',os.defpath),'/opt/homebrew/bin','/usr/local/bin'])
-import director, media, audit, review, rig_check, find_refs, studio, polyhaven, people, study
+import director, media, audit, review, rig_check, find_refs, studio, polyhaven, people, moves, study
 FLAGS={a for a in sys.argv[1:] if a.startswith('--')}
 PLACES=[a for a in sys.argv[1:] if not a.startswith('--')]
 if FLAGS-{'--produce','--config'} or len(PLACES)>1:raise SystemExit(__doc__)
@@ -72,12 +72,17 @@ tool('find_assets','Search Poly Haven for free scanned models, surface textures 
 tool('find_people_parts','Search hair, beards, clothes, skins, eyebrows and body shapes for realistic people. Leave the query empty to see everything of one kind.',
     {'query':{'type':'string','maxLength':120,'default':''},'kind':{'type':'string','enum':[*people.KINDS,'shape']},
      'limit':{'type':'integer','minimum':1,'maximum':160,'default':20}},[])
+tool('find_moves','Search about 2,400 recordings of real people moving: walks, runs, fights, sports, dances, falls, sitting, climbing, gestures, moods. Returns the length, the distance and the speed of each. Use plain words such as "run", "sit down on chair" or "scared look around".',
+    {'query':{'type':'string','maxLength':120},'seconds':{'type':'number','description':'Only recordings that last at least this long','minimum':0},
+     'limit':{'type':'integer','minimum':1,'maximum':40,'default':12}},['query'])
 tool('study_clip','Take a local clip apart before you recreate it or borrow its style. Finds every cut, fade and dissolve, measures light, colors, camera moves, motion and sound for each shot, and returns pictures of all shots. Saves a plan.json with the same timing that works as film.json.',
     {'path':path_arg,'start':{'type':'number','description':'Seconds into the clip','default':0},'seconds':{'type':'number','description':'Length to study. Everything by default, up to 300'}},['path'])
 tool('compare_with_clip','Compare a rendered draft with the clip it should resemble. Returns a likeness from 0 to 100 for each shot, what differs, what to fix first, and pictures with the clip (R) above the draft (D).',
     {'path':{**path_arg,'description':'The clip. '+path_arg['description']},'draft':{**path_arg,'description':'The draft. '+path_arg['description']},
      'start':{'type':'number','description':'Seconds into the clip','default':0},'seconds':{'type':'number'}},['path','draft'])
 if PRODUCE:
+    tool('add_move','Save a recorded movement from find_moves in a film. Returns the line of stage code that plays it and a picture of its poses with their times in seconds, so you can choose the part you need. Any person from make_person, autorig or rigs can perform it. Read the moves guide.',
+        {'film':film_arg,'id':{'type':'string','pattern':'^[0-9]{2,3}_[0-9]{2}$','description':'From find_moves, such as 16_35'}},['film','id'],external=True,readOnlyHint=False,idempotentHint=True)
     tool('make_person','Create a realistic person with a face, hair and clothes, and save them in a film. Returns the line of stage code that uses them and a picture. Everything is CC0. Look up hair and clothes with find_people_parts first. Read the people guide for posing and expressions.',
         {'film':film_arg,'name':{'type':'string','description':'Small letters, such as mira','maxLength':40},'gender':{'type':'string','enum':['woman','man'],'default':'woman'},
          'age':{'type':'number','minimum':1,'maximum':90,'default':30},'looks':{'type':'string','description':"european, african, asian, or a mix such as 'asian=.5 european=.5'",'default':'european'},
@@ -119,7 +124,7 @@ def check(value,schema,name):
 
 def arguments(name,a):
     if name not in SCHEMAS:
-        hidden=name in ('make_person','add_asset','create_film','read_project_file','write_project_file','start_render','stop_render')
+        hidden=name in ('make_person','add_move','add_asset','create_film','read_project_file','write_project_file','start_render','stop_render')
         raise ValueError(f'{name} needs production mode. Ask the user to add --produce to this server\'s arguments.' if hidden else f'Unknown tool {name}')
     schema=SCHEMAS[name]
     if not isinstance(a,dict):raise ValueError('arguments must be an object')
@@ -164,6 +169,10 @@ def call(name,a):
                     next='Call start_render.' if a['example'] else 'Edit film.json to give each shot its action and length, then write stage.py.')
     elif name=='find_assets':answer=polyhaven.search(a['query'],a['kind'],a['limit'])
     elif name=='find_people_parts':answer=people.search(a['query'],a.get('kind'),a['limit'])
+    elif name=='find_moves':answer=moves.search(a['query'],a['limit'],a.get('seconds'))
+    elif name=='add_move':
+        answer=moves.add(film,a['id'])
+        return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},jpeg(Path(answer['picture']).read_bytes())]
     elif name=='make_person':
         answer=people.make(film,**{k:v for k,v in a.items() if k!='film'})
         return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},*([jpeg(Path(answer['picture']).read_bytes())] if 'picture' in answer else [])]

@@ -194,9 +194,9 @@ def check_helpers(root,f,s):
                                  f"To fix it, rename yours, for example to film_{name}.py.")
 
 def downloads(root,f,s):
-    """Saved Poly Haven assets and people that this shot mentions, so adding one leaves other finished shots alone."""
+    """Saved Poly Haven assets, people and movements that this shot mentions, so adding one leaves other finished shots alone."""
     notes={('polyhaven/'+p.parent.name):p for p in sorted((root/'assets'/'polyhaven').glob('[!.]*/asset.json'))}
-    notes|={('people/'+p.stem):p for p in sorted((root/'assets'/'people').glob('[!.]*.json'))}
+    notes|={(kind+'/'+p.stem):p for kind in ('people','moves') for p in sorted((root/'assets'/kind).glob('[!.]*.json'))}
     if not notes:return []
     text=json.dumps([s,f.get('continuity')])+''.join(p.read_text(encoding='utf-8',errors='replace') for p in _stage_code(root,f,s))
     return [(key,digest(p)) for key,p in notes.items() if key.split('/')[1] in text]
@@ -209,7 +209,7 @@ def recipe(root,f,s):
         stage=s.get('script','stage.py')
         deps.append(('stage/'+stage,digest(root/stage)))
         modules=('stage_runner.py','actors.py','looks.py','motion.py','acting.py','sound.py',
-                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','rigs.py','autorig.py','hand.json','people.py','people_rig.py','people.json')
+                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','rigs.py','autorig.py','hand.json','people.py','people_rig.py','people.json','moves.py')
         deps.extend(('tool/'+x,digest(HERE/x)) for x in modules if (HERE/x).exists())
         deps.extend(downloads(root,f,s))
     shot,film=stage_inputs(root,f,s)
