@@ -15,6 +15,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
+import faces
 import rigs
 
 V = Vector
@@ -464,7 +465,9 @@ def person(name, scene, model, height=None):
     """A human-shaped model with a skeleton, standing at the center of the scene and facing -Y.
 
     model   a file, or the meshes of one character that are already in the scene
-    height  meters, or None to keep the size it has"""
+    height  meters, or None to keep the size it has
+
+    A head without a face can get one with add_face(). See faces.Creature."""
     if scene != bpy.context.scene:
         raise ValueError("Make the supplied scene active first.")
     objects = _read(scene, model) if isinstance(model, (str, Path)) else list(model)
@@ -472,14 +475,14 @@ def person(name, scene, model, height=None):
     bpy.context.view_layer.update()
     _upright(parts)
     _lit(parts)
-    points, faces = [], []
+    points, polys = [], []
     for ob in parts:
         at, f, _ = rigs._world_mesh(ob)
         start = sum(map(len, points))
-        faces += [tuple(start+i for i in face) for face in f]
+        polys += [tuple(start+i for i in face) for face in f]
         points.append(at)
     try:
-        body, spine, sides = joints(np.concatenate(points), rigs.triangles(faces))
+        body, spine, sides = joints(np.concatenate(points), rigs.triangles(polys))
     except (ValueError, IndexError) as error:
         if not re.search("zero-size|empty|out of bounds|argmax|argmin", str(error)):
             raise
@@ -496,7 +499,7 @@ def person(name, scene, model, height=None):
         if full.determinant() < 0:
             ob.data.flip_normals()
         ob.matrix_world = Matrix.Identity(4)
-    return rigs.Rig(name, scene, _plan(body, spine, sides, size), parts)
+    return faces.Creature(name, scene, _plan(body, spine, sides, size), parts)
 
 
 def _plan(body, spine, sides, size):

@@ -3,12 +3,11 @@
     blender -b -P people_rig.py -- FILM NAME PICTURE.jpg    draws a person
 """
 from collections import Counter
-from math import asin, atan2, degrees, floor, pi, radians, sin
+from math import pi, radians
 from pathlib import Path
 import gzip
 import json
 import re
-import subprocess
 import sys
 
 import bmesh
@@ -20,8 +19,8 @@ from mathutils.bvhtree import BVHTree
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import autorig  # noqa: E402
 import fabric  # noqa: E402
+import faces  # noqa: E402
 import looks  # noqa: E402
-import media  # noqa: E402
 import people  # noqa: E402
 import rigs  # noqa: E402
 import strands  # noqa: E402
@@ -33,27 +32,6 @@ BONES = [(r"root|pelvis.*|spine05|special03", "pelvis"), (r"spine0[34]", "spine"
          (r"(?:clavicle|shoulder01)(\..)", r"shoulder\1"), (r"upperarm..(\..)", r"arm\1 upper"), (r"lowerarm..(\..)", r"arm\1 lower"),
          (r"(?:wrist|metacarpal\d)(\..)", r"arm\1 hand"), (r"upperleg..(\..)", r"leg\1 thigh"), (r"lowerleg..(\..)", r"leg\1 shin"),
          (r"foot(\..)", r"leg\1 foot"), (r"toe.*(\..)", r"leg\1 toes")]
-# Expressions as amounts of the artists' face shapes. Names without left or right move both sides.
-MOODS = {
-    "happy": {"mouth-corner-puller": .8, "mouth-part-later": .25, "eye-slit": .3, "eyebrows-up": .1},
-    "sad": {"eyebrows-inner-up": .9, "eyebrows-down": .15, "mouth-depression": .55, "eye-closure": .16, "mouth-elevation": .25},
-    "crying": {"eyebrows-inner-up": 1., "eyebrows-down": .45, "eye-closure": .55, "eye-slit": .4, "mouth-depression-retraction": .3,
-               "mouth-depression": .4, "mouth-elevation": .4},
-    "angry": {"eyebrows-down": 1., "eye-slit": .45, "mouth-compression": .5, "nose-dilatation": .6},
-    "afraid": {"eyebrows-up": .5, "eyebrows-inner-up": .7, "eye-opened-up": .9, "mouth-retraction": .5, "mouth-open": .15},
-    "surprised": {"eyebrows-up": 1., "eye-opened-up": .8, "mouth-open": .4},
-    "pain": {"eyebrows-down": .9, "eyebrows-inner-up": .4, "eye-closure": .6, "eye-slit": .5, "mouth-upward-retraction": .6, "nose-compression": .5,
-             "mouth-open": .12},
-    "disgusted": {"nose-elevation": .8, "eyebrows-down": .5, "eye-slit": .4, "mouth-depression": .4},
-}
-# Mouth shapes for speech.
-SOUNDS = {
-    "say a": {"mouth-open": .5}, "say e": {"mouth-open": .22, "mouth-retraction": .35}, "say i": {"mouth-open": .1, "mouth-retraction": .5},
-    "say o": {"mouth-open": .35, "mouth-pursing": .45}, "say u": {"mouth-open": .1, "mouth-protusion": .4, "mouth-pursing": .6},
-    "say m": {"mouth-compression": .35}, "say f": {"mouth-open": .06, "mouth-elevation": .35},
-}
-
-
 def _obj(path):
     """Points, texture points, faces as corners of (point, texture point), and the points of each named group."""
     points, uv, faces, groups, group = [], [], [], {}, ""
@@ -246,8 +224,8 @@ FABRICS = {"leather": "leather", "jeans": "canvas", "knit": "wool", "sweater": "
            "dress": "silk", "skirt": "silk", "gown": "silk", "blouse": "silk"}
 
 
-class Person(rigs.Rig):
-    """A rigs.Rig with a face. pose() also takes look, attention, face and blink."""
+class Person(faces.Faced):
+    """A realistic person. pose() also takes look, attention, face and blink."""
 
     def __init__(self, scene, name, home, cloth=True):
         note = home/f"{name}.json"
@@ -616,188 +594,6 @@ class Person(rigs.Rig):
                 break
         return float(amount)
 
-    def _amounts(self, face):
-        """Expression names and single face shapes, mixed into one amount for each slider."""
-        out = {}
-        for name, amount in face.items():
-            if not 0 <= amount <= 1.5:
-                raise ValueError(f"Use 0 to 1.5 for {name}")
-            for unit, part in {**MOODS, **SOUNDS}.get(name, {name: 1.}).items():
-                first, _, rest = unit.partition("-")
-                both = [u for u in (unit, f"{first}-left-{rest}", f"{first}-right-{rest}") if u in self.sliders]
-                if not both:
-                    raise ValueError(f"No expression called {name}. Use {', '.join((*MOODS, *SOUNDS))}, or a single shape: "
-                                     + ", ".join(dict.fromkeys(re.sub("-(left|right)-", "-", u) for u in self.sliders)))
-                for u in both:
-                    out[u] = out.get(u, 0.)+part*amount
-        return out
-
-    def pose(self, frame, look=None, attention=.7, face=None, blink=0., turn=None, aim=None, **rest):
-        """rigs.Rig.pose() for a person with a face.
-
-        look        a world point for the eyes. The head follows as far as attention says, from 0 to 1.
-        aim         a world point for the head where it differs from the eyes, such as a head that has not caught up yet
-        face        {expression: amount}, for example {"sad": .8, "mouth-open": .2}
-        blink       0 open to 1 closed"""
-        turn, amounts = dict(turn or {}), self._amounts(face or {})
-        tr = super().pose(None if look is not None else frame, turn=turn, **rest)
-        if look is not None:
-            look = V(look)
-            self._gaze(tr, turn, look if aim is None else V(aim), attention)
-            tr = super().pose(None, turn=turn, **rest)
-            downs = []
-            for eye in ("eye.L", "eye.R"):
-                nod, side = self._toward(tr, "head", look, self.joints[eye][1])
-                nod, side = max(-24., min(30., nod)), max(-36., min(36., side))
-                turn[eye] = (nod, 0, side)
-                downs.append(nod)
-            tr = super().pose(frame, turn=turn, **rest)
-            down = sum(downs)/2                         # The lids travel with the eyes.
-            for u, amount in ((("closure", .5*down/30) if down > 0 else ("opened-up", .45*-down/24)),):
-                for s in ("left", "right"):
-                    amounts[f"eye-{s}-{u}"] = amounts.get(f"eye-{s}-{u}", 0)+amount
-        for s in ("left", "right"):
-            amounts[f"eye-{s}-opened-up"] = amounts.get(f"eye-{s}-opened-up", 0)+self.lids[s]
-            key = f"eye-{s}-closure"
-            amounts[key] = min(1., max(amounts.get(key, 0), blink, amounts.get(key, 0)*(1-blink)+blink))
-            if blink:
-                for other in ("opened-up", "slit"):
-                    amounts[f"eye-{s}-{other}"] = amounts.get(f"eye-{s}-{other}", 0)*(1-blink)
-        self.used |= {u for u, v in amounts.items() if v > 1e-4}
-        for unit in sorted(self.used):
-            self.sliders[unit].value = min(1.5, amounts.get(unit, 0.))
-            if frame is not None:
-                self.sliders[unit].keyframe_insert("value", frame=frame)
-        return tr
-
-    def _plain(self, pose):
-        plain, look = super()._plain(pose), pose.get("look")
-        if look is not None:
-            look = V(look if pose.get("aim") is None else pose["aim"])
-            self._gaze(self.pose_only(plain), turn := dict(plain.get("turn") or {}), look, pose.get("attention", .7))
-            plain["turn"] = turn
-        return plain
-
-    def _gaze(self, tr, turn, look, attention):
-        """Turn the neck and the head toward a point. Eyes alone cover a small glance."""
-        nod, side = self._toward(tr, "head", look, (self.joints["eye.L"][1]+self.joints["eye.R"][1])/2)
-        for angle, axis, most in ((nod, 0, 40), (side, 2, 75)):
-            share = max(-most, min(most, (1 if angle > 0 else -1)*max(0., abs(angle)-7)*.85*attention))
-            for bone, part in (("neck", .4), ("head", .6)):
-                has = list(turn.get(bone, (0, 0, 0)))
-                has[axis] += part*share
-                turn[bone] = tuple(has)
-
-    def _toward(self, tr, bone, point, start):
-        """Degrees down and sideways from where a bone faces to a point."""
-        at, turned = tr[bone]
-        way = turned.transposed() @ (point-(at+turned @ (start-self.joints[bone][1])))
-        return degrees(-asin(max(-1., min(1., way.normalized().z)))), degrees(atan2(way.x, -way.y))
-
-    def voice(self, path, start=0.):
-        """Read the lip movements of a clean voice recording. Returns a function that gives face settings for a moment in seconds.
-
-            talk = who.voice("sound/line.wav", start=1.2)
-            who.pose(f, **who.alive(t, face={"happy": .3, **talk(t)}))"""
-        file = Path(path).resolve(strict=True)
-        raw = subprocess.run([*media.command(), "-i", str(file), "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"],
-                             stdout=subprocess.PIPE, check=True).stdout
-        sound = np.frombuffer(raw, "<i2")/32768
-        if len(sound) < 800:
-            raise ValueError(f"{file.name} holds no sound")
-        parts = np.lib.stride_tricks.sliding_window_view(np.pad(sound, 200), 400)[::160]*np.hanning(400)
-        power = np.abs(np.fft.rfft(parts))[:, 3:120]    # 120 to 4800 Hz
-        loud = np.sqrt((power**2).mean(1))
-        loud = np.clip(loud/max(1e-6, np.percentile(loud, 95))-.06, 0, 1)**.6
-        pitch = np.arange(3, 120)*40.
-        bright = np.clip(((power*pitch).sum(1)/np.maximum(power.sum(1), 1e-9)-700)/1300, 0, 1)
-        soft = np.hanning(9)/np.hanning(9).sum()        # Lips need about a tenth of a second.
-        loud, bright = np.convolve(loud, soft, "same"), np.convolve(bright, soft, "same")
-
-        def talk(seconds):
-            i = (seconds-start+.03)*100
-            if not 0 <= i < len(loud)-1:
-                return {}
-            a, b = (np.interp(i, (int(i), int(i)+1), row[int(i):int(i)+2]) for row in (loud, bright))
-            return {"mouth-open": round(.5*a, 4), "mouth-retraction": round(.4*a*b, 4), "mouth-pursing": round(.5*a*(1-b), 4)}
-        return talk
-
-    def alive(self, seconds, **pose):
-        """Breathing and small shifts of weight, and for people also blinks and tiny eye movements."""
-        out = super().alive(seconds, **pose)
-        now, every = seconds+20*self._vary("time"), 3.6
-        n = floor(now/every)
-        since = now-(n+.5+.42*self._vary(f"blink {n}"))*every
-        out["blink"] = max(pose.get("blink", 0.), rigs.ease(since/.07)*(1-rigs.ease((since-.10)/.17)) if since > 0 else 0.)
-        if pose.get("look") is not None:
-            step = floor(now/.9)
-            look = V(pose["look"])
-            far = max(.3, (look-V(pose.get("at", (0, 0, 0)))-self.joints["head"][1]).length)
-            out["look"] = look+V([self._vary(f"{axis} {step}") for axis in "xyz"])*.010*far
-        return out
-
-
-    def feel(self, seconds, cues, **pose):
-        """Settings for pose() with a face that lives through several feelings. Use it in place of alive().
-
-        cues    [(second, {expression: amount}, look), ...] in order. Look is a world point and can be left out to keep the last one.
-                Each cue starts at its second. The eyes jump first, then lids, brows and mouth follow one after the other, the head turns
-                last, and everything settles after going a little too far. Strong feelings show in the breath and the parted lips.
-        face, look and turn in pose are added, so talking works at the same time."""
-        if not cues or any(b[0] < a[0] for a, b in zip(cues, cues[1:])):
-            raise ValueError("Give feel() cues in order of time, such as [(0, {'afraid': .3}, (0, -4, 1.5)), (1.5, {'sad': .7})]")
-        whole = [self._amounts(cue[1] or {}) for cue in cues]
-        face, stirred, heat = {}, 0., [min(1., sum(v for k, v in (cue[1] or {}).items() if k in MOODS and k != "happy")) for cue in cues]
-
-        def move(since, takes):
-            """0 to 1, a little beyond, and back to 1."""
-            x = since/takes
-            return rigs.ease(x)+(.07*sin(pi*(x-1)/1.4) if 1 < x < 2.4 else 0.)
-        for unit in sorted({u for some in whole for u in some}):
-            part = unit.split("-")[0]
-            late, takes = {"eye": (.05, .16), "eyebrows": (.10, .26), "nose": (.16, .32)}.get(part, (.18, .42))
-            own = self._vary(unit)
-            value = whole[0].get(unit, 0.)
-            for (start, *_), some in list(zip(cues, whole))[1:]:
-                value += (some.get(unit, 0.)-value)*move(seconds-start-late*(1+.35*own), takes*(1+.2*own))
-            if value > 1e-3:                            # No face is the same on both sides, and none holds still.
-                face[unit] = max(0., value*(1+.10*own)*(1+.05*sin(2*pi*(seconds/(2.3+.5*own)+own))))
-        eyes = head = None
-        blink = 0.
-        for k, cue in enumerate(cues):
-            if k:
-                stirred += (heat[k]-stirred)*rigs.ease((seconds-cue[0])/.8)
-            else:
-                stirred = heat[0]
-            if len(cue) > 2 and cue[2] is not None:
-                point = V(cue[2])
-                if eyes is None:
-                    eyes = head = point
-                    continue
-                since, start = seconds-cue[0], self.joints["head"][1]+V(pose.get("at", (0, 0, 0)))
-                far = degrees((eyes-start).angle(point-start, 0))
-                if far > 18 and since > 0:              # People blink when their eyes travel far.
-                    blink = max(blink, rigs.ease(since/.06)*(1-rigs.ease((since-.08)/.14)))
-                eyes = eyes.lerp(point, rigs.ease(since/(.05+.0012*far)))
-                head = head.lerp(point, move(since-.09, .35+.005*far))
-        calm, quick = (sin(2*pi*(seconds/period+self._vary("breath"))) for period in (3.4, 1.8))
-        breath = calm+(quick-calm)*stirred
-        if stirred > .15:
-            face["mouth-open"] = face.get("mouth-open", 0.)+stirred*(.05+.03*breath)
-            for side in ("left", "right"):
-                face[f"nose-{side}-dilatation"] = face.get(f"nose-{side}-dilatation", 0.)+.35*stirred*max(0., breath)
-        for name, amount in self._amounts(pose.pop("face", None) or {}).items():
-            face[name] = face.get(name, 0.)+amount
-        turn = dict(pose.pop("turn", None) or {})
-        for bone, nod in (("chest", -1.6), ("neck", .8), ("head", .5)):
-            a, b, c = turn.get(bone, (0, 0, 0))
-            turn[bone] = a+nod*stirred*breath, b, c
-        if eyes is not None:
-            pose = {"look": eyes, "aim": head, **pose}
-        pose["blink"] = max(blink, pose.get("blink", 0.))
-        return self.alive(seconds, face={k: min(1.5, v) for k, v in face.items()}, turn=turn, **pose)
-
-
 def _layers(world, faces, groups, fits, placed, meshes, size, trunk):
     """Tuck each layer of clothing under the next one and leave out what nobody can see. Returns the faces of the skin that remain."""
     normals = np.zeros_like(world)
@@ -991,7 +787,7 @@ def draw(film, name, out):
             keep(data, at, scale, turn)
 
     # The bodies stand in the upper half, 1 high. The heads fill the lower half.
-    wide, moods = 3.4, [{m: 1.} for m in MOODS]
+    wide, moods = 3.4, [{m: 1.} for m in faces.MOODS]
     who.pose(1, look=(0, -9, eyes.z), attention=.3)
     for k, turn in enumerate((0, 60, 180)):
         copy(V((-1.4+.52*k, 0, 0)), 1/size, turn)

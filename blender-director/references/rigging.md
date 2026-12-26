@@ -1,6 +1,6 @@
 # Rig any character
 
-Use `rigs` to give your own model a skeleton that bends smoothly: a person, an animal, a creature with a tail, a robot or a walking plant. The [built-in actor](actors.md) already has one. Balls, vehicles and most props need no skeleton. Animate those directly.
+Use `rigs` to give your own model a skeleton that bends smoothly: a person, an animal, a creature with a tail, a robot or a walking plant. The [built-in actor](actors.md) already has one. Animals and creatures also get a [face](#give-it-a-face) and [fur](#fur). Balls, vehicles and most props need no skeleton. Animate those directly.
 
 Have a finished model of a person already? [Bring it in with one call](#bring-in-a-finished-person). For anything else, [model it around a plan](#model-plan-bind-pose).
 
@@ -40,7 +40,7 @@ def build(scene, shot, film):
 ## Model, plan, bind, pose
 
 ```python
-import bpy, looks, rigs
+import bpy, faces, fur, looks, rigs
 from mathutils import Vector
 
 def material(name, color):
@@ -64,40 +64,44 @@ def limb(a, b, r1, r2, mat):
     return ob
 
 def make_cat(scene):
-    fur, black = material("Fur", (.35, .33, .36)), material("Black", (.01, .01, .01))
+    coat, pale, pink = material("Coat", (.16, .13, .12)), material("Pale", (.75, .72, .70)), material("Nose", (.45, .16, .16))
     plan = rigs.animal(length=.45, height=.30, width=.10, tail=.32, head=.11)
     at = lambda bone, end=False: plan[bone][2 if end else 1]        # Start or end of a bone.
-    parts = [ball((0, .08, .25), (.065, .14, .07), fur), ball((0, -.12, .25), (.065, .11, .075), fur),
-             limb(at("neck"), at("head"), .05, .045, fur), ball(at("head")+Vector((0, -.03, .01)), (.065, .065, .06), fur),
-             ball(at("head")+Vector((0, -.088, -.010)), (.028, .026, .020), fur)]
+    head = at("head")
+    parts = [ball((0, .08, .25), (.065, .14, .07), coat), ball((0, -.12, .25), (.065, .11, .075), coat),
+             limb(at("neck"), head, .05, .045, coat), ball(head+Vector((0, -.03, .01)), (.070, .065, .062), coat),
+             ball(head+Vector((0, -.085, -.014)), (.034, .026, .024), pale)]
     for side in (".L", ".R"):
         for leg, r in (("front", .024), ("hind", .032)):
             hip, knee, ankle = (at(f"{leg}{side} {part}") for part in ("thigh", "shin", "foot"))
             toes = at(f"{leg}{side} foot", True)
-            parts += [ball(hip, (r*1.2, r*1.6, r*1.7), fur), limb(hip, knee, r*1.2, r*.8, fur), ball(knee, (r*.8,)*3, fur),
-                      limb(knee, ankle, r*.8, .014, fur), ball(ankle, (.015,)*3, fur), limb(ankle, toes, .014, .016, fur),
-                      ball(toes, (.018, .026, .015), fur)]
+            parts += [ball(hip, (r*1.2, r*1.6, r*1.7), coat), limb(hip, knee, r*1.2, r*.8, coat), ball(knee, (r*.8,)*3, coat),
+                      limb(knee, ankle, r*.8, .014, coat), ball(ankle, (.015,)*3, coat), limb(ankle, toes, .014, .016, coat),
+                      ball(toes, (.018, .026, .015), pale)]
         x = .035 if side == ".L" else -.035
-        base = at("head")+Vector((x, -.02, .05))
+        base = head+Vector((x, -.02, .05))
         tip = base+Vector((x*.3, 0, .06))
         plan.chain("ear"+side, "head", [base, (base+tip)/2, tip])     # Add your own chains before binding.
-        parts.append(limb(base, tip, .026, .003, fur))
+        parts.append(limb(base, tip, .026, .003, coat))
     for i in range(1, 5):
-        parts += [limb(at(f"tail{i}"), at(f"tail{i}", True), .017, .016, fur), ball(at(f"tail{i}", True), (.0165,)*3, fur)]
+        parts += [limb(at(f"tail{i}"), at(f"tail{i}", True), .017, .016, coat), ball(at(f"tail{i}", True), (.0165,)*3, coat)]
     body = rigs.fuse(scene, "Cat", parts, detail=.006)               # One smooth body. Colors carry over.
-    face = [ball(at("head")+Vector((x, -.084, .028)), (.010, .007, .013), black) for x in (.028, -.028)]
-    face.append(ball(at("head")+Vector((0, -.115, -.004)), (.007, .005, .005), black))
-    return rigs.Rig("Cat", scene, plan, [body, *face])
+    nose = ball(head+Vector((0, -.111, -.002)), (.008, .005, .006), pink)
+    cat = faces.Creature("Cat", scene, plan, [body, nose], hard={nose: "head"},
+                         eyes={"at": (.030, head.z+.026), "size": .0165, "iris": (.30, .42, .06), "pupil": "slit", "iris_size": .7},
+                         mouth={"at": head.z-.018, "wide": .05})
+    fur.grow(cat, length=.012)
+    return cat
 
 def build(scene, shot, film):
     bpy.ops.mesh.primitive_plane_add(size=20)
     cat = make_cat(scene)
     last = scene.frame_end
     for f in range(1, last+1):
+        t = (f-1)/scene.render.fps
         pose = cat.walk((0, .45, 0), (0, -.30, 0), (f-1)/(last-1))
-        nod, tilt, turn = pose["turn"]["head"]
-        pose["turn"]["head"] = nod, tilt, turn+35*rigs.ease((f-24)/12)   # Looks to its left.
-        cat.pose(f, **pose)
+        seen = (2, -1.5, .3) if f > last/2 else (0, -3, .2)              # Something to its left catches its eye.
+        cat.pose(f, **cat.alive(t, look=seen, face={"surprised": .6*rigs.ease((f-last/2)/5)}, **pose))
     cat.finish()
     looks.camera(scene, target=(0, 0, .2), azimuth=60, elevation=8, height=.9)
     looks.apply(scene, shot["style"], target=(0, 0, .2), scale=.4)
@@ -105,11 +109,39 @@ def build(scene, shot, film):
 
 1. **Plan the joints.** `rigs.person(height, shoulders, hips)` and `rigs.animal(length, height, width, tail, head)` return a plan that fits those sizes. A plan is a dictionary of `{bone: (parent, start, end)}`, so print it to see every name and position. Build the model around those points, or fit the plan to a finished model with `plan.move(bone, start, end)`.
 2. **Model in the plan's pose.** Limbs should run through the middle of their body parts and stand clear of the body.
-3. **Fuse the soft body.** `rigs.fuse(scene, name, parts, detail)` merges overlapping closed shapes into one smooth skin with no seams at the joints. `detail` is the size of the smallest feature in meters. Leave out eyes, teeth, glasses and hard armor.
-4. **Bind.** `rigs.Rig(name, scene, plan, parts)` attaches every mesh with smooth weights. Overlapping clothes follow the body under them. Small separate pieces stay rigid. For a robot or a hat, name the bone: `hard={helmet: "head"}`.
+3. **Fuse the soft body.** `rigs.fuse(scene, name, parts, detail)` merges overlapping closed shapes into one smooth skin with no seams at the joints. `detail` is the size of the smallest feature in meters. Leave out eyes, mouth, teeth, glasses and hard armor.
+4. **Bind.** `faces.Creature(name, scene, plan, parts, eyes=..., mouth=...)` attaches every mesh with smooth weights. Overlapping clothes follow the body under them. Small separate pieces stay rigid. For a robot or a hat, name the bone: `hard={helmet: "head"}`. Something without a face, such as a walking table, can use `rigs.Rig(name, scene, plan, parts)`.
 5. **Test.** Run the [pose test](#test-the-joints) before animating.
 
-Imported animals and creatures work too. Convert them to meshes, apply their scale, remove any old skeleton, fit a plan to them and pass all their parts to `Rig`.
+Imported animals and creatures work too. Convert them to meshes, apply their scale, remove any old skeleton, fit a plan to them and pass all their parts to `Creature`.
+
+## Give it a face
+
+`faces.Creature` cuts a real mouth into the skin and sets eyes with lids into it, so an animal, a monster or a toy acts with the same words as a [person](people.md#pose-and-animate): `look`, `face`, `blink`, `attention`, `feel` and `voice`. Without eyes that look at something a character seems dead, so give every creature with a head a face and pass `look` on every frame.
+
+```python
+beast = faces.Creature("Beast", scene, plan, [body],
+    eyes={"at": (.085, .60), "size": .062, "iris": (.35, .16, .03)},     # x and z of the left eye as seen from the front, and its radius.
+    mouth={"at": .44, "wide": .20, "teeth": (.85, .82, .74)},            # Its height, and its length along the skin.
+    brows={"color": (.05, .07, .10)})
+beast.pose(f, **beast.alive(t, look=(0, -3, 1), face={"happy": .7, "mouth-open": .3}))
+beast.pose(f, **beast.feel(t, [(0, {"happy": .5}, ball_at), (1.2, {"afraid": .8}, dog_at)]))
+```
+
+- Model the head first, as one closed skin from `rigs.fuse` that faces −Y, with a muzzle, cheeks and a nose. Leave the places of the eyes and the mouth smooth. Eyes settle into the skin by themselves and are mirrored. An eye at x = 0 stays alone.
+- `eyes` also takes `white`, `pupil` ("round", "slit", "wide"), `iris_size`, `tall` for upright cartoon eyes, `out` for how much of the ball stands out, `turn` for eyes at the side of a head, `open` for sleepy (.4) to wide (.8) lids, `lids` and `rim` for their colors and `socket` for the swelling around them. Large eyes low on the face look young and friendly, small ones high up look old or dangerous.
+- `mouth` also takes `curve` for the line at rest, `inside`, `tongue`, `teeth` with `fangs=True` or `buck=True`, `lips` and `drop` for how far it opens. On a snout a mouth that is as long as the snout opens like a jaw. A beak or a metal jaw is an object of its own: `mouth={"jaw": lower_beak, "hinge": (y, z)}`.
+- Moods and sounds are those of people: `happy`, `sad`, `crying`, `angry`, `afraid`, `surprised`, `pain`, `disgusted`, `say a` and so on. Chains named `ear` and `tail` join in, and `alive` flicks and sways them.
+- `add_face(eyes=..., mouth=..., brows=...)` gives a face to a finished model from [`autorig.person`](#bring-in-a-finished-person) that has none, such as a mannequin or a robot.
+- Look at the face from the front, from the side and with `blink=1` before animating.
+
+## Fur
+
+`fur.grow(cat, length=.012)` covers a character in fur that takes its colors from the skin, lies in the direction real fur does, stays short on the face, the feet and the ears, and follows every movement. It also works on a plain mesh such as a rug or a hat. `length` is in meters: 1/8 of the head for a cat, 1/5 for a bear, half the head for a yak. `lie` 0 stands up like a chick's down, 1 lies flat like a horse's. `mess` and `clumps` make it wild or wet, `color` dyes it and `dense` below 1 saves time in a crowd. Give the model its pattern with differently colored parts before `fuse`.
+
+## Attach things
+
+`rig.attach(ob, "head")` fixes any object, light or empty to a bone in the place it has beside the model as you built it: a hat, a lantern, a saddle. For things a hand picks up and puts down use [`carry`](#hands-that-act).
 
 ## Plan a custom creature
 
@@ -165,7 +197,7 @@ who.pose(f, **who.hands(t, moves, **who.alive(t, look=(0, -3, 1.5))))           
 - Look at the target about .4 s before the hand lands. People see first and then reach.
 - `rig.spot("cheek.L", frame)` returns the point on the skin and the way it faces, for props such as a tear, a bandage or a phone.
 
-To blink, key the z scale of separate eye objects down to .1 for two frames. Offset the tail, ears and head a few frames behind the body so they follow through.
+Offset the tail, ears and head a few frames behind the body so they follow through.
 
 ## Test the joints
 

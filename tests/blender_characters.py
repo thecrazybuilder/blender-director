@@ -103,6 +103,33 @@ def walks():
                 assert max((home[n][0]-last[n][0]).length for n in home) < .01, (gait, end, "did not settle")
 
 
+def stout():
+    """A round body with short, thick arms: hands beside the thighs stay hands, and a raised arm is not thrown behind the back."""
+    scene, plan = fresh(), rigs.Plan()
+    plan.bone("pelvis", None, (0, 0, .34), (0, 0, .42)).bone("spine", "pelvis", (0, 0, .42), (0, 0, .56)).bone("chest", "spine", (0, 0, .56), (0, 0, .72))
+    plan.bone("neck", "chest", (0, 0, .72), (0, 0, .78)).bone("head", "neck", (0, 0, .78), (0, 0, 1.2))
+    parts = [ball((0, .01, .50), (.27, .23, .29)), ball((0, 0, .97), (.29, .25, .235))]
+    for s, side in rigs.SIDES:
+        plan.leg("leg"+side, "pelvis", (s*.13, 0, .34), (s*.135, -.015, .19), (s*.135, 0, .05), (s*.14, -.10, .016))
+        plan.bone("shoulder"+side, "chest", (s*.05, 0, .70), (s*.23, 0, .69))
+        plan.arm("arm"+side, "shoulder"+side, (s*.23, 0, .69), (s*.36, .012, .56), (s*.47, 0, .43), (s*.545, -.005, .34), human=True)
+        parts += [tube((s*.13, 0, .38), (s*.135, 0, .05), .1), ball((s*.14, -.05, .05), (.085, .135, .055)), tube((s*.23, 0, .69), (s*.36, .012, .56), .07),
+                  tube((s*.36, .012, .56), (s*.47, 0, .43), .061), ball((s*.36, .012, .56), (.066,)*3), ball((s*.49, 0, .405), (.066, .045, .066)),
+                  tube((s*.50, 0, .39), (s*.545, 0, .325), .03)]
+    body = rigs.fuse(scene, "Stout", parts, detail=.014)
+    rig = rigs.Rig("Stout", scene, plan, [body])
+    legs = {g.index for g in body.vertex_groups if g.name.startswith(("leg", "pelvis"))}
+    tips = [v for v in body.data.vertices if abs(v.co.x) > .5 and v.co.z < .42]
+    assert len(tips) > 20 and max(sum(g.weight for g in v.groups if g.group in legs) for v in tips) < .02, "Fingertips follow the legs"
+    for i in range(12, 30):
+        tr = rig.pose(None, **rig.wave(i/40))
+        start, elbow, hand = (tr[n][0] for n in ("arm.R upper", "arm.R lower", "arm.R hand"))
+        assert hand.y < start.y-.03 and hand.z > start.z and elbow.z < start.z-.05 and elbow.y < start.y+.08, (i, start, elbow, hand)
+    # A hand that is told to go into the belly still stays outside.
+    tr = rig.pose(None, reach={"arm.R": (-.05, -.10, .5)})
+    assert tr["arm.R hand"][0].y < -.2, tr["arm.R hand"][0]
+
+
 def guide():
     """The code in the rigging guide runs as written, and directions mean what it says."""
     text = (ROOT/"blender-director/references/rigging.md").read_text(encoding="utf-8")
@@ -113,7 +140,7 @@ def guide():
     scene.frame_end = 48
     stage["build"](scene, {"style": "clay"}, {})
     assert scene.camera and len([o for o in scene.objects if o.type == "ARMATURE"]) == 1
-    exec(blocks[1], creature)
+    exec(next(block for block in blocks if "rigs.Plan()" in block), creature)
     plan = creature["plan"]
     assert plan.chains["trunk"] == ["trunk1", "trunk2", "trunk3"]
     rig = rigs.Rig("Creature", fresh(), plan)
@@ -171,6 +198,6 @@ def catches():
 
 
 if __name__ == "__main__":
-    for test in (binds, walks, guide, catches):
+    for test in (binds, walks, stout, guide, catches):
         test()
         print("Passed", test.__name__, flush=True)

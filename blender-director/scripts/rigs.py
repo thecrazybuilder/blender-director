@@ -11,6 +11,7 @@ from math import acos, asin, atan2, ceil, cos, degrees, floor, hypot, pi, radian
 from pathlib import Path
 from zlib import crc32
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
@@ -271,13 +272,39 @@ def fuse(scene, name, parts, detail=.012, smooth=6):
         mesh.materials.append(mat)
     owner = np.array([kinds.index(materials[tree.find_nearest(p)[2]]) for p in points.tolist()])
     share = relax(np.eye(len(kinds))[owner], edges, 12)  # Clean borders between colors.
-    mesh.polygons.foreach_set("material_index", [int(share[list(f)].sum(0).argmax()) for f in made])
-    mesh.polygons.foreach_set("use_smooth", [True]*len(made))
+    if len(kinds) > 1:
+        _borders(mesh, share)
+    mesh.polygons.foreach_set("use_smooth", [True]*len(mesh.polygons))
     body = bpy.data.objects.new(name, mesh)
     scene.collection.objects.link(body)
     for ob in parts:
         bpy.data.objects.remove(ob)
     return body
+
+
+def _borders(mesh, share):
+    """Give every face the color with the largest share, and cut faces along the line where two colors meet, so the line is smooth."""
+    owner = share.argmax(1)
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.verts.ensure_lookup_table()
+    new, old = set(), {v: int(owner[v.index]) for v in bm.verts}
+    for e in [e for e in bm.edges if old[e.verts[0]] != old[e.verts[1]]]:
+        a, b = e.verts
+        i, j = old[a], old[b]
+        here, there = share[a.index, i]-share[a.index, j], share[b.index, j]-share[b.index, i]
+        new.add(bmesh.utils.edge_split(e, a, float(np.clip(here/max(here+there, 1e-9), .08, .92)))[1])
+    for f in {f for v in new for f in v.link_faces}:
+        on = [v for v in f.verts if v in new]
+        for a, b in zip(on, on[1:]):
+            face = next((x for x in a.link_faces if x in b.link_faces), None)
+            if face and not any(b in e.verts for e in a.link_edges):
+                bmesh.utils.face_split(face, a, b)
+    for f in bm.faces:
+        kinds = [old[v] for v in f.verts if v in old]
+        f.material_index = max(set(kinds), key=kinds.count) if kinds else 0
+    bm.to_mesh(mesh)
+    bm.free()
 
 
 def _segment(points, a, b):
@@ -683,6 +710,35 @@ class Rig(Keyed):
                            for chain, digit in digits.items() for bone, (has, add, full) in zip(self.plan.chains[chain], digit["bends"])}
                      for arm, digits in self.plan.fingers.items()}
 
+    def add(self, name, parent, start, end):
+        """Add a bone to the finished skeleton, in the pose of the plan."""
+        a, b, above = V(start), V(end), self.aim[parent] @ self.rest[parent].to_3x3().inverted()
+        if bpy.context.object and bpy.context.object.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        bpy.ops.object.select_all(action="DESELECT")
+        self.rig.select_set(True)
+        bpy.context.view_layer.objects.active = self.rig
+        bpy.ops.object.mode_set(mode="EDIT")
+        bone = self.rig.data.edit_bones.new(name)
+        bone.head, bone.tail, bone.parent = a, b, self.rig.data.edit_bones[parent]
+        bpy.ops.object.mode_set(mode="OBJECT")
+        self.plan.bone(name, parent, a, b)
+        at = self.joints[parent][1]+above @ (a-self.plan[parent][1])
+        self.joints[name] = parent, at, at+above @ (b-a)
+        self.rest[name] = self.rig.data.bones[name].matrix_local.copy()
+        self.local_inv[name], self.aim[name] = self.rest[name].inverted() @ self.rest[parent], above @ self.rest[name].to_3x3()
+
+    def attach(self, ob, bone="head", place=None):
+        """Fix any object to a bone, such as glasses, a lamp or an empty. It keeps the place that it has beside the model as you built it."""
+        if bone not in self.joints:
+            raise ValueError(f"No bone called {bone}. Bones: {', '.join(self.joints)}")
+        bpy.context.view_layer.update()
+        place, b = (ob.matrix_world.copy() if place is None else place), self.rig.data.bones[bone]
+        ob.parent, ob.parent_type, ob.parent_bone = self.rig, "BONE", bone
+        ob.matrix_parent_inverse = (self.rig.matrix_world @ b.matrix_local @ Matrix.Translation((0, b.length, 0))).inverted()
+        ob.matrix_basis = place
+        return ob
+
     def bind(self, parts, hard=None):
         """Attach meshes with smooth weights."""
         hard = {(k if isinstance(k, str) else k.name): v for k, v in (hard or {}).items()}
@@ -917,7 +973,8 @@ class Rig(Keyed):
         np.maximum.at(high, piece, at[:, 2])
         start = hip[2]-.16*long                         # Below the crotch.
         hangs = drapes(at, tris, piece, lines, np.linspace(start, foot[2], 12))*(high[piece] > hip[2]+.05*long)
-        part = _pieces(len(at), edges[hangs[edges].min(1) > 0])
+        low = hangs*(at[:, 2] < hip[2]+.1*long)         # Without the body above, a hand is a piece of its own.
+        part = _pieces(len(at), edges[low[edges].min(1) > 0])
         high = np.full(part.max()+1, -np.inf)
         np.maximum.at(high, part, at[:, 2])             # Cloth hangs down from the hips without a break. A strap on a boot does not.
         hangs *= high[part] > start-.06*long
@@ -1365,7 +1422,11 @@ class Rig(Keyed):
                 away = (ways[close]*w[..., None]).sum(1)
                 way[own] = away/np.maximum(np.linalg.norm(away, axis=1, keepdims=True), 1e-9)
                 into = -((skin[own][:, None]-spots[close])*ways[close]).sum(2)
-                deep[own] = np.where(least[:, 0] < (.12*size)**2, (into*w).sum(1), 0)-.002*size
+                into, off = (into*w).sum(1), np.sqrt(least[:, 0])
+                # From inside, the closest skin is straight ahead. Beside the hole where an arm leaves the body it is not.
+                straight = np.clip((into/np.maximum(off, 1e-9)-.65)/.2, 0, 1)
+                sure = np.maximum(straight, np.clip(2-off/(.02*size), 0, 1))
+                deep[own] = np.where((off < .12*size) & (into > 0), into*sure, np.where(off < .12*size, into, 0))-.002*size
         if ground is not None:
             into = ground-skin[:, 2]
             way[into > deep] = 0, 0, 1
@@ -1902,7 +1963,8 @@ class Rig(Keyed):
         # The body prepares the lift, gives with it and follows the hand.
         lean, sway = ease(u/.14)*(1-ease((u-.72)/.28)), sin(beat-.9)*busy
         size = min((self.leg_length(n) for n, limb in self.limbs.items() if limb["planted"]), default=1.)
-        high = V((a.x+s*(.43+.05*self._vary("out"))*long, a.y-.20*long, a.z+(.17+.06*self._vary("high"))*long))
+        wide = 1+min(.55, max(0., 4*self._stout(arm)-.36))   # A short, thick arm cannot fold as far.
+        high = V((a.x+s*(.43+.05*self._vary("out"))*long*wide, a.y-.20*long*wide, a.z+(.17+.06*self._vary("high"))*long*wide))
         point = c.lerp(high, up)+V((s*(.10+.02*self._vary("wide"))*long*sin(beat)*busy, -.16*long*sin(pi*up), 0))
         point.x -= s*.018*size*lean
         shoulder, other = self.joints[spec["bones"][0]][0], [n for n, limb in self.limbs.items() if "palm" in limb and n != arm]
@@ -1920,6 +1982,17 @@ class Rig(Keyed):
         for bone in (shoulder, *spec["bones"]):
             out["turn"][bone] = tuple(degrees(x) for x in (tr[self.joints[bone][0]][1].transposed() @ tr[bone][1]).to_euler("XYZ"))
         return out
+
+    def _stout(self, arm):
+        """How thick a forearm is for the length of the arm. About .07 for people."""
+        if not hasattr(self, "shell"):
+            self._shell()
+        if not self.shell:
+            return .07
+        points, _, along, _ = self.shell["arms"][arm]
+        a, b, c = (np.array(self.plan[n][1]) for n in self.limbs[arm]["bones"])
+        own = (along > 1.2) & (along < 1.8)
+        return float(np.median(_segment(points[own], b, c)))/(np.linalg.norm(b-a)+np.linalg.norm(c-b)) if own.sum() > 8 else .07
 
     def walk_time(self, start, end, stride=None):
         """How many seconds a relaxed walk() between two points takes. Shorter legs step faster."""

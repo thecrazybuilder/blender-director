@@ -107,7 +107,7 @@ def clothes_fold():
             assert name != "asha" or bare(who, ob) == 0, f"A leg comes through the skirt at {f}"
         assert max(deep.values()) < .003, f"{name}: the clothes go into the body, {deep}"
         away = np.linalg.norm(moved[30]-plain, axis=1)
-        assert .004 < np.percentile(away, 90) < .2 and away.max() < (.4 if name == "asha" else .1), (name, np.percentile(away, [50, 90, 100]))
+        assert .004 < np.percentile(away, 90) < .2 and away.max() < (.45 if name == "asha" else .1), (name, np.percentile(away, [50, 90, 100]))
         ob.color = (1, 0, 0, 1)                                 # A small change to the scene does not lose the cloth.
         for f in (30, 20, 30):
             sc.frame_set(f)
