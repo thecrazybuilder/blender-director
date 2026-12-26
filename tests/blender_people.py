@@ -1,0 +1,197 @@
+"""Check realistic people in Blender: size, clothes, gaze, expressions, blinks and speech. No rendering.
+
+The first run downloads about 60 MB of real parts and keeps them in the system's temporary folder.
+"""
+import struct
+import sys
+import tempfile
+import wave
+from math import degrees, pi, sin
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Vector as V
+from mathutils.bvhtree import BVHTree
+
+if not bpy.app.background:
+    raise RuntimeError("Only run this in a separate background process")
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"blender-director"/"scripts"))
+import people  # noqa: E402
+
+FILM = Path(tempfile.gettempdir()).resolve()/"blender-director-people"
+CAST = {
+    "mira": dict(gender="woman", age=24, build=.4, muscle=.6, hair="straight_bangs", wear=["tank_top", "slim_trousers", "leather_boots"]),
+    "walter": dict(gender="man", age=74, build=.75, hair="short_back", beard="full_beard", wear=["knit_sweater", "loose_trousers", "fedora", "brown_shoes"]),
+    "asha": dict(gender="woman", age=27, looks="african", hair="afro", wear=["summer_dress", "ballet_flats"]),
+    "kai": dict(gender="man", age=8, looks="asian", hair="short_messy", wear=["white_tshirt_jeans", "white_sneakers"]),
+}
+
+
+def fresh():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene
+    sc.frame_start, sc.frame_end, sc.render.fps = 1, 24, 24
+    return sc
+
+
+def seen(ob):
+    """Points of an object as they are shown, without the extra smoothing."""
+    graph = bpy.context.evaluated_depsgraph_get()
+    done = ob.evaluated_get(graph)
+    mesh = done.to_mesh()
+    flat = np.empty(len(mesh.vertices)*3)
+    mesh.vertices.foreach_get("co", flat)
+    faces = [tuple(p.vertices) for p in mesh.polygons]
+    done.to_mesh_clear()
+    return flat.reshape(-1, 3), faces
+
+
+def pokes(who):
+    """Skin points that come out through the clothes, away from hems and openings."""
+    skin, polys = seen(who.body)
+    facing = np.zeros_like(skin)
+    for f in polys:
+        facing[list(f)] += np.cross(skin[f[2]]-skin[f[0]], skin[f[-1]]-skin[f[1]])
+    hands = {g.index for g in who.body.vertex_groups if any(w in g.name for w in ("hand", "thumb", "index", "middle", "ring", "pinky"))}
+    free = [i for i, v in enumerate(who.body.data.vertices) if not any(g.group in hands and g.weight > .1 for g in v.groups)]
+    out = set()
+    for ob in who.wears.values():
+        points, faces = seen(ob)
+        sides = {}
+        for n, f in enumerate(faces):
+            for i in range(len(f)):
+                sides.setdefault(tuple(sorted((f[i], f[i-1]))), []).append(n)
+        rim = {v for pair, found in sides.items() if len(found) == 1 for v in pair}
+        edge = {n for n, f in enumerate(faces) if rim & set(f)}
+        tree = BVHTree.FromPolygons(points.tolist(), faces)
+        for i in free:
+            p = skin[i]
+            at, way, face, gap = tree.find_nearest(V(p), .02)
+            if at is not None and face not in edge and gap > .003 and (V(p)-at).normalized().dot(way) > .8 and V(facing[i]).normalized().dot(way) > .5:
+                out.add(i)
+    return len(out)/len(skin)
+
+
+def stands_and_stays_dressed():
+    for name, spec in CAST.items():
+        who = people.person(fresh(), name, FILM)
+        who.pose(1)
+        skin, _ = seen(who.body)
+        everything = np.vstack([seen(ob)[0] for ob in (who.body, *who.wears.values())])
+        head = skin[:, 2].max()-everything[:, 2].min()
+        assert abs(head/who.details["height"]-1) < .03, (name, head, who.details["height"])
+        assert abs(everything[:, 2].min()) < .012, (name, everything[:, 2].min())
+        for pose in ({}, who.walk((0, 0, 0), (0, -3, 0), .3), who.walk((0, 0, 0), (0, -3, 0), .64), who.wave(.5),
+                     dict(turn={"spine": (12, 0, 10), "chest": (12, 6, 10)})):
+            who.pose(1, **pose)
+            share = pokes(who)
+            print(name, f"{share:.2%} of the skin comes through")
+            assert share < .006, (name, round(share, 4), pose)
+        assert set(who.wears) == set(spec["wear"]), who.wears
+
+
+def eyes_and_mouth():
+    who = people.person(fresh(), "walter", FILM)
+    ball = bpy.data.objects["Eyeballs"]
+
+    def covered():
+        """How much of the eyeball the lids hide from the front."""
+        eye, skin = BVHTree.FromPolygons(*map(list, seen(ball))), BVHTree.FromPolygons(*map(list, seen(who.body)))
+        at = who.pose(None)["eye.L"][0]
+        hits = [(skin.ray_cast(at+V((x*.004, -.2, z*.002)), V((0, 1, 0)))[3], eye.ray_cast(at+V((x*.004, -.2, z*.002)), V((0, 1, 0)))[3])
+                for x in range(-1, 2) for z in range(-1, 2)]
+        return sum(s is not None and (e is None or s < e) for s, e in hits)/len(hits)
+    who.pose(1)
+    awake = covered()
+    for key in who.sliders:
+        who.sliders[key].value = 0
+    who.pose(1, blink=1)
+    bpy.context.view_layer.update()
+    keep = {k: s.value for k, s in who.sliders.items()}
+    assert keep["eye-left-closure"] == 1
+    # pose(None) in covered() resets the face, so read the lids from the sliders again.
+    eye, skin = BVHTree.FromPolygons(*map(list, seen(ball))), BVHTree.FromPolygons(*map(list, seen(who.body)))
+    at = who.joints["eye.L"][1]
+    shut = 0
+    for z in range(-3, 4):
+        s, e = (t.ray_cast(V((at.x, -.5, at.z+z*.0015)), V((0, 1, 0)))[3] for t in (skin, eye))
+        shut += s is not None and (e is None or s < e)
+    assert awake < .35 and shut == 7, (awake, shut)     # Even the lids of an old man leave the pupil free.
+    # Both eyes point at what the person looks at.
+    for point in ((0, -3, 1.6), (.8, -2, 1.5), (-1.5, -2, 1.9), (.3, -1.2, .9)):
+        tr = who.pose(1, look=point)
+        for bone in ("eye.L", "eye.R"):
+            at, turned = tr[bone]
+            off = degrees((V(point)-at).angle(turned @ V((0, -1, 0))))
+            assert off < 2.5, (point, bone, off)
+    # The jaw takes the beard and the lower teeth along.
+    beard, teeth = next(ob for ob in bpy.data.objects if ob.name.startswith("Full beard")), bpy.data.objects["Teeth"]
+    who.pose(1)
+    before = [seen(ob)[0] for ob in (who.body, beard, teeth)]
+    who.pose(1, face={"mouth-open": .6})
+    for old, ob in zip(before, (who.body, beard, teeth)):
+        drop = (old-seen(ob)[0])[:, 2].max()
+        assert drop > .006, (ob.name, drop)
+    for name in ("happy", "sad", "crying", "angry", "afraid", "surprised", "pain", "disgusted", "say o"):
+        who.pose(1, face={name: 1.})
+        moved = np.linalg.norm(seen(who.body)[0]-before[0], axis=1)
+        assert moved.max() > .003, (name, moved.max())
+        assert moved.max() < .04, (name, moved.max())
+    for wrong, says in ((dict(face={"cross": 1}), "angry"), (dict(face={"sad": 3}), "0 to 1.5")):
+        try:
+            who.pose(1, **wrong)
+        except ValueError as error:
+            assert says in str(error), error
+        else:
+            raise AssertionError(wrong)
+    try:
+        people.person(bpy.context.scene, "nobody", FILM)
+    except FileNotFoundError as error:
+        assert "walter" in str(error)
+    else:
+        raise AssertionError("A missing person was accepted")
+
+
+def alive_and_speaking():
+    who = people.person(fresh(), "kai", FILM)
+    shut = [who.alive(k/24)["blink"] for k in range(24*30)]
+    blinks = sum(a < .5 <= b for a, b in zip(shut, shut[1:]))
+    assert 5 <= blinks <= 12 and max(shut) > .95, (blinks, max(shut))
+    glance = {tuple(round(c, 4) for c in who.alive(k/24, look=(0, -2, 1.2))["look"]) for k in range(240)}
+    assert 6 < len(glance) < 16
+    voice = Path(bpy.app.tempdir)/"voice.wav"
+    with wave.open(str(voice), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        out.writeframes(b"".join(struct.pack("<h", round(12000*sin(2*pi*(300 if k < 16000 else 2500)*k/16000)) if k % 16000 < 8000 else 0) for k in range(32000)))
+    talk = who.voice(voice, start=1.)
+    low, quiet, high = talk(1.25), talk(1.8), talk(2.25)
+    assert low["mouth-open"] > .3 and high["mouth-open"] > .3 and quiet["mouth-open"] < .02, (low, quiet, high)
+    assert low["mouth-pursing"] > low["mouth-retraction"] and high["mouth-retraction"] > high["mouth-pursing"], (low, high)
+    assert talk(.5) == {} and talk(9) == {}
+    for f in range(1, 25):
+        who.pose(f, **who.alive(f/24, look=(0, -2, 1), face={"happy": .3, **talk(1+f/24)}))
+    who.finish()
+    assert who.body.data.shape_keys.animation_data.action
+    # Everything still works after saving and opening the file.
+    path = Path(bpy.app.tempdir)/"person.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=str(path))
+    bpy.ops.wm.open_mainfile(filepath=str(path))
+    body = next(ob for ob in bpy.data.objects if ob.name.startswith("Body"))
+    values = set()
+    for f in (1, 14, 20):
+        bpy.context.scene.frame_set(f)
+        values.add(round(body.data.shape_keys.key_blocks["mouth-open"].value, 3))
+    assert len(values) > 1, values
+
+
+for person, wanted in CAST.items():
+    people.make(FILM, person, preview=False, **wanted)
+only = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
+for check in (stands_and_stays_dressed, eyes_and_mouth, alive_and_speaking):
+    if not only or check.__name__ in only:
+        check()
+        print(check.__name__, "ok")

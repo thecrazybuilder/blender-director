@@ -15,6 +15,7 @@ import media  # noqa: E402
 # 5x7 bitmap glyphs drawn directly in the RGB strip, independent of fonts and FFmpeg drawtext.
 GLYPHS = {
     "F": (31,16,16,30,16,16,16), "-": (0,0,0,31,0,0,0),
+    "R": (30,17,17,30,20,18,17), "D": (30,17,17,17,17,17,30),
     "0": (14,17,19,21,25,17,14), "1": (4,12,4,4,4,4,14),
     "2": (14,17,1,2,4,8,31), "3": (30,1,1,14,1,1,30),
     "4": (2,6,10,18,31,2,2), "5": (31,16,16,30,1,1,30),
@@ -78,9 +79,15 @@ def sheet(movie, frames, start=1, width=320, columns=3):
     if v.get("nb_frames") and max(frames) - start >= int(v["nb_frames"]):
         raise ValueError(f"Last frame is {start + int(v['nb_frames']) - 1}")
     h = max(2, 2 * round(width / (2 * aspect)))
-    cols = min(columns, len(frames))
-    rows = (len(frames) + cols - 1) // cols
-    glyph_width = max(len(str(f))+1 for f in frames) * 6
+    pictures = tiles(movie, [f - start for f in frames], fps, width, h)
+    return compose([pictures[f - start] for f in frames], [f"F{f}" for f in frames], width, h, columns)
+
+
+def compose(pictures, labels, width, h, columns):
+    """Lay out RGB pictures of one size as a JPEG with a label under each. None leaves a gap."""
+    cols = min(columns, len(pictures))
+    rows = (len(pictures) + cols - 1) // cols
+    glyph_width = max(map(len, labels)) * 6
     if glyph_width > width - 12:
         raise ValueError("Choose a wider tile for the frame labels")
     scale = 2 if width >= max(160, 2 * glyph_width + 12) else 1
@@ -88,16 +95,16 @@ def sheet(movie, frames, start=1, width=320, columns=3):
     W, H = cols * (width + gap) - gap, rows * (h + bar + gap) - gap
     if W * H > 28_000_000:
         raise ValueError("Choose fewer or smaller tiles")
-    pictures = tiles(movie, [f - start for f in frames], fps, width, h)
     pixels = bytearray(b"\x25\x30\x3e" * (W * H))
-    for i, f in enumerate(frames):
+    for i, (pic, label) in enumerate(zip(pictures, labels)):
+        if pic is None:
+            continue
         x, y = (i % cols) * (width + gap), (i // cols) * (h + bar + gap)
-        pic = pictures[f-start]
         for j in range(h + bar):
             pos = ((y+j) * W + x) * 3
             line = pic[j*width*3:(j+1)*width*3] if j < h else b"\x0e\x15\x20" * width
             pixels[pos:pos+len(line)] = line
-        for k, digit in enumerate(f"F{f}"):
+        for k, digit in enumerate(label):
             color = b"\x69\xd8\xcb" if k == 0 else b"\xf3\xf5\xfa"
             for row, mask in enumerate(GLYPHS[digit]):
                 for col in range(5):

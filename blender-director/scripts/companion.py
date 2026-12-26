@@ -14,7 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 if sys.platform=='darwin':
     # Desktop launches sometimes omit Homebrew. Prefer explicitly configured tools.
     os.environ['PATH']=os.pathsep.join([os.environ.get('PATH',os.defpath),'/opt/homebrew/bin','/usr/local/bin'])
-import director, media, audit, review, rig_check, find_refs, studio, polyhaven
+import director, media, audit, review, rig_check, find_refs, studio, polyhaven, people, study
 FLAGS={a for a in sys.argv[1:] if a.startswith('--')}
 PLACES=[a for a in sys.argv[1:] if not a.startswith('--')]
 if FLAGS-{'--produce','--config'} or len(PLACES)>1:raise SystemExit(__doc__)
@@ -69,7 +69,24 @@ tool('find_motion_references','Find local motion studies or use online=true for 
 tool('find_assets','Search Poly Haven for free scanned models, surface textures and photographed skies, for realistic sets. Results come from Poly Haven. Use short, generic words such as "wooden chair", not details of a private brief.',
     {'query':{'type':'string','maxLength':120},'kind':{'type':'string','enum':list(polyhaven.KINDS),'default':'model'},
      'limit':{'type':'integer','minimum':1,'maximum':30,'default':10}},['query'],external=True)
+tool('find_people_parts','Search hair, beards, clothes, skins, eyebrows and body shapes for realistic people. Leave the query empty to see everything of one kind.',
+    {'query':{'type':'string','maxLength':120,'default':''},'kind':{'type':'string','enum':[*people.KINDS,'shape']},
+     'limit':{'type':'integer','minimum':1,'maximum':160,'default':20}},[])
+tool('study_clip','Take a local clip apart before you recreate it or borrow its style. Finds every cut, fade and dissolve, measures light, colors, camera moves, motion and sound for each shot, and returns pictures of all shots. Saves a plan.json with the same timing that works as film.json.',
+    {'path':path_arg,'start':{'type':'number','description':'Seconds into the clip','default':0},'seconds':{'type':'number','description':'Length to study. Everything by default, up to 300'}},['path'])
+tool('compare_with_clip','Compare a rendered draft with the clip it should resemble. Returns a likeness from 0 to 100 for each shot, what differs, what to fix first, and pictures with the clip (R) above the draft (D).',
+    {'path':{**path_arg,'description':'The clip. '+path_arg['description']},'draft':{**path_arg,'description':'The draft. '+path_arg['description']},
+     'start':{'type':'number','description':'Seconds into the clip','default':0},'seconds':{'type':'number'}},['path','draft'])
 if PRODUCE:
+    tool('make_person','Create a realistic person with a face, hair and clothes, and save them in a film. Returns the line of stage code that uses them and a picture. Everything is CC0. Look up hair and clothes with find_people_parts first. Read the people guide for posing and expressions.',
+        {'film':film_arg,'name':{'type':'string','description':'Small letters, such as mira','maxLength':40},'gender':{'type':'string','enum':['woman','man'],'default':'woman'},
+         'age':{'type':'number','minimum':1,'maximum':90,'default':30},'looks':{'type':'string','description':"european, african, asian, or a mix such as 'asian=.5 european=.5'",'default':'european'},
+         'height':{'type':'number','description':'Meters. Usual for the age by default'},'build':{'type':'number','description':'0 thin to 1 heavy','default':.5},
+         'muscle':{'type':'number','description':'0 weak to 1 strong','default':.5},'skin':text,'hair':text,'hair_color':{'type':'string','description':'Six hex digits, such as 4a2620'},
+         'eyes':{'type':'string','enum':people.catalog()['eyes'],'default':'brown'},'brows':{'type':'string','default':'natural_brows'},'beard':text,
+         'wear':{'type':'array','items':text,'maxItems':8,'description':'Clothes, each with an optional color, such as leather_boots=5a4030'},
+         'shape':{'type':'object','description':"Details from -1 to 1 by name, such as {\"nose-scale-horiz\": -0.4}. Names come from find_people_parts with kind shape"}},
+        ['film','name'],external=True,readOnlyHint=False,idempotentHint=True)
     tool('add_asset','Download a Poly Haven asset into a film, checked and with its license details. Returns the line of stage code that uses it. Assets are CC0. Use 1k for most objects and 2k for large or close ones.',
         {'film':film_arg,'id':{'type':'string','description':'An id from find_assets','maxLength':100},
          'resolution':{'type':'string','enum':list(polyhaven.RESOLUTIONS),'default':'1k'}},['film','id'],external=True,readOnlyHint=False,idempotentHint=True)
@@ -102,7 +119,7 @@ def check(value,schema,name):
 
 def arguments(name,a):
     if name not in SCHEMAS:
-        hidden=name in ('add_asset','create_film','read_project_file','write_project_file','start_render','stop_render')
+        hidden=name in ('make_person','add_asset','create_film','read_project_file','write_project_file','start_render','stop_render')
         raise ValueError(f'{name} needs production mode. Ask the user to add --produce to this server\'s arguments.' if hidden else f'Unknown tool {name}')
     schema=SCHEMAS[name]
     if not isinstance(a,dict):raise ValueError('arguments must be an object')
@@ -113,8 +130,11 @@ def arguments(name,a):
         check(value,schema['properties'][key],key)
     return {**{k:p['default'] for k,p in schema['properties'].items() if 'default' in p},**a}
 
-def file(a,suffixes):
-    p=Path(a['path']).resolve(strict=True)
+MOVIES=['.mov','.mp4','.mkv','.m4v','.webm','.ogv','.gif']
+def jpeg(data):return {'type':'image','mimeType':'image/jpeg','data':base64.b64encode(data).decode()}
+
+def file(a,suffixes,key='path'):
+    p=Path(a[key]).resolve(strict=True)
     if not p.is_relative_to(ROOT) or not p.is_file() or p.suffix.lower() not in suffixes:
         raise ValueError('Use a supported file in '+str(ROOT))
     return p
@@ -143,6 +163,18 @@ def call(name,a):
                     frames=sum(s['frames'] for s in f['shots']),fps=f['fps'],
                     next='Call start_render.' if a['example'] else 'Edit film.json to give each shot its action and length, then write stage.py.')
     elif name=='find_assets':answer=polyhaven.search(a['query'],a['kind'],a['limit'])
+    elif name=='find_people_parts':answer=people.search(a['query'],a.get('kind'),a['limit'])
+    elif name=='make_person':
+        answer=people.make(film,**{k:v for k,v in a.items() if k!='film'})
+        return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},jpeg(Path(answer['picture']).read_bytes())]
+    elif name in ('study_clip','compare_with_clip'):
+        clip=file(a,MOVIES)
+        part=dict(start=a['start'],seconds=a.get('seconds'))
+        if name=='study_clip':answer=study.clip(clip,clip.with_name(clip.stem+'-study'),**part)
+        else:
+            draft=file(a,MOVIES,'draft')
+            answer=study.compare(clip,draft,draft.with_name(draft.stem+'-compared'),**part)
+        return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},*(jpeg(Path(s).read_bytes()) for s in answer['sheets'][:4])]
     elif name=='add_asset':answer=polyhaven.add(film,a['id'],a['resolution'])
     elif name=='read_project_file':answer=studio.read(film,a['name'])
     elif name=='write_project_file':answer=studio.write(film,a['name'],a['content'],a['replace'])
@@ -182,13 +214,13 @@ def call(name,a):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)/'poses.jpg'
             answer=rig_check.inspect(file(a,['.blend']),out,a.get('rig'),timeout=100)
-            picture={'type':'image','mimeType':'image/jpeg','data':base64.b64encode(out.read_bytes()).decode()}
+            picture=jpeg(out.read_bytes())
         return [{'type':'text','text':json.dumps(answer,allow_nan=False,ensure_ascii=False)},picture]
     else:
-        p=file(a,['.mov','.mp4','.mkv','.m4v','.webm','.ogv','.gif'])
+        p=file(a,MOVIES)
         if name=='review_frames':
             img=review.sheet(p,a['frames'],a.get('start',1),a.get('width',320),a.get('columns',3))
-            return [{'type':'image','mimeType':'image/jpeg','data':base64.b64encode(img).decode()}]
+            return [jpeg(img)]
         answer=director.probe(p)
     return [{'type':'text','text':json.dumps(answer,allow_nan=False,ensure_ascii=False)}]
 

@@ -528,9 +528,8 @@ NAMES = {3: ("thumb", "index", "pinky"), 4: ("thumb", "index", "middle", "pinky"
 
 
 def _digits(plan, side, arm, size):
-    """Add bones to the fingers and let them curl a little, like a hand at rest."""
-    s, end = side["s"], arm[-2:]
-    lines = []
+    """Find the joints of the fingers along their middle lines."""
+    s, lines = side["s"], []
     for k, digit in enumerate(side["digits"]):
         line = digit["line"][:digit["end"]][::-1]
         if k == 0:  # The thumb's first joint is deep in the palm.
@@ -538,6 +537,12 @@ def _digits(plan, side, arm, size):
         line = np.vstack((line, digit["tip"]))*[s, 1, 1]*size
         far = np.concatenate(([0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))))
         lines.append([V([np.interp(t*far[-1], far, line[:, i]) for i in range(3)]) for t in (0, .38, .71, 1)])
+    add_fingers(plan, arm, lines)
+
+
+def add_fingers(plan, arm, lines):
+    """Add bones to the fingers, thumb first, and let them curl a little, like a hand at rest."""
+    s, end = 1 if arm.endswith(".L") else -1, arm[-2:]
     _, wrist, tip = plan[f"{arm} hand"]
     along = (sum((q[0] for q in lines[1:]), V())/len(lines[1:])-wrist).normalized()
     across = lines[1][0]-lines[-1][0]                   # From the little finger to the index finger.
@@ -571,13 +576,16 @@ def _digits(plan, side, arm, size):
 
 
 def _hang(plan, body, side, arm, size):
-    """Let the arm hang down beside the body, as close as its shape allows."""
-    s, upper, lower, hand = side["s"], *plan.limbs[arm]["bones"]
+    s, skin = side["s"], body.at[side["trunk"]]*size
+    hang(plan, arm, skin[(skin[:, 0]*s > 0) & (skin[:, 2] > .3*size) & (skin[:, 2] < (side["pit"]-.03)*size)], side["r"], size)
+
+
+def hang(plan, arm, skin, thick, size):
+    """Let the arm hang down beside the body, as close as the skin of the trunk allows. Thick is the arm's radius for a height of 1."""
+    s, upper, lower, hand = 1 if arm.endswith(".L") else -1, *plan.limbs[arm]["bones"]
     (_, a, b), (_, _, c), (_, _, d) = (plan[n] for n in (upper, lower, hand))
     def swing(out, back):
         return V((s*sin(radians(out)), sin(radians(back)), -cos(radians(out)))).normalized()
-    skin = body.at[side["trunk"]]*size
-    skin = skin[(skin[:, 0]*s > 0) & (skin[:, 2] > .3*size) & (skin[:, 2] < (side["pit"]-.03)*size)]
     # Where the elbow has to stay out, the forearm still comes back toward the thigh.
     for out, inward in ((out, inward) for out in range(6, 26, 2) for inward in (12, 8, 4)):
         down, bent = swing(out, 3), swing(out-inward, -13)
@@ -587,7 +595,7 @@ def _hang(plan, body, side, arm, size):
         # A sleeve may press against the shirt. Forearms and hands stay clear of the hips.
         spots = np.array([a+down*(b-a).length, *(elbow+bent*(c-b).length*t for t in (.33, .67, 1)), *(wrist+(tip-wrist)*t for t in (.35, .7))])
         gap = np.array([np.linalg.norm(skin-p, axis=1).min() for p in spots])/size
-        if (gap > np.array([.5, .65, .65, .75, .65, .6])*side["r"]+.004).all():
+        if (gap > np.array([.5, .65, .65, .75, .65, .6])*thick+.004).all():
             break
     first = (b-a).normalized().rotation_difference(down).to_matrix()
     second = (first @ (c-b)).normalized().rotation_difference(bent).to_matrix() @ first

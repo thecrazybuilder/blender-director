@@ -726,20 +726,7 @@ class Rig(Keyed):
                 hair.append((ob, relax(loose[:, None], edges, 2, .5)[same if split else slice(None), 0]))
             if split:
                 at, w = full, w[same]
-            keep = np.argsort(-w, 1, kind="stable")[:, :5]  # Four bones per vertex, which every engine supports.
-            top = np.take_along_axis(w, keep, 1)
-            if top.shape[1] == 5:  # Fade the rest out instead of cutting them off, which would leave a crease.
-                keep, top = keep[:, :4], top[:, :4]-np.maximum(top[:, 4:], .01)
-            top[top < 0] = 0
-            top[:, 0] += 1e-6
-            top /= top.sum(1, keepdims=True)
-            groups = {}
-            for column in range(top.shape[1]):
-                for bone in np.unique(keep[:, column]):
-                    group = groups.get(bone) or groups.setdefault(bone, ob.vertex_groups.get(names[bone]) or ob.vertex_groups.new(name=names[bone]))
-                    for i in np.flatnonzero((keep[:, column] == bone) & (top[:, column] > 0)).tolist():
-                        group.add((i,), float(top[i, column]), "REPLACE")
-            self._attach(ob)
+            self.weigh(ob, w)
         for ob in parts:
             if ob.name in hard:
                 group = ob.vertex_groups.get(hard[ob.name]) or ob.vertex_groups.new(name=hard[ob.name])
@@ -749,6 +736,24 @@ class Rig(Keyed):
             for ob, loose in hair:
                 self._clear(ob, loose, covers, .03*small)
         return self
+
+    def weigh(self, ob, w):
+        """Attach a mesh with known weights, one column for each bone of the plan."""
+        names = list(self.joints)
+        keep = np.argsort(-w, 1, kind="stable")[:, :5]  # Four bones per vertex, which every engine supports.
+        top = np.take_along_axis(w, keep, 1)
+        if top.shape[1] == 5:  # Fade the rest out instead of cutting them off, which would leave a crease.
+            keep, top = keep[:, :4], top[:, :4]-np.maximum(top[:, 4:], .01)
+        top[top < 0] = 0
+        top[:, 0] += 1e-6
+        top /= top.sum(1, keepdims=True)
+        groups = {}
+        for column in range(top.shape[1]):
+            for bone in np.unique(keep[:, column]):
+                group = groups.get(bone) or groups.setdefault(bone, ob.vertex_groups.get(names[bone]) or ob.vertex_groups.new(name=names[bone]))
+                for i in np.flatnonzero((keep[:, column] == bone) & (top[:, column] > 0)).tolist():
+                    group.add((i,), float(top[i, column]), "REPLACE")
+        self._attach(ob)
 
     def _drape(self, w, at, tris, edges, piece, names):
         """Hang skirts and coat tails from the hips. Their sides follow the legs and their middle does not."""
