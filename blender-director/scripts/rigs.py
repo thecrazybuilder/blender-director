@@ -1078,9 +1078,11 @@ class Rig(Keyed):
         a, b, c = (self.joints[bone][1] for bone in spec["bones"])
         long, s = (b-a).length+(c-b).length, 1 if a.x >= 0 else -1
         at, face = V(at), Matrix.Rotation(radians(yaw), 3, "Z")
+        late = .05+.05*self._vary("late")               # Nobody in a group starts or swings at the same moment.
+        u = min(1., max(0., (u-late)/(1-late)))
         up = ease(u/.20)*(1-ease((u-.78)/.22))
         run = min(1., max(0., (u-.16)/.62))
-        busy, beat = ease((u-.14)/.10)*(1-ease((u-.70)/.14))*(1-.4*run), 2*pi*times*(1+.14*self._vary("beat"))*(run+.05*sin(2*pi*run))
+        busy, beat = ease((u-.14)/.10)*(1-ease((u-.70)/.14))*(1-.4*run), 2*pi*times*(1+.14*self._vary("beat"))*(run+.05*sin(2*pi*run))+1.4*self._vary("phase")
         # The body prepares the lift, gives with it and follows the hand.
         lean, sway = ease(u/.14)*(1-ease((u-.72)/.28)), sin(beat-.9)*busy
         size = min((self.leg_length(n) for n, limb in self.limbs.items() if limb["planted"]), default=1.)

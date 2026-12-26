@@ -578,8 +578,9 @@ def _hang(plan, body, side, arm, size):
         return V((s*sin(radians(out)), sin(radians(back)), -cos(radians(out)))).normalized()
     skin = body.at[side["trunk"]]*size
     skin = skin[(skin[:, 0]*s > 0) & (skin[:, 2] > .3*size) & (skin[:, 2] < (side["pit"]-.03)*size)]
-    for out in range(6, 26, 2):
-        down, bent = swing(out, 3), swing(out-4, -13)
+    # Where the elbow has to stay out, the forearm still comes back toward the thigh.
+    for out, inward in ((out, inward) for out in range(6, 26, 2) for inward in (12, 8, 4)):
+        down, bent = swing(out, 3), swing(out-inward, -13)
         elbow = a+down*(b-a).length
         wrist = elbow+bent*(c-b).length
         tip = wrist+bent*(d-c).length
