@@ -57,7 +57,7 @@ def check():
         video = next(s for s in call("video_info", path=done["movie"]) if s["codec_type"] == "video")
         assert int(video["nb_frames"]) == 8
         # The animal from the rigging guide, then its pose test.
-        stage = re.search(r"```python\n(.*?)```", call("read_guide", topic="rigging")["text"], re.S)[1]
+        stage = re.findall(r"```python\n(.*?)```", call("read_guide", topic="rigging")["text"], re.S)[1]
         call("create_film", folder="cat", seconds=1, size="128x72", style="clay")
         call("write_project_file", film="cat", name="film.json", replace=True, content=json.dumps(dict(
             plan, title="Cat", shots=[dict(id="s010", frames=2, action="A cat walks")])))

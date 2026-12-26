@@ -67,6 +67,7 @@ If you also use another Blender connection, mention Blender Director by name.
 
 - **Characters:** a ready-made actor with walking, gestures, hand poses, expressions and lip sync.
 - **Rigging:** gives any person, animal or creature a skeleton that bends smoothly and walks with planted feet, then tests every joint.
+- **Bring your own character:** drop in a 3D model of a person and it finds the joints and fingers by itself, ready to walk and wave.
 - **Looks:** cinematic, clay, cel, ink, neon and realistic styles, with lighting and camera tools.
 - **Real objects and places:** free scanned models, surfaces and skies for realistic sets. Powered by [Poly Haven](https://polyhaven.com).
 - **Motion checks:** measures foot slip, contact, timing and framing in the saved scene.
