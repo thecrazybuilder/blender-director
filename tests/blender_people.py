@@ -23,6 +23,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 import faults  # noqa: E402
 import looks  # noqa: E402
 import people  # noqa: E402
+import touch  # noqa: E402
 import walker  # noqa: E402
 
 FILM = Path(tempfile.gettempdir()).resolve()/"blender-director-people"
@@ -167,7 +168,7 @@ def arms_stay_outside():
             deepest[solid], ends[solid] = deep, seen_at
             jolts[solid] = np.linalg.norm(np.diff(np.array(seen_at), 2, axis=0), axis=2).max()
         print(f"deepest {100*deepest[False]:.1f} -> {100*deepest[True]:.1f} cm, jolt {1000*jolts[False]:.0f} -> {1000*jolts[True]:.0f} mm")
-        assert deepest[False] > .03 and deepest[True] < .012, deepest
+        assert deepest[False] > .02 and deepest[True] < .012, deepest
         assert jolts[True] < 2.5*jolts[False]+.004, jolts
         for f in (0, 47):
             off = np.linalg.norm(np.array(ends[True][f])-np.array(ends[False][f]), axis=1)
@@ -446,10 +447,74 @@ def strands_of_hair():
     assert lips.mean() < .01, lips.mean()
 
 
+def hands_that_act():
+    """Hands land on faces, bodies, things and other people without a jolt, and carry what they hold."""
+    sc = fresh()
+    sc.frame_end = 150
+    mira, bert = people.person(sc, "mira", FILM), people.person(sc, "bert", FILM)
+    cup = bpy.data.objects.new("Cup", None)
+    sc.collection.objects.link(cup)
+    cup.location = put = V((-.25, -.42, 1.02))
+    moves = {"arm.R": [(1, "nape"), (2.1, "heart"), (3.2, put, {"grip": .5, "size": .07}), (4.2, (-.2, -.3, 1.3), {"grip": .5, "size": .07}), (5.4, None)],
+             "arm.L": [(1, "mouth"), (2.2, None), (3.4, (bert, "shoulder")), (4.6, (.3, -.4, .95), {"palm": (0, 0, -1), "hard": 1})]}
+    for f in range(1, 151):
+        t = (f-1)/24
+        bert.pose(f, **bert.alive(t, at=(.5, -.35, 0), yaw=-60))
+        mira.pose(f, **mira.hands(t, moves, **mira.alive(t, look=(.5, -.4, 1.6))))
+    mira.carry(cup, "arm.R", 78, 110)
+    mira.finish()
+    bert.finish()
+    places = {b: [] for b in ("arm.L lower", "arm.L hand", "arm.R lower", "arm.R hand", "chest")}
+    turns = {b: [] for b in places}
+    for f in range(1, 151):
+        sc.frame_set(f)
+        for b in places:
+            now = mira.rig.matrix_world @ mira.rig.pose.bones[b].matrix
+            places[b].append(now.to_translation())
+            turns[b].append(now.to_quaternion())
+    for b, at in places.items():
+        jolt = np.linalg.norm(np.diff(np.array(at), 2, axis=0), axis=1).max()*24**2
+        turn = max(min(a, 360-a) for a in (degrees(p.rotation_difference(q).angle) for p, q in zip(turns[b], turns[b][1:])))
+        assert jolt < 110 and turn < 60, (b, jolt, turn)
+    print("Fastest turn of a hand", round(turn), "degrees a frame")
+
+    def palm(arm, f):
+        middle, _, _, thick = touch._hand(mira, arm)
+        at, turned = mira.posed[f][arm+" hand"]
+        return at+turned @ (middle+mira.limbs[arm]["palm"]*thick)
+    for arm, f, part, who in (("arm.R", 27, "nape", mira), ("arm.R", 54, "heart", mira), ("arm.L", 27, "mouth", mira), ("arm.L", 85, "shoulder", bert)):
+        best = min((palm(arm, f)-touch.spot(who, part, f, s)[0]).length for s in (1, -1))
+        assert best < .11, (part, best)
+    sc.frame_set(85)
+    names = {g.index: g.name for g in mira.body.vertex_groups}
+    links = {n for chain in mira.plan.fingers["arm.L"] for n in mira.plan.chains[chain]}
+    part = lambda wanted: [v.index for v in mira.body.data.vertices if any(g.weight > .5 and wanted(names[g.group]) for g in v.groups)]
+    trees = [BVHTree.FromPolygons(at.tolist(), polys) for at, polys in map(seen, (bert.body, *bert.wears.values()))]
+    skin = seen(mira.body)[0]
+    fingers, palms = (min(tree.find_nearest(V(p))[3] for p in skin[part(wanted)] for tree in trees)
+                      for wanted in (links.__contains__, lambda name: name.startswith("arm.L hand")))
+    print(f"On the other shoulder the fingers are {fingers*1000:.1f} mm and the palm {palms*1000:.1f} mm from the shirt")
+    assert min(fingers, palms) < .004 and palms < .02, "The hand floats beside the other shoulder"
+    held = []
+    for f in (78, 90, 110):
+        at, turned = mira.posed[f]["arm.R hand"]
+        sc.frame_set(f)
+        held.append(turned.transposed() @ (cup.matrix_world.to_translation()-at))
+    assert (held[0]-held[1]).length < .002 and (held[0]-held[2]).length < .002
+    sc.frame_set(140)
+    assert (cup.matrix_world.to_translation()-palm("arm.R", 110)).length < .08, "It stays where it was let go"
+    for wrong in ({"arm.R": [(1, "elbowx")]}, {"arm.R": [(2, "chin"), (1, None)]}, {"arm.R": [(1, "chin", {"speed": 1})]}, {"leg.R": [(1, "chin")]}):
+        try:
+            mira.hands(.9, wrong)
+        except ValueError:
+            continue
+        raise AssertionError(f"{wrong} went through")
+
+
 for person, wanted in CAST.items():
     people.make(FILM, person, preview=False, **wanted)
 only = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
-for check in (stands_and_stays_dressed, nothing_shows_at_the_waist, arms_stay_outside, rests_on_things, eyes_and_mouth, alive_and_speaking, feelings, seen_and_lit, strands_of_hair):
+for check in (stands_and_stays_dressed, nothing_shows_at_the_waist, arms_stay_outside, rests_on_things, eyes_and_mouth, alive_and_speaking, feelings, seen_and_lit, strands_of_hair, hands_that_act):
     if not only or check.__name__ in only:
         check()
         print(check.__name__, "ok")

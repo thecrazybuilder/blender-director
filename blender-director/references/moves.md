@@ -58,12 +58,12 @@ mira.pose(f, **mira.alive(t, **mira.lie(0, **move)))                # A fall, so
 - `sit(height, hang=1, at=(x, y, height))` lets the legs hang over a ledge, a high wall or a branch. The knees come over the edge about 45 cm in front of the hips. Give `swing` a slowly changing number of degrees for idle feet, and pass `ground=height` so that the hands rest beside the hips.
 - `seat(**mira.act(ID, t))` returns the point where the seat has to be. Place the chair, rock or ledge there, about level with the recorded height, and the legs keep their natural bend.
 - `lie(height)` brings hips, back, head, arms and legs to rest on the ground. Leave it on for a whole fall and for getting up again. It does nothing while the person stands.
-- Hands stop at the body, the clothes and the face by themselves. For hands on a table, pass its height to `pose` as `ground`.
+- Hands stop at the own body, the clothes and the face by themselves. For another person, pass `against=[ben]` to `pose` and pose Ben first. For hands on a table, pass its height to `pose` as `ground`.
 
 ## Make it believable
 
 - Recordings have no faces, eyes or fingers. Always add a gaze and an expression. Hands are relaxed and half close in a run. Set `grip` for a fist or a held prop.
-- Recordings know nothing about your set. Move the set or the person until a wall is where the hand goes, or correct the hands with `reach`. `act(...)['move']['root']` gives the position of the hips.
+- Recordings know nothing about your set. Move the set or the person until a wall is where the hand goes, or correct the hands with [`hands`](rigging.md#hands-that-act), which works on top of any recording. `act(...)['move']['root']` gives the position of the hips.
 - Offset people in a group by a third of a second or more and give each their own take.
 - A skirt or an open coat follows the legs but does not fall by itself. Choose trousers for people who fall, lie down, climb or sit on the floor.
 - Cut the preparation away with `start`. Many recordings begin and end with someone standing still.

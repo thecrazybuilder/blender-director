@@ -623,13 +623,7 @@ class Person(rigs.Rig):
         tr = super().pose(None if look is not None else frame, turn=turn, **rest)
         if look is not None:
             look = V(look)
-            nod, side = self._toward(tr, "head", look if aim is None else V(aim), (self.joints["eye.L"][1]+self.joints["eye.R"][1])/2)
-            for angle, axis, most in ((nod, 0, 40), (side, 2, 75)):     # Eyes alone cover a small glance.
-                share = max(-most, min(most, (1 if angle > 0 else -1)*max(0., abs(angle)-7)*.85*attention))
-                for bone, part in (("neck", .4), ("head", .6)):
-                    has = list(turn.get(bone, (0, 0, 0)))
-                    has[axis] += part*share
-                    turn[bone] = tuple(has)
+            self._gaze(tr, turn, look if aim is None else V(aim), attention)
             tr = super().pose(None, turn=turn, **rest)
             downs = []
             for eye in ("eye.L", "eye.R"):
@@ -655,6 +649,24 @@ class Person(rigs.Rig):
             if frame is not None:
                 self.sliders[unit].keyframe_insert("value", frame=frame)
         return tr
+
+    def _plain(self, pose):
+        plain, look = super()._plain(pose), pose.get("look")
+        if look is not None:
+            look = V(look if pose.get("aim") is None else pose["aim"])
+            self._gaze(self.pose_only(plain), turn := dict(plain.get("turn") or {}), look, pose.get("attention", .7))
+            plain["turn"] = turn
+        return plain
+
+    def _gaze(self, tr, turn, look, attention):
+        """Turn the neck and the head toward a point. Eyes alone cover a small glance."""
+        nod, side = self._toward(tr, "head", look, (self.joints["eye.L"][1]+self.joints["eye.R"][1])/2)
+        for angle, axis, most in ((nod, 0, 40), (side, 2, 75)):
+            share = max(-most, min(most, (1 if angle > 0 else -1)*max(0., abs(angle)-7)*.85*attention))
+            for bone, part in (("neck", .4), ("head", .6)):
+                has = list(turn.get(bone, (0, 0, 0)))
+                has[axis] += part*share
+                turn[bone] = tuple(has)
 
     def _toward(self, tr, bone, point, start):
         """Degrees down and sideways from where a bone faces to a point."""

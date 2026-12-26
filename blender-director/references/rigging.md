@@ -127,23 +127,42 @@ The knee or elbow must be slightly bent, because that sets which way it folds. A
 
 ## Pose
 
-`rig.pose(frame, at, yaw, turn, reach, foot, curve, grip, palm, solid, ground)` keys the whole character. Everything is optional, and `None` as the frame previews without keying.
+`rig.pose(frame, at, yaw, turn, reach, foot, curve, grip, palm, fingers, solid, ground)` keys the whole character. Everything is optional, and `None` as the frame previews without keying.
 
 - `at` is where the character stands. Its z lifts or lowers the body while the feet stay down, for a crouch or a breath. `yaw` is the heading. A positive yaw turns toward +X.
 - `turn={"head": (nod, tilt, turn)}` adds degrees to any bone. A positive nod looks down, a positive turn looks to the character's left, and a positive tilt leans to its left.
 - `reach={"front.L": point}` puts a limb at a world point. Legs take the ground point under the ankle, and arms take the wrist. Give a leg the same point on every frame to plant it. Feet without a point stand under the body and move with it.
 - `foot={"hind.L": 20}` lifts a heel while the toes stay down. Heels also lift by themselves when a leg is too short to reach. On a person, a number below 0 lifts the toes instead. For an arm it turns the hand.
 - `grip={"arm.R": 1}` makes a fist, 0 is a relaxed hand and −1 a flat one. It needs fingers.
-- `palm={"arm.R": (0, -1, 0)}` turns a person's palm toward a direction in the world. A shorter vector such as `(0, -.5, 0)` turns it part of the way, so ease its length from 0 to 1.
+- `palm={"arm.R": (0, -1, 0)}` turns a person's palm toward a direction in the world. A shorter vector such as `(0, -.5, 0)` turns it part of the way, so ease its length from 0 to 1. `fingers={"arm.R": direction}` bends the wrist until the fingers point that way.
 - Arms and hands of a person stop at the body, the clothes and the head, so a hand on the chest, the face or a thigh rests on the surface. Aim `reach` a little inside for firm contact. `ground=0` also stops them at a floor or table of that height. `solid=False` turns all of this off.
+- The shoulder of a raised arm comes up beside the neck by itself, on top of what `turn` gives it. `shrug=False` leaves the shoulders to `turn`.
 - `curve={"tail": (nod, tilt, turn)}` bends a whole chain by that total.
 - `rig.walk(start, end, u, gait="walk")` returns these settings for a straight walk, with `u` from 0 to 1. Use `gait="trot"` for a faster animal. Change the result before posing, for example to turn the head.
 - `rig.walk_time(start, end)` returns the seconds a person's walk should take. Less looks rushed, so move the start closer or lengthen the shot instead. Pass the same `stride` to both if you set one.
 - `rig.wave(u, at, yaw, arm="arm.R")` returns the settings for a person's friendly wave, from hand down to hand down. Give it about 3 s.
 - `rig.sit(height, **pose)` rests a person's hips on a seat of that height, and `rig.lie(0, **pose)` lets the weight of someone who falls, lies or sits on the floor settle on it. See [recorded movement](moves.md#sit-lie-and-lean).
 - `rig.alive(seconds, **pose)` adds breathing, small shifts of weight and glances to any settings. A character that holds still looks like a statue, so use it on every frame of a person's shot, also while they stand, walk or wave. Each character gets its own rhythm from its name. The feet stay where they are unless you give them a point with `reach`.
+- `rig.hands(seconds, moves, **pose)` makes a person's hands do something. See [below](#hands-that-act). Use it instead of `reach` for everything a hand touches.
 - `rig.misses` lists limbs that could not reach as (frame, limb, meters).
 - `rig.finish()` ends the bake. Pose every frame, in order.
+
+### Hands that act
+
+Hands tell what a person feels and make them part of the set, so give them something to do in most shots with people. List what each hand touches and when it lands:
+
+```python
+moves = {"arm.R": [(1.5, "mouth"), (3.1, "heart"), (5.2, None)],                       # None lets go.
+         "arm.L": [(4.2, (ben, "arm")), (7.2, None)]}                                  # Somebody else, posed first on this frame.
+who.pose(f, **who.hands(t, moves, **who.alive(t, look=(0, -3, 1.5))))                  # Always around the other settings.
+```
+
+- A target is a point in the world, a part of the own body, `(person, part)` or a function that gives a point for a second. Parts are `mouth`, `chin`, `cheek`, `forehead`, `temple`, `ear`, `eyes`, `hair`, `neck`, `nape`, `chest`, `heart`, `belly`, `back`, `hip`, `thigh`, `knee`, `shoulder` and `arm`. Add `.L` or `.R` for one side.
+- The way there takes as long as a person needs, .4 to 1 s. The body leans and turns along, the fingers open, lie flat on what they touch or close around it, and the hand settles. Leave .7 s or more between two targets.
+- Options follow the target: `(2, (.3, -.5, .92), {"palm": (0, 0, -1)})`. `palm` is the way the palm faces, so down on a table and away from the person on a wall. `fingers` is where they point. `hard=1` slams or slaps with a windup. `tips=True` touches with the fingertips. `takes` sets the seconds on the way.
+- To hold something, give its middle as the target with `grip` from .3 for a mug to 1 for a stick, and its thickness as `size` in meters. After posing all frames, `who.carry(cup, "arm.R", first, last)` keeps it in the hand between two frames. Aim at the same point again to put it back, and end `carry` on that frame.
+- Look at the target about .4 s before the hand lands. People see first and then reach.
+- `rig.spot("cheek.L", frame)` returns the point on the skin and the way it faces, for props such as a tear, a bandage or a phone.
 
 To blink, key the z scale of separate eye objects down to .1 for two frames. Offset the tail, ears and head a few frames behind the body so they follow through.
 

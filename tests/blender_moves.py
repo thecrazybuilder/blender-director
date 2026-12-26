@@ -178,8 +178,9 @@ def shoulders_rise_with_the_arms():
     assert .04 < up.z < .12 and up.x < 0 and .005 < side.z < .6*up.z and front.y < -.01 and down.length < .002, (up, front, side, down)
     near = rig.pose(None, reach={arm: joint+rigs.V((-.06, -.16, .12))})[rig.limbs[arm]["bones"][0]][0]-joint
     assert near.z < .4*up.z, "A hand at the face hardly lifts the shoulder"
-    still = rig.pose(None, turn={"shoulder.L": (0, 0, 0)}, reach={arm: joint+rigs.V((0, 0, far))})
-    assert (still[rig.limbs[arm]["bones"][0]][0]-joint).length < 1e-5, "A shoulder that is turned by hand stays there"
+    reach = {arm: joint+rigs.V((0, 0, far))}
+    still, moved = (rig.pose(None, reach=reach, turn={"shoulder.L": (0, 2, 0)}, shrug=on)[rig.limbs[arm]["bones"][0]][0]-joint for on in (False, True))
+    assert still.length < .01 and moved.z > .04, "A breath that turns a shoulder a little does not stop it from rising, and shrug=False does"
     # Once a movement was blended, its shoulders do not rise a second time.
     pose = dict(reach={arm: joint+rigs.V((0, 0, far))})
     once, again = (rig.pose(None, **p)[rig.limbs[arm]["bones"][0]][0] for p in (pose, rig.blend(pose, pose, .5)))
