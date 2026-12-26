@@ -582,10 +582,12 @@ def subject_light(scene, subjects, target, camera=None, *, side=-50., key=1., fi
     back.normalize()
     way = 1 if side > 0 else -1
     lights = []
-    for role, angle, up, far, watts, tone, size in (('Key',side,.75,2.6,150*key,color,.7), ('Fill',-side*.8,.15,3.,150*fill,rim_color,2.5),
+    for role, angle, up, far, watts, tone, size in (('Key',side,.75,2.6,150*key,color,.5), ('Fill',-side*.8,.15,3.,150*fill,rim_color,2.5),
                                                     ('Rim',-way*142,.8,2.4,260*rim,rim_color,.6)):
         place = Matrix.Rotation(radians(angle),3,'Z') @ back*far+Vector((0,0,up*far))
         light = _light(scene, 'Subject • '+role, target, scale, (place, watts, tone, size))
+        if role == 'Fill':  # A large light mirrored in the eyes hides where people look. Eevee and Cycles each have a setting.
+            light.data.specular_factor, light.visible_glossy = 0, False
         light.light_linking.receiver_collection = light.light_linking.blocker_collection = lit
         lights.append(light)
     return lights

@@ -3,7 +3,7 @@
     blender -b -P people_rig.py -- FILM NAME PICTURE.jpg    draws a person
 """
 from collections import Counter
-from math import asin, atan2, degrees, floor, radians
+from math import asin, atan2, degrees, floor, pi, radians, sin
 from pathlib import Path
 import gzip
 import json
@@ -544,17 +544,18 @@ class Person(rigs.Rig):
                     out[u] = out.get(u, 0.)+part*amount
         return out
 
-    def pose(self, frame, look=None, attention=.7, face=None, blink=0., turn=None, **rest):
+    def pose(self, frame, look=None, attention=.7, face=None, blink=0., turn=None, aim=None, **rest):
         """rigs.Rig.pose() for a person with a face.
 
         look        a world point for the eyes. The head follows as far as attention says, from 0 to 1.
+        aim         a world point for the head where it differs from the eyes, such as a head that has not caught up yet
         face        {expression: amount}, for example {"sad": .8, "mouth-open": .2}
         blink       0 open to 1 closed"""
         turn, amounts = dict(turn or {}), self._amounts(face or {})
         tr = super().pose(None if look is not None else frame, turn=turn, **rest)
         if look is not None:
             look = V(look)
-            nod, side = self._toward(tr, "head", look, (self.joints["eye.L"][1]+self.joints["eye.R"][1])/2)
+            nod, side = self._toward(tr, "head", look if aim is None else V(aim), (self.joints["eye.L"][1]+self.joints["eye.R"][1])/2)
             for angle, axis, most in ((nod, 0, 40), (side, 2, 75)):     # Eyes alone cover a small glance.
                 share = max(-most, min(most, (1 if angle > 0 else -1)*max(0., abs(angle)-7)*.85*attention))
                 for bone, part in (("neck", .4), ("head", .6)):
@@ -634,6 +635,67 @@ class Person(rigs.Rig):
             far = max(.3, (look-V(pose.get("at", (0, 0, 0)))-self.joints["head"][1]).length)
             out["look"] = look+V([self._vary(f"{axis} {step}") for axis in "xyz"])*.010*far
         return out
+
+
+    def feel(self, seconds, cues, **pose):
+        """Settings for pose() with a face that lives through several feelings. Use it in place of alive().
+
+        cues    [(second, {expression: amount}, look), ...] in order. Look is a world point and can be left out to keep the last one.
+                Each cue starts at its second. The eyes jump first, then lids, brows and mouth follow one after the other, the head turns
+                last, and everything settles after going a little too far. Strong feelings show in the breath and the parted lips.
+        face, look and turn in pose are added, so talking works at the same time."""
+        if not cues or any(b[0] < a[0] for a, b in zip(cues, cues[1:])):
+            raise ValueError("Give feel() cues in order of time, such as [(0, {'afraid': .3}, (0, -4, 1.5)), (1.5, {'sad': .7})]")
+        whole = [self._amounts(cue[1] or {}) for cue in cues]
+        face, stirred, heat = {}, 0., [min(1., sum(v for k, v in (cue[1] or {}).items() if k in MOODS and k != "happy")) for cue in cues]
+
+        def move(since, takes):
+            """0 to 1, a little beyond, and back to 1."""
+            x = since/takes
+            return rigs.ease(x)+(.07*sin(pi*(x-1)/1.4) if 1 < x < 2.4 else 0.)
+        for unit in sorted({u for some in whole for u in some}):
+            part = unit.split("-")[0]
+            late, takes = {"eye": (.05, .16), "eyebrows": (.10, .26), "nose": (.16, .32)}.get(part, (.18, .42))
+            own = self._vary(unit)
+            value = whole[0].get(unit, 0.)
+            for (start, *_), some in list(zip(cues, whole))[1:]:
+                value += (some.get(unit, 0.)-value)*move(seconds-start-late*(1+.35*own), takes*(1+.2*own))
+            if value > 1e-3:                            # No face is the same on both sides, and none holds still.
+                face[unit] = max(0., value*(1+.10*own)*(1+.05*sin(2*pi*(seconds/(2.3+.5*own)+own))))
+        eyes = head = None
+        blink = 0.
+        for k, cue in enumerate(cues):
+            if k:
+                stirred += (heat[k]-stirred)*rigs.ease((seconds-cue[0])/.8)
+            else:
+                stirred = heat[0]
+            if len(cue) > 2 and cue[2] is not None:
+                point = V(cue[2])
+                if eyes is None:
+                    eyes = head = point
+                    continue
+                since, start = seconds-cue[0], self.joints["head"][1]+V(pose.get("at", (0, 0, 0)))
+                far = degrees((eyes-start).angle(point-start, 0))
+                if far > 18 and since > 0:              # People blink when their eyes travel far.
+                    blink = max(blink, rigs.ease(since/.06)*(1-rigs.ease((since-.08)/.14)))
+                eyes = eyes.lerp(point, rigs.ease(since/(.05+.0012*far)))
+                head = head.lerp(point, move(since-.09, .35+.005*far))
+        calm, quick = (sin(2*pi*(seconds/period+self._vary("breath"))) for period in (3.4, 1.8))
+        breath = calm+(quick-calm)*stirred
+        if stirred > .15:
+            face["mouth-open"] = face.get("mouth-open", 0.)+stirred*(.05+.03*breath)
+            for side in ("left", "right"):
+                face[f"nose-{side}-dilatation"] = face.get(f"nose-{side}-dilatation", 0.)+.35*stirred*max(0., breath)
+        for name, amount in self._amounts(pose.pop("face", None) or {}).items():
+            face[name] = face.get(name, 0.)+amount
+        turn = dict(pose.pop("turn", None) or {})
+        for bone, nod in (("chest", -1.6), ("neck", .8), ("head", .5)):
+            a, b, c = turn.get(bone, (0, 0, 0))
+            turn[bone] = a+nod*stirred*breath, b, c
+        if eyes is not None:
+            pose = {"look": eyes, "aim": head, **pose}
+        pose["blink"] = max(blink, pose.get("blink", 0.))
+        return self.alive(seconds, face={k: min(1.5, v) for k, v in face.items()}, turn=turn, **pose)
 
 
 def _layers(world, faces, groups, fits, placed, meshes, size, trunk):

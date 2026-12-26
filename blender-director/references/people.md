@@ -48,6 +48,14 @@ def build(scene, shot, film):
 
 - `look=(x, y, z)` turns both eyes to a point. The head follows as far as `attention` says, from 0 to 1. Move the point before the body turns, because people look first. Always give a gaze, or the person stares into nothing.
 - `face={'sad': .8}` mixes `happy`, `sad`, `crying`, `angry`, `afraid`, `surprised`, `pain`, `disgusted`, the mouth shapes `say a`, `say e`, `say i`, `say o`, `say u`, `say m`, `say f`, and single shapes such as `mouth-open` or `eyebrows-inner-up`. Change over 5 to 10 frames, let the eyes lead the mouth, and stay below .8 except for a scream.
+- `feel` replaces `alive` when the face changes during a shot. Give it the turning points and it does what a face does between them:
+
+  ```python
+  cues = [(0, {'afraid': .25}, (-1, -4, 1.4)), (1.2, {'afraid': .7}, (2, -3, 2.2)), (2.6, {'sad': .8}, (0, -2, .2))]
+  mira.pose(f, **mira.feel(t, cues, **pose))
+  ```
+
+  The eyes jump first, then lids, brows and mouth follow, the head turns last, and the breath and parted lips show how strong it is. Two or three cues are enough for one shot. Keep most amounts between .2 and .7, because a strong feeling held back is easier to believe than a grimace.
 - `blink` closes the lids. `alive` already blinks, breathes and moves the eyes a little. Call it on every frame.
 - `mira.wears['tank_top']`, `mira.hair`, `mira.strands` (loose hairs) and `mira.body` are ordinary Blender objects, for example to add dust to a material.
 - `mira.scale`, `mira.details` and `mira.joints` give sizes and positions for sets and props.

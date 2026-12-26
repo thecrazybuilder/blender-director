@@ -303,10 +303,40 @@ def alive_and_speaking():
     assert len(values) > 1, values
 
 
+def feelings():
+    """Eyes lead, then brows, then mouth, then the head. Nothing jumps and the end is what the cue asks for."""
+    who = people.person(fresh(), "mira", FILM)
+    cues = [(0, {"sad": .1}, (-1.5, -4, 1.5)), (1, {"afraid": .8}, (2.5, -3, 1.5)), (3, {})]
+    rows = [who.feel(f/24, cues) for f in range(120)]
+    first = lambda key: next(f for f in range(24, 120) if abs(rows[f]["face"].get(key, 0)-rows[24]["face"].get(key, 0)) > .3*.8*dict(who._amounts({"afraid": 1})).get(key, 1))
+    eye, brow, mouth = first("eye-left-opened-up"), first("eyebrows-left-up"), first("mouth-retraction")
+    assert 24 < eye <= brow < mouth < 40, (eye, brow, mouth)
+    way = lambda key: [(rows[f][key].x+1.5)/4 for f in range(120)]
+    eyes, head = way("look"), way("aim")
+    half = [next(f for f in range(120) if some[f] > .5) for some in (eyes, head)]
+    assert 24 < half[0] < half[1]-2 and abs(head[70]-1) < .02, (half, head[70])
+    for unit in {u for row in rows for u in row["face"]}:
+        values = [row["face"].get(unit, 0) for row in rows]
+        assert max(abs(b-a) for a, b in zip(values, values[1:])) < .35, unit
+    calm = {k: v for k, v in rows[-1]["face"].items() if v > .02}
+    assert not calm, calm
+    left, right = (rows[60]["face"][f"eyebrows-{s}-up"] for s in ("left", "right"))
+    assert .3 < left < .55 and left != right, (left, right)
+    assert any(rows[f]["blink"] > .8 for f in range(24, 30)), "A far look comes with a blink"
+    for f in (1, 24, 30, 60):
+        who.pose(f, **rows[f])
+    try:
+        who.feel(0, [(2, {}), (1, {})])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Cues out of order should be refused")
+
+
 for person, wanted in CAST.items():
     people.make(FILM, person, preview=False, **wanted)
 only = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
-for check in (stands_and_stays_dressed, nothing_shows_at_the_waist, arms_stay_outside, rests_on_things, eyes_and_mouth, alive_and_speaking):
+for check in (stands_and_stays_dressed, nothing_shows_at_the_waist, arms_stay_outside, rests_on_things, eyes_and_mouth, alive_and_speaking, feelings):
     if not only or check.__name__ in only:
         check()
         print(check.__name__, "ok")
