@@ -71,6 +71,7 @@ class Plan(dict):
         self.chains = {}
         self.fingers = {}  # {arm: {chain: how its joints curl}}
         self.stance = {}  # {bone: rotation} from the modeled pose to the standing pose, when they differ.
+        self.girth = {}  # {limb: radius at its wrist or ankle}, from anatomy.limb().
         self.ribs = []  # (bone, start, end) for more of the body that a bone holds in place, such as the flanks.
 
     def bone(self, name, parent, start, end):
@@ -264,7 +265,7 @@ def _world_mesh(ob):
 def fuse(scene, name, parts, detail=.012, smooth=6):
     """Merge overlapping shapes, such as a torso, neck and legs made of spheres and tubes, into one smooth body.
     Each area keeps the material of the part it came from. Shapes must be closed. Removes the parts.
-    A part with a custom property "detail", such as a hand from paws.py, gets a finer skin than the rest."""
+    A part with a custom property "detail", such as a hand from anatomy.py, gets a finer skin than the rest."""
     verts, faces, materials, own = [], [], [], {}
     for ob in parts:
         points, f, mats = _world_mesh(ob)

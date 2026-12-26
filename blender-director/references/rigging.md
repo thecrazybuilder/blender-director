@@ -40,7 +40,7 @@ def build(scene, shot, film):
 ## Model, plan, bind, pose
 
 ```python
-import bpy, faces, fur, looks, paws, rigs
+import anatomy, bpy, faces, fur, looks, rigs
 from mathutils import Vector
 
 def material(name, color):
@@ -55,35 +55,21 @@ def ball(at, size, mat):
     ob.data.materials.append(mat)
     return ob
 
-def limb(a, b, r1, r2, mat):
-    a, b = Vector(a), Vector(b)
-    bpy.ops.mesh.primitive_cone_add(vertices=24, radius1=r1, radius2=r2, depth=(b-a).length, location=(a+b)/2,
-                                    rotation=(b-a).to_track_quat("Z", "Y").to_euler())
-    ob = bpy.context.object
-    ob.data.materials.append(mat)
-    return ob
-
 def make_cat(scene):
     coat, pale, pink = material("Coat", (.16, .13, .12)), material("Pale", (.75, .72, .70)), material("Nose", (.45, .16, .16))
     plan = rigs.animal(length=.45, height=.30, width=.10, tail=.32, head=.11)
     at = lambda bone, end=False: plan[bone][2 if end else 1]        # Start or end of a bone.
     head = at("head")
-    parts = [ball((0, .08, .25), (.065, .14, .07), coat), ball((0, -.12, .25), (.065, .11, .075), coat),
-             limb(at("neck"), head, .05, .045, coat), ball(head+Vector((0, -.03, .01)), (.070, .065, .062), coat),
-             ball(head+Vector((0, -.085, -.014)), (.034, .026, .024), pale)]
+    parts = [ball(head+Vector((0, -.03, .01)), (.070, .065, .062), coat), ball(head+Vector((0, -.085, -.014)), (.034, .026, .024), pale)]
     for side in (".L", ".R"):
-        for leg, r in (("front", .024), ("hind", .032)):
-            hip, knee, ankle = (at(f"{leg}{side} {part}") for part in ("thigh", "shin", "foot"))
-            parts += [ball(hip, (r*1.2, r*1.6, r*1.7), coat), limb(hip, knee, r*1.2, r*.8, coat), ball(knee, (r*.8,)*3, coat),
-                      limb(knee, ankle, r*.8, .014, coat), ball(ankle, (.015,)*3, coat)]
-            parts += paws.foot(plan, leg+side, pale, toes=4, ankle=.014)
+        for leg in ("front", "hind"):
+            parts += anatomy.limb(plan, leg+side, coat)+anatomy.foot(plan, leg+side, pale, toes=4)
         x = .035 if side == ".L" else -.035
         base = head+Vector((x, -.02, .05))
         tip = base+Vector((x*.3, 0, .06))
         plan.chain("ear"+side, "head", [base, (base+tip)/2, tip])     # Add your own chains before binding.
-        parts.append(limb(base, tip, .026, .003, coat))
-    for i in range(1, 5):
-        parts += [limb(at(f"tail{i}"), at(f"tail{i}", True), .017, .016, coat), ball(at(f"tail{i}", True), (.0165,)*3, coat)]
+        parts += anatomy.chain(plan, "ear"+side, coat, (.026, .003))
+    parts += anatomy.trunk(plan, coat, belly=.3)+anatomy.chain(plan, "tail", coat, (.017, .016))
     body = rigs.fuse(scene, "Cat", parts, detail=.006)               # One smooth body. Colors carry over.
     nose = ball(head+Vector((0, -.111, -.002)), (.008, .005, .006), pink)
     cat = faces.Creature("Cat", scene, plan, [body, nose], hard={nose: "head"},
@@ -114,22 +100,28 @@ def build(scene, shot, film):
 
 Imported animals and creatures work too. Convert them to meshes, apply their scale, remove any old skeleton, fit a plan to them and pass all their parts to `Creature`.
 
-## Hands and feet
+## Bodies, hands and feet
 
-Viewers notice hands and feet first, so do not build them from a few balls. `paws` gives them real proportions and finger bones for `grip`, `wave` and [`hands`](#hands-that-act):
+Do not stack a character from balls and cones. `anatomy` gives a plan flesh with real proportions, from a slim adult or a lean cat to a round monster:
 
 ```python
-import paws
-for side in (".L", ".R"):                                                # After plan.leg() and plan.arm(..., human=True), before rigs.fuse().
-    parts += paws.hand(plan, "arm"+side, skin, fingers=3, wrist=.03)     # A thumb and 2, 3 or 4 fingers, as long as the hand in the plan.
-    parts += paws.foot(plan, "leg"+side, skin, toes=3, ankle=.04)        # 0 toes for a sock or a shoe, up to 5.
-claws = paws.claws(plan, horn)                                           # Optional. Pass it to the rig beside the body.
+import anatomy
+plan, parts = rigs.person(1.7), []                                     # Or your own plan with these names for pelvis, spine, chest and neck.
+for side in (".L", ".R"):
+    parts += anatomy.limb(plan, "arm"+side, skin)+anatomy.hand(plan, "arm"+side, skin, fingers=3)
+    parts += anatomy.limb(plan, "leg"+side, skin)+anatomy.foot(plan, "leg"+side, skin, toes=3)
+parts += anatomy.trunk(plan, skin, belly=0)                            # After the limbs, so the hips fit them. Up to the neck.
+parts += my_head(plan)                                                 # The head is the character. Shape it yourself, with a muzzle, cheeks and ears.
+body = rigs.fuse(scene, "Hero", parts, detail=.012)
+claws = anatomy.claws(plan, horn)                                      # Optional. Pass it to the rig beside the body.
 ```
 
-- `wrist` and `ankle` are the radius where the forearm and the shin end. `thick` goes from .8 for slim fingers to 1.4 for a chubby monster, `wide` broadens the palm or the foot. Three fingers look right on most cartoon characters.
-- The hand in the plan runs from the wrist to the fingertips. Make it about as long as the face is high, or larger for a cartoon.
+- `limb` takes `radius` at the shoulder or hip in meters for thick or thin limbs, and `taper=0` for noodle arms. Hands and feet fit its end on their own.
+- `trunk` takes `wide`, `deep`, `belly` from 0 to 1.5 and the radius of the `neck`. It fits the distance between the shoulders and between the hips, so change those in the plan first. Add more shapes on top for a hump, a chest or a skirt.
+- `hand` has a thumb and 2, 3 or 4 `fingers` with bones for `grip`, `wave` and [`hands`](#hands-that-act). Three look right on most cartoon characters. It runs from the wrist to the fingertips of the plan, so make that about as long as the face is high, or longer for a cartoon.
+- `foot` has up to 5 `toes`, or 0 for a sock or a shoe. `thick` goes from .8 for slim fingers and toes to 1.4 for a chubby monster, `wide` broadens the palm or the foot.
+- `chain` fills a tail, ear or trunk that you added with `plan.chain`. Give it the radii from the root to the tip.
 - `fuse` gives hands and toes a finer skin than the rest, so `detail` can stay coarse.
-- Paws of four-legged animals work the same way with `paws.foot`.
 
 ## Give it a face
 

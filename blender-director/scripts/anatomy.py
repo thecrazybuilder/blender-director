@@ -1,15 +1,19 @@
-"""Hands, paws and feet with real proportions for characters built from shapes. Runs inside Blender.
+"""Bodies, limbs, hands, paws and feet with real proportions for characters built from shapes. Runs inside Blender.
 
-    plan.arm("arm.L", "shoulder.L", shoulder, elbow, wrist, fingertips, human=True)
-    parts += paws.hand(plan, "arm.L", skin, fingers=3)      # A thumb, jointed fingers and their bones. Before rigs.fuse().
-    parts += paws.foot(plan, "leg.L", skin, toes=3)
-    claws = paws.claws(plan, horn)                          # Optional. Give them to the rig beside the body."""
+    plan = rigs.person(1.7)                                 # Or your own plan with the same names for the bones of the trunk.
+    parts = anatomy.trunk(plan, skin)                       # Hips, waist, ribs, shoulders and neck. The head is up to you.
+    parts += anatomy.limb(plan, "arm.L", skin)                 # Muscles from the shoulder to the wrist. Before rigs.fuse().
+    parts += anatomy.hand(plan, "arm.L", skin, fingers=3)      # A thumb, jointed fingers and their bones.
+    parts += anatomy.limb(plan, "leg.L", skin)
+    parts += anatomy.foot(plan, "leg.L", skin, toes=3)
+    claws = anatomy.claws(plan, horn)                          # Optional. Give them to the rig beside the body."""
 from __future__ import annotations
 
-from math import cos, pi, radians, sin
+from math import cos, pi, radians, sin, sqrt
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector as V
 
 import autorig
@@ -17,6 +21,11 @@ import autorig
 # From the thumb side to the little finger: length for the longest finger, and how far each points to the side in degrees.
 FINGERS = {2: ((1., .96), (7, -7)), 3: ((.93, 1., .84), (8, 0, -9)), 4: ((.92, 1., .94, .76), (7, 1, -4, -11))}
 TOES = {1: (1.,), 2: (1., .96), 3: (1., 1., .88), 4: (.94, 1., .96, .84), 5: (1., .97, .90, .81, .70)}
+
+# Along the upper and the lower half of a limb: (where, thickness, how far it bulges to the back of the joint).
+SHAPES = {"leg": (((0, 1., 0), (.30, .92, -.06), (.70, .72, -.05), (1, .60, 0)), ((0, .60, 0), (.12, .60, .05), (.32, .64, .14), (.62, .48, .08), (1, .40, 0))),
+          "arm": (((0, 1., 0), (.22, .92, 0), (.55, .82, -.05), (.86, .66, 0), (1, .64, 0)), ((0, .64, 0), (.24, .72, 0), (.58, .58, 0), (1, .47, 0))),
+          "paw": (((0, 1., 0), (.35, .92, .05), (.75, .58, .02), (1, .44, 0)), ((0, .44, 0), (.30, .39, .04), (.70, .30, 0), (1, .29, 0)))}
 
 
 def _tube(bm, points, radii, flat=None, sides=14):
@@ -59,12 +68,135 @@ def _tips(plan):
     return plan.tips
 
 
+def _loft(bm, sections, level=False, rings=44, sides=36):
+    """A closed skin through ovals: (center, half width, half depth) from one end to the other. The left and right side mirror each other.
+    The ovals stand across the line through their centers, or lie level."""
+    at = np.array([(*c, w, d) for c, w, d in sections], float)
+    knots = np.concatenate(([0], np.cumsum(np.linalg.norm(np.diff(at[:, :3], axis=0), axis=1)**.5)))
+    slope = np.gradient(at, knots, axis=0)
+    line = []
+    for s in np.linspace(0, knots[-1], rings):          # Smooth curves through every oval.
+        k = min(len(knots)-2, int(np.searchsorted(knots, s, "right"))-1)
+        long = knots[k+1]-knots[k]
+        t = (s-knots[k])/long
+        line.append((2*t**3-3*t**2+1)*at[k]+(t**3-2*t**2+t)*long*slope[k]+(3*t**2-2*t**3)*at[k+1]+(t**3-t**2)*long*slope[k+1])
+    line = np.array(line)
+    ways, rows = np.gradient(line[:, :3], axis=0), []
+    if level:
+        ways[:] = 0, 0, 1
+    ends = [(0, -q) for q in (.95, .75, .42)], [(-1, q) for q in (.42, .75, .95)]       # Round caps.
+    for i, q in (*ends[0], *((i, 0) for i in range(rings)), *ends[1]):
+        way, (x, y, z, w, d) = V(ways[i]).normalized(), line[i]
+        side = V((1, 0, 0))
+        front = side.cross(way).normalized()
+        size = sqrt(1-q*q)
+        middle = V((x, y, z))+way*q*min(w, d)*.8
+        rows.append([bm.verts.new(middle+side*w*size*cos(2*pi*j/sides)+front*d*size*sin(2*pi*j/sides)) for j in range(sides)])
+    for a, b in zip(rows, rows[1:]):
+        for j in range(sides):
+            bm.faces.new((a[j], a[(j+1)%sides], b[(j+1)%sides], b[j]))
+    bm.faces.new(rows[0][::-1])
+    bm.faces.new(rows[-1])
+
+
+def trunk(plan, mat=None, wide=1., deep=1., belly=0., neck=None):
+    """The body from the hips to the neck, for a plan with the bones pelvis, spine, chest and neck. Returns a list of parts for rigs.fuse().
+    Its size follows the distance between the shoulders and between the hips, and the legs if limb() made them before. Works for somebody upright and for a four-legged animal.
+
+    wide, deep  against a slim adult or a lean animal, as shares of its width and its depth
+    belly       0 to 1.5, for a round one
+    neck        its radius. The head is up to you and should cover the end of the neck"""
+    missing = [n for n in ("pelvis", "spine", "chest", "neck") if n not in plan]
+    legs = [spec["bones"][0] for spec in plan.limbs.values() if spec["planted"]]
+    if missing or not legs:
+        raise ValueError(f"The plan has no {' and no '.join(missing) or 'legs'}. Name the bones of the trunk like those of rigs.person()")
+    low, hips = plan["pelvis"][1], np.mean([(abs(plan[n][1].x), plan[n][1].z) for n in legs if plan[n][0] == plan[legs[-1]][0]], axis=0)
+    chest, throat, top = plan["chest"][1], plan["neck"][1], plan["neck"][2]
+    bm = bmesh.new()
+    upright = abs(throat.z-low.z) > abs(throat.y-low.y)
+    if upright:
+        arms = [plan[spec["bones"][0]][1] for spec in plan.limbs.values() if not spec["planted"]]
+        out, high = (np.mean([abs(p.x) for p in arms]), np.mean([p.z for p in arms])) if arms else (1.8*hips[0], throat.z)
+        line = sorted([low, plan["spine"][1], chest, throat, top], key=lambda p: p.z)
+        tall = high-hips[1]
+        spine = lambda z: float(np.interp(z, [p.z for p in line], [p.y for p in line]))
+        thigh = max((plan.girth.get(n.rsplit(" ", 1)[0]+" top", 0) for n in legs), default=0)
+        w, c = hips[0]*wide+max(.57*hips[0]*wide, .66*thigh), .90*out*(.5+.5*wide)
+        waist, r = .43*(w+c), neck or .33*out
+        dw, dc = max(.70*w/wide*deep, 1.05*thigh), .71*c/(.5+.5*wide)*deep
+        rows = []
+        for t, across, depth, back in ((-.07, .70*w, .50*dw, .22), (.05, .99*w, .97*dw, .09), (.18, .97*w*(1+.08*belly), .97*dw, .06),
+                                       (.44, waist*(1+.30*belly), .67*waist/(.5+.5*wide)*deep, .03), (.72, c*(1+.08*belly), dc, -.03), (.90, 1.02*c, .92*dc, .0), (1.05, .97*out, .64*dc, .05)):
+            z = hips[1]+t*tall
+            rows.append((V((0, spine(z)+back*dw, z)), across, depth))
+        slope = high+max(.11*tall, .85*(throat.lerp(top, .5).z-high))
+        rows += [(V((0, spine(high)+.05*dw, slope)), .60*out, .56*dc), (throat.lerp(top, .75), 1.14*r, 1.12*r), (top, .98*r, r), (top+(top-throat)*.35, .90*r, .92*r)]
+        if belly > 0:                                   # Round, below the ribs, and hanging a little forward.
+            size = waist*(1+.24*belly), .67*waist*deep*(1+.38*belly), tall*.50
+            middle = V((0, spine(hips[1]+.40*tall)+.62*waist*deep-size[1], hips[1]+.40*tall))
+            bmesh.ops.create_uvsphere(bm, u_segments=36, v_segments=24, radius=1., matrix=Matrix.Translation(middle) @ Matrix.Diagonal((*size, 1)))
+        rows = [row for i, row in enumerate(rows) if i == 0 or row[0].z > rows[i-1][0].z+1e-3*tall]
+    else:                                               # On four legs. The spine runs along the back, and the body hangs below it.
+        size = .20*chest.z*deep
+        w = max(.70*.20*chest.z, 1.04*hips[0])*wide
+        hind = max(.96, (hips[0]+.42*max((plan.girth.get(n.rsplit(" ", 1)[0]+" top", 0) for n in legs), default=0))/w)
+        points = [(low, .60*hind, .55, .30), (low.lerp(plan["spine"][1], .50), hind, .88, .42), (plan["spine"][1].lerp(chest, .45), .86+.3*belly, .78+.5*belly, .42+.35*belly),
+                  (chest, 1.+.15*belly, .98+.2*belly, .58+.1*belly), (chest.lerp(throat, .50), 1., 1.08, .66), (throat, .82, .94, .46)]
+        rows = [(p-V((0, 0, down*size)), across*w, depth*size) for p, across, depth, down in points]
+        r = neck or .50*size
+        rows += [(throat.lerp(top, .50)-V((0, 0, .12*size)), 1.15*r, 1.40*r), (top, .95*r, r)]
+    _loft(bm, rows, upright)
+    return [_finish(bm, "Trunk", mat)]
+
+
+def limb(plan, name, mat=None, radius=None, taper=1.):
+    """An arm or a leg of the plan from the shoulder or hip to the wrist or ankle, with its muscles. Returns a list of parts for rigs.fuse().
+
+    radius  at the shoulder or hip, in meters. The rest follows from it. None looks like a slim adult or a lean animal
+    taper   0 for an even tube such as a noodle arm, 1 for a natural limb
+
+    Hands and feet made after it fit its end on their own."""
+    spec = plan.limbs.get(name)
+    if not spec:
+        raise ValueError(f"No arm or leg called {name} in the plan. Use plan.arm() or plan.leg() first")
+    if spec["planted"]:
+        plan.sole(name)
+    kind = "arm" if not spec["planted"] else "leg" if "toes" in spec else "paw"
+    a, b, c = (plan[bone][1] for bone in spec["bones"])
+    size = (b-a).length+(c-b).length
+    top = radius or {"leg": .106, "arm": .105, "paw": .15 if a.y < 0 else .21}[kind]*size
+    bm, back = bmesh.new(), -V(spec["bend"])
+    for (start, end), shape, slim in zip(((a, b), (b, c)), SHAPES[kind], (1-.34*taper, 1-.14*taper)):
+        steps = np.linspace(0, 1, 11)                   # Close together, so the outline is smooth.
+        share, bulge = (np.interp(steps, [row[0] for row in shape], [row[k] for row in shape]) for k in (1, 2))
+        for row in (share, bulge):
+            for _ in range(2):
+                row[1:-1] = (row[:-2]+2*row[1:-1]+row[2:])/4
+        thick = [float(top*(1-taper*(1-s))) for s in share]
+        _tube(bm, [start.lerp(end, t)+back*float(b)*top*taper for t, b in zip(steps, bulge)], thick,
+              (V((1, 0, 0)), slim) if kind == "paw" else None)            # The thighs of animals are flat.
+    plan.girth.update({name: thick[-1], name+" top": top})
+    return [_finish(bm, name, mat)]
+
+
+def chain(plan, name, mat=None, radii=(.03, .01)):
+    """The flesh of a tail, ear, trunk or neck that was added with plan.chain(). Radii are spread evenly from its root to its tip."""
+    if name not in plan.chains:
+        raise ValueError(f"No chain called {name} in the plan. Use plan.chain() first")
+    links = [plan[bone] for bone in plan.chains[name]]
+    points = [links[0][1], *(end for _, _, end in links)]
+    bm, spots = bmesh.new(), [i*(len(radii)-1)/(len(points)-1) for i in range(len(points))]
+    thick = [radii[int(s)]+(radii[min(int(s)+1, len(radii)-1)]-radii[int(s)])*(s-int(s)) for s in spots]
+    _tube(bm, points, thick)
+    return [_finish(bm, name, mat)]
+
+
 def hand(plan, arm, mat=None, fingers=3, thick=1., wide=1., wrist=None, spread=1.):
     """A hand from the wrist to the fingertips of an arm in the plan, with bones that curl. Returns a list of parts for rigs.fuse().
 
     fingers  2, 3 or 4 beside the thumb. Three look right on most cartoon characters
     thick    1.3 for a chubby child or a monster, .8 for slim fingers
-    wide     of the palm. wrist is its radius, and should match the end of the forearm
+    wide     of the palm. wrist is its radius, and comes from limb() on its own
     spread   how far the fingers stand apart"""
     if fingers not in FINGERS:
         raise ValueError(f"A hand has 2, 3 or 4 fingers beside the thumb, not {fingers}")
@@ -80,6 +212,7 @@ def hand(plan, arm, mat=None, fingers=3, thick=1., wide=1., wrist=None, spread=1
     side = along.cross(palm)                            # Toward the thumb.
     side = -side if side.dot(front) < 0 else side
     lengths, turns = FINGERS[fingers]
+    wrist = wrist or plan.girth.get(arm)
     width = long*(.40 if fingers == 2 else .46)*wide*(.85+.15*thick)
     r = width/(2*fingers)*(.98 if fingers < 4 else .94)*min(1.15, .75+.25*thick)
     at = lambda x, y, z=0.: start+along*x*long+side*y*width+palm*z*long
@@ -130,7 +263,7 @@ def foot(plan, leg, mat=None, toes=0, thick=1., wide=1., ankle=None):
     """A foot or paw for a leg in the plan, flat on the ground. Returns a list of parts for rigs.fuse().
 
     toes   0 for a sock or a shoe, 5 for a person, 3 or 4 for a paw or a monster
-    ankle  the radius at the ankle. It should match the end of the shin"""
+    ankle  the radius at the ankle. It comes from limb() on its own"""
     if not 0 <= toes <= 5:
         raise ValueError(f"A foot has 0 to 5 toes, not {toes}")
     spec = plan.limbs.get(leg, {})
@@ -147,6 +280,7 @@ def foot(plan, leg, mat=None, toes=0, thick=1., wide=1., ankle=None):
     end = V((*tip.xy, 0))
     long = max((end-heel).dot(ahead), 1e-4)
     width = long*(.38 if person else .62)*wide
+    ankle = ankle or plan.girth.get(leg)
     size = ankle or .30*width
     if not person:                                      # An animal stands on its toes, with the heel high above them.
         size = ankle or .28*(ball-high).length

@@ -1,4 +1,4 @@
-"""Check paws.py: hands with separate fingers that curl, feet flat on the ground, and one closed skin with the body. No rendering."""
+"""Check anatomy.py: hands with separate fingers that curl, feet flat on the ground, and one closed skin with the body. No rendering."""
 import sys
 from pathlib import Path
 
@@ -6,12 +6,13 @@ import bmesh
 import bpy
 import numpy as np
 from mathutils import Vector as V
+from mathutils.bvhtree import BVHTree
 
 if not bpy.app.background:
     raise RuntimeError("Only run this in a separate background process")
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"blender-director"/"scripts"))
-import paws  # noqa: E402
+import anatomy  # noqa: E402
 import rigs  # noqa: E402
 
 
@@ -20,18 +21,18 @@ def limb(a, b, r1, r2):
     return bpy.context.object
 
 
-def someone(fingers, toes, thick, both=False):
+def someone(fingers, toes, thick, build):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    scene, plan, parts = bpy.context.scene, rigs.person(1.7), []
-    for name, (_, a, b) in plan.items():
-        if name in ("pelvis", "spine", "chest", "neck", "head"):
-            parts.append(limb(a, b, .12, .12))
-        elif not name.endswith(("hand", "foot", "toes")):
-            parts.append(limb(a, b, .055, .040 if name.endswith("lower") else .05))
+    scene, plan = bpy.context.scene, rigs.person(1.7)
+    head = plan["head"][1]+V((0, 0, .1))
+    parts = [limb(head-V((0, 0, .1)), head+V((0, 0, .1)), .08, .08)]
     for side in (".L", ".R"):
-        parts += paws.hand(plan, "arm"+side, None, fingers=fingers, thick=thick, wrist=.04)
-        parts += paws.foot(plan, "leg"+side, None, toes=toes, thick=thick, ankle=.05)
-    extra = [paws.claws(plan)] if toes else []
+        for name, radius in (("arm", build["arm"]), ("leg", build["leg"])):
+            parts += anatomy.limb(plan, name+side, None, radius, build["taper"])
+        parts += anatomy.hand(plan, "arm"+side, None, fingers=fingers, thick=thick)
+        parts += anatomy.foot(plan, "leg"+side, None, toes=toes, thick=thick)
+    parts += anatomy.trunk(plan, None, belly=build["belly"])
+    extra = [anatomy.claws(plan)] if toes else []
     count = len(plan.tips)
     body = rigs.fuse(scene, "Body", parts, detail=.014)
     return rigs.Rig("Someone", scene, plan, [body, *extra]), body, extra, count
@@ -44,8 +45,9 @@ def skin(rig, body, frame, **pose):
     return np.array([v.co[:] for v in even.vertices])
 
 
-for fingers, toes, thick in ((4, 5, .9), (3, 3, 1.35), (2, 0, 1.1)):
-    rig, body, extra, tips = someone(fingers, toes, thick)
+slim, round_, noodle = dict(arm=None, leg=None, taper=1, belly=0), dict(arm=.08, leg=.12, taper=.8, belly=1), dict(arm=.03, leg=.035, taper=0, belly=0)
+for fingers, toes, thick, build in ((4, 5, .9, slim), (3, 3, 1.35, round_), (2, 0, 1.1, noodle)):
+    rig, body, extra, tips = someone(fingers, toes, thick, build)
     assert tips == 2*(fingers+1+toes), tips
     bm = bmesh.new()
     bm.from_mesh(body.data)
@@ -75,6 +77,20 @@ for fingers, toes, thick in ((4, 5, .9), (3, 3, 1.35), (2, 0, 1.1)):
         assert own.sum() > 40, (chain, own.sum())
         far = rigs._segment(at[own], np.array(a), np.array(b))
         assert np.median(far) > .006*thick, (chain, np.median(far))
+    # Arms and legs are as thick as they should be, and the trunk covers the hips, the shoulders and the neck.
+    for bone, name, least, most in (("arm.L upper", "arm", .6, 1.1), ("leg.L thigh", "leg", .6, 1.1)):
+        _, a, b = plan[bone]
+        ring = at[(main == bone) & (np.abs((at-np.array(a.lerp(b, .55))) @ np.array((b-a).normalized())) < .02)]
+        far = np.median(rigs._segment(ring, np.array(a), np.array(b)))/(build[name] or {"arm": .055, "leg": .085}[name])
+        assert least < far < most, (bone, far)
+    tree = BVHTree.FromPolygons(at.tolist(), [tuple(f.vertices) for f in body.data.polygons])
+    for bone in ("pelvis", "spine", "chest", "neck", "leg.L thigh", "shoulder.L"):
+        for t in (.1, .5, .9):
+            p = plan[bone][1].lerp(plan[bone][2], t)
+            near, out, *_ = tree.find_nearest(p)
+            assert (p-near).dot(out) < 0, (bone, t, "sticks out of the body")
+    front = lambda low, high: -at[(np.abs(at[:, 0]) < .05) & (at[:, 2] > low) & (at[:, 2] < high), 1].min()
+    assert (front(.98, 1.12) > 1.25*front(1.25, 1.35)) == (build["belly"] > 0), "The belly"
     # Feet stand on the ground.
     foot = np.array([n.startswith("leg.L") and n.endswith(("foot", "toes")) for n in main])
     assert abs(at[foot, 2].min()) < .006 and (at[foot, 2] < .008).sum() > 30
@@ -96,7 +112,8 @@ for fingers, toes, thick in ((4, 5, .9), (3, 3, 1.35), (2, 0, 1.1)):
         claw = extra[0]
         moved = [np.array([v.co[:] for v in claw.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices]) for f in (2, 3) if not bpy.context.scene.frame_set(f)]
         assert np.linalg.norm(moved[1]-moved[0], axis=1).max() > .02, "The claws do not follow the fingers"
-for call, words in ((lambda p: paws.hand(p, "arm.L", fingers=7), "2, 3 or 4"), (lambda p: paws.hand(p, "leg.L"), "No human arm"), (lambda p: paws.foot(p, "arm.L"), "No leg"), (paws.claws, "first")):
+for call, words in ((lambda p: anatomy.hand(p, "arm.L", fingers=7), "2, 3 or 4"), (lambda p: anatomy.hand(p, "leg.L"), "No human arm"), (lambda p: anatomy.foot(p, "arm.L"), "No leg"), (anatomy.claws, "first"),
+                    (lambda p: anatomy.limb(p, "tail"), "No arm or leg"), (lambda p: anatomy.chain(p, "tail"), "No chain"), (lambda p: anatomy.trunk(rigs.Plan()), "no pelvis")):
     try:
         call(rigs.person())
     except ValueError as error:
@@ -107,7 +124,7 @@ for call, words in ((lambda p: paws.hand(p, "arm.L", fingers=7), "2, 3 or 4"), (
 bpy.ops.wm.read_factory_settings(use_empty=True)
 plan, join = rigs.person(1.7), rigs._join
 _, a, b = plan["arm.L lower"]
-made = [limb(a, b, .055, .04), *paws.hand(plan, "arm.L", wrist=.04)]
+made = [limb(a, b, .055, .04), *anatomy.hand(plan, "arm.L", wrist=.04)]
 rigs._join = lambda skins: None
 try:
     whole = np.array([v.co[:] for v in rigs.fuse(bpy.context.scene, "Arm", made, detail=.012).data.vertices])
@@ -118,7 +135,7 @@ assert len(whole) > 500 and whole[:, 2].min() < plan["arm.L hand"][2].z and whol
 plan = rigs.animal()
 for leg in ("front.L", "hind.L"):
     ankle, toe = (V(plan[leg+" foot"][i]) for i in (1, 2))
-    made, = paws.foot(plan, leg, toes=4, ankle=.03)
+    made, = anatomy.foot(plan, leg, toes=4, ankle=.03)
     at, detail = np.array([v.co[:] for v in made.data.vertices]), made["detail"]
     paw = rigs.fuse(bpy.context.scene, "Paw", [made], detail=.014)
     bm = bmesh.new()
@@ -132,4 +149,13 @@ for leg in ("front.L", "hind.L"):
     bm.free()
     assert at[:, 2].min() > -1e-6 and at[:, 2].max() > ankle.z and detail < .01
     assert at[:, 1].min() < toe.y < at[at[:, 2] < .01, 1].max(), "The paw is not under the toes"
-print("paws ok")
+# The whole animal is one piece, and its back and legs are where the plan has them.
+bpy.ops.wm.read_factory_settings(use_empty=True)
+plan, parts = rigs.animal(), []
+for leg in plan.limbs:
+    parts += anatomy.limb(plan, leg)+anatomy.foot(plan, leg, toes=4)
+parts += anatomy.trunk(plan)+anatomy.chain(plan, "tail", None, (.03, .01))
+at = np.array([v.co[:] for v in rigs.fuse(bpy.context.scene, "Animal", parts, detail=.01).data.vertices])
+trunk = at[(np.abs(at[:, 1]) < .1)]
+assert .85*.6 < trunk[:, 2].max() < .62 and .25 < trunk[:, 2].min() < .45 and at[:, 2].min() > -.004 and np.ptp(at[:, 0]) < .36, (trunk.min(0), trunk.max(0), at.min(0), at.max(0))
+print("anatomy ok")

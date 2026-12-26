@@ -70,7 +70,7 @@ If you also use another Blender connection, mention Blender Director by name.
 - **Real movement:** about 2,400 recordings of people walking, running, fighting, dancing, falling and acting. Any person in your film can perform them. Feet stay planted, hands stop at the body, and people really sit on chairs and lie on the floor. From the [CMU motion capture library](https://mocap.cs.cmu.edu).
 - **Characters:** a ready-made clay-style actor with walking, gestures, hand poses, expressions and lip sync.
 - **Rigging:** gives any person, animal or creature a skeleton that bends smoothly and walks with planted feet, also over hills and up stairs, then tests every joint.
-- **Animals and creatures that act:** eyes that look at things, lids that blink, a mouth that opens, smiles and talks, ears that show the mood, hands and paws with real fingers and toes, and real fur.
+- **Animals and creatures that act:** eyes that look at things, lids that blink, a mouth that opens, smiles and talks, ears that show the mood, natural bodies with real hands and paws, and real fur.
 - **Bring your own character:** drop in a 3D model of a person and it finds the joints and fingers by itself, ready to walk and wave.
 - **Looks:** cinematic, clay, cel, ink, neon and realistic styles, with lighting and camera tools.
 - **Nature:** builds rock, cliffs, caves, mountains and trees with real shapes, grows meadows and forests that move in the wind, adds haze and sunlight, and lets stones fall and bounce.
