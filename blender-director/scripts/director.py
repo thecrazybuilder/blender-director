@@ -156,7 +156,7 @@ def source(root,s):
 
 @lru_cache(maxsize=4096)
 def _code(path,size,mtime,ctime):
-    """Film-wide values that a Python file mentions, the modules it imports and every name it imports."""
+    """Film-wide values that a Python file mentions, the modules it imports and every name that could lead to another file."""
     text=path.read_text(encoding='utf-8',errors='replace')
     # Any bare or quoted mention counts. A method such as style.title() does not.
     uses=frozenset(re.findall(r'(?<![.\w])(offset|title)\b',text))
@@ -166,22 +166,25 @@ def _code(path,size,mtime,ctime):
     modules|={n.module.split('.')[0] for n in nodes if isinstance(n,ast.ImportFrom) and n.module and not n.level}
     names={part for n in nodes if isinstance(n,(ast.Import,ast.ImportFrom)) for a in n.names for part in a.name.split('.')}
     names|={part for n in nodes if isinstance(n,ast.ImportFrom) and n.module for part in n.module.split('.')}
+    texts=[n.value for n in nodes if isinstance(n,ast.Constant) and isinstance(n.value,str)]
+    names|={Path(t).stem for t in texts if t.endswith('.py')}
+    if re.search(r'\b(importlib|__import__)\b',text):names|={part for t in texts if len(t)<200 for part in re.findall(r'\w+',t)}
     return uses,frozenset(modules),frozenset(names)
 
 def _stage_code(root,f,s):
-    """This shot's stage and any helper it could import, declared or not. Skip unrelated shots' stages."""
+    """This shot's stage and every helper it leads to, declared or not. A file that nothing imports does not count."""
     files={root/s.get('script','stage.py'),*(root/x for x in f.get('assets',[])+s.get('assets',[]) if x.endswith('.py'))}
-    others={root/x.get('script','stage.py') for x in f['shots'] if not x.get('blend')}-files
+    others={}
     for folder,children,names in os.walk(root):
         children[:]=[c for c in children if not c.startswith('.') and c not in GENERATED|{'__pycache__','node_modules','venv'}]
-        files.update(p for n in names if n.endswith('.py') and (p:=Path(folder)/n) not in others)
+        others.update((Path(folder)/n,Path(folder).name if n=='__init__.py' else n[:-3]) for n in names if n.endswith('.py'))
     def read(p):
         st=p.stat()
         return _code(p,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
     code={p:read(p) for p in files if p.is_file()}
-    while True:  # A stage can import another shot's stage.
+    while True:  # A helper can import another one.
         wanted=set().union(*(names for _,_,names in code.values()))
-        more={p for p in others-code.keys() if p.stem in wanted and p.is_file()}
+        more={p for p,name in others.items() if p not in code and name in wanted}
         if not more:return code
         code.update((p,read(p)) for p in more)
 
@@ -219,6 +222,8 @@ def recipe(root,f,s):
     if not s.get('blend'):
         stage=s.get('script','stage.py')
         deps.append(('stage/'+stage,digest(root/stage)))
+        known={root/x for x in (stage,*f.get('assets',[]),*s.get('assets',[]))}
+        deps.extend(('code/'+p.relative_to(root).as_posix(),digest(p)) for p in sorted(_stage_code(root,f,s)) if p not in known)
         modules=('stage_runner.py','actors.py','looks.py','motion.py','acting.py','sound.py',
                  'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','land.py','effects.py','strands.py','rigs.py','autorig.py','hand.json','people.py','people_rig.py','people.json','moves.py')
         deps.extend(('tool/'+x,digest(HERE/x)) for x in modules if (HERE/x).exists())
@@ -253,7 +258,7 @@ def build(root,f,shots,force=False):
         with tempfile.TemporaryDirectory(dir=root) as td:
             p=Path(td)/'jobs.json'
             save(p,dict(film=film,jobs=[dict(shot=shot,recipe=recipe(root,f,s))],root=str(root),builder=builder))
-            run(require_blender(),'-b','--factory-startup','--disable-autoexec','--python-exit-code',1,'-P',HERE/'stage_runner.py','--',p)
+            run(require_blender(),'-b','--quiet','--factory-startup','--disable-autoexec','--python-exit-code',1,'-P',HERE/'stage_runner.py','--',p)
 
 def cache(root,f,s,final,width):
     src=source(root,s)
@@ -318,7 +323,8 @@ def render(root,f,shots,final,width,purge):
         run(sys.executable,HERE/'preview.py',src,'--out',d,'--range',a,b,*flags)
         v=verify(d/'movie.mp4',s['frames'],f['fps'])
         if final and (v['width'],v['height'])!=(f['width'],f['height']):raise ValueError('Final render dimensions differ from film.json')
-        if d!=cache(root,f,s,final,width):raise ValueError('Shot changed during render. Retry.')
+        if d!=cache(root,f,s,final,width):raise ValueError(f"A script or asset that {s['id']} uses changed while it rendered. Run the command again. "
+            "List a file that only some shots use in the assets of those shots, not of the film, so that changing it leaves the others alone.")
         record={name:digest(d/name) for name in ('movie.mp4','mix.wav') if (d/name).is_file()}
         save(d/'verified.json',dict(record,renderer=renderer))
     print(f"Shot summary — {reused} already verified, {len(shots)-reused} rendered or resumed, {len(shots)} total.",flush=True)
@@ -421,8 +427,8 @@ def main():
             p.add_argument('--title',default='Untitled')
             p.add_argument('--example',action='store_true',help='5-second human demonstration')
         if op in ('build','render'):
-            p.add_argument('--ids')
-            p.add_argument('--sequence')
+            p.add_argument('--ids',help='shots, separated by commas, such as s010,s020')
+            p.add_argument('--sequence',help='all shots of one sequence')
         if op in ('run','build'):p.add_argument('--force',action='store_true')
         if op in ('run','render'):p.add_argument('--purge-frames',action='store_true')
         if op in ('run','assemble'):p.add_argument('--output',type=Path,required=True)

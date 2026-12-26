@@ -1,6 +1,6 @@
 """Evaluate a saved shot in background Blender. Never saves the .blend."""
 from pathlib import Path
-import sys, json, argparse, subprocess, tempfile, math, os
+import sys, json, argparse, subprocess, tempfile, math
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from director import require_blender

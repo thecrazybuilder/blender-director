@@ -361,7 +361,7 @@ def main():
         answer = search(a.query, a.kind, a.limit)
     else:
         if not (a.film / "film.json").is_file():
-            p.error(f"No film.json in {a.film}")
+            p.error(f"No film.json in {a.film}. Give the folder of the film. For a new film, first run: director.py init {a.film} --seconds 10 --shot 5")
         answer = add(a.film, a.asset, a.resolution)
     print(json.dumps(answer, indent=2, ensure_ascii=False))
 

@@ -1,6 +1,6 @@
 """Timing curves for editable human acting. Time is measured in scene frames."""
 from bisect import bisect_right
-from math import exp, cos,pi
+from math import exp
 
 def curve(f, *poses, rest=True):
     """A value that passes through rows of (frame, value) without going beyond them. Rows with several values, (frame, x, y), give a tuple.

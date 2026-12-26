@@ -33,7 +33,8 @@ for job in cfg['jobs']:
     stage['build'](scene,shot,film)
     if film.get('engine'):
         import looks
-        looks.engine(scene,film['engine'])
+        # Quality that the stage has chosen for this renderer stays. Blender's own default would take minutes per frame.
+        if not (film['engine']=='cycles'==r.engine.lower() and scene.cycles.samples!=4096):looks.engine(scene,film['engine'])
     elif any(ob.type=='CURVES' for ob in scene.objects):
         import looks
         if looks.engine_for_hair(scene):print('Rendering',shot['id'],'with Cycles, because Eevee is slow for hair without a graphics card.')

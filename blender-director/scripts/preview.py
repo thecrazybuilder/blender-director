@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import stat
 import struct
 import subprocess
@@ -173,6 +174,21 @@ def draft(s):
         s.cycles.samples = min(8, s.cycles.samples)
 
 
+def deserted(parent):
+    """Whoever started this render is gone, so nobody will use it. Windows has no cheap way to tell."""
+    if os.name == "nt":
+        return False
+    if os.getppid() != parent:
+        return True
+    try:
+        os.kill(int(os.environ.get("BLENDER_DIRECTOR_JOB") or parent), 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
 def render(args, temp):
     import bpy
     bpy.ops.wm.open_mainfile(filepath=str(args.blend), load_ui=False, use_scripts=False)
@@ -248,7 +264,7 @@ def render(args, temp):
     r.image_settings.color_mode = "RGB"
     r.image_settings.compression = 15
     checksums = read_log(cache)
-    reused = 0
+    reused, parent = 0, os.getppid()
     with (cache / "frames.log").open("a", buffering=1) as log:
         log.write("\n")
         for frame in range(first, last + 1):
@@ -257,6 +273,8 @@ def render(args, temp):
             if actual and actual == checksums.get(frame):
                 reused += 1
                 continue
+            if deserted(parent):
+                raise SystemExit("Stopped, because the program that asked for this render has ended. Finished frames are kept.")
             s.frame_set(frame)
             tmp = frame_path(temp, frame)
             r.filepath = str(tmp)
@@ -394,8 +412,11 @@ def main(args):
             path = args.out / file
             if path.is_symlink() or path == args.audio or (path.exists() and digest(path) != state.get(key)):
                 raise FileExistsError(f"Choose a different --out directory to preserve {path}")
+        for left in args.out.glob(".render-*"):         # Working folders of a render that was killed. The lock shows it is over.
+            if left.is_dir() and not left.is_symlink():
+                shutil.rmtree(left)
         def render_pass(scratch):
-            subprocess.run([blender, "--background", "--factory-startup", "--disable-autoexec",
+            subprocess.run([blender, "--background", "--quiet", "--factory-startup", "--disable-autoexec",
                             "--python-exit-code", "1", "--python", str(Path(__file__).resolve()),
                             "--", scratch, *sys.argv[1:]], check=True)
         produce(args, render_pass)

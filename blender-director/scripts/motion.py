@@ -1,7 +1,6 @@
 """World-space FK transfer and humanoid landmarks inside Blender. Distances in scene units."""
 import bpy, re
 from mathutils import Vector, Quaternion, Matrix
-from math import radians
 
 def norm(name):
     n=name.split(':')[-1].lower().replace('mixamorig','')

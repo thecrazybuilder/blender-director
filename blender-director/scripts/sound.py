@@ -1,6 +1,6 @@
 """Layer sound cues in Blender or render short original stereo melodic phrases with Python."""
 from pathlib import Path
-from math import pi, exp, cos, sin, sqrt
+from math import pi, exp, sin, sqrt
 from array import array
 import wave, sys
 

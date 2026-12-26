@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as folder:
     answer = trial.trial(root, ids="a", at=[1, 12, 24], width=240)
     print(json.dumps(answer))
     shot, = answer["shots"]
-    assert shot["frames"] == [1, 12, 24] and shot["engine"] == "cycles" and answer["minutes_for_these_shots"] > 0, answer
+    assert shot["frames"] == [1, 12, 24] and shot["engine"] == "cycles" and answer["minutes_for_these_shots"] > 0 and "minutes" in answer["whole_film"], answer
     places = red_at(answer["sheet"], 3)
     print("box at", places)
     assert None not in places and places[0]+.1 < places[1] < places[2]-.1, places

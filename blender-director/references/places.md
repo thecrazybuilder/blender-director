@@ -44,7 +44,7 @@ def build(scene, shot, film):
 - Nature mixes sizes. Place one or two large things, a few of half their size and many small ones, in uneven groups with free space between them. A row of equal shapes looks made. Hide the lower edge of everything that stands with stones, roots or moss.
 - Change `seed` until the shape suits the picture. The rest of the film can rely on it, because a seed always gives the same shape.
 - `block` is the usual size of the broken pieces in meters. Compare it with a person. `detail` is the distance between points. Set it to about .02 for what fills the picture and leave it alone elsewhere.
-- Keep the set in a helper listed in `assets`, so every shot uses the same place.
+- Keep the set in a helper that every shot imports, so all of them use the same place.
 
 ## Surface
 

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -45,13 +46,14 @@ def local_file(root, name):
 
 
 def collect(root, plan):
-    # Validate all files before starting expensive work. Imported Python helpers
-    # and external textures must be explicitly declared in the plan's assets.
+    # Validate all files before starting expensive work. Imported Python helpers are found.
+    # Other files, such as textures, must be explicitly declared in the plan's assets.
     files = {}
     for name in project_inputs(plan):
         src = local_file(root, name)
         files[src.relative_to(root).as_posix()] = d.digest(src)
-    for name in (*polyhaven.paths(root), *people.paths(root), *moves.paths(root)):
+    code = {p.relative_to(root).as_posix() for s in plan["shots"] if not s.get("blend") for p in d._stage_code(root, plan, s)}
+    for name in (*sorted(code), *polyhaven.paths(root), *people.paths(root), *moves.paths(root)):
         files[name] = d.digest(local_file(root, name))
     return files
 
@@ -213,6 +215,11 @@ def awake():
             windows(0x80000000)
 
 
+def stop(*_):
+    """Leave as after Ctrl+C, so that Blender stops too and the checkpoint is saved."""
+    raise KeyboardInterrupt("Stopped")
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("project", type=d.project)
@@ -229,6 +236,8 @@ def main():
             (args.minutes is not None and not args.minutes > 0) or
             (args.max_shots is not None and args.max_shots < 1)):
         cli.error("Use an even width, positive batch limits and nonnegative disk reserve")
+    signal.signal(signal.SIGTERM, stop)
+    os.environ["BLENDER_DIRECTOR_JOB"] = str(os.getpid())           # Blender stops when this process is gone. See preview.py.
     root = args.project
     if not (root / "film.json").is_file():
         cli.error("Expected a film project containing film.json")
@@ -244,6 +253,9 @@ def main():
         try:
             with awake():
                 run(args, root)
+        except KeyboardInterrupt:
+            print("Stopped. Finished shots and frames are kept. Run the same command again to go on.", flush=True)
+            sys.exit(130)
         finally:
             holder.unlink(missing_ok=True)
 

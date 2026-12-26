@@ -31,6 +31,8 @@ class Clip:
     def __init__(self, path, start=0., seconds=None):
         self.path, video, rate, self.aspect, sound = review.probe(path)
         self.fps, self.first = float(rate), round(start*float(rate))
+        long = min(1920, max(video["width"], video["height"]))          # Never larger than the clip itself.
+        self.size = [2*round(long*side/2) for side in ((1, 1/self.aspect) if self.aspect >= 1 else (self.aspect, 1))]
         length = float(video.get("duration", LONGEST))-start
         if start < 0 or length <= 0 or (seconds is not None and seconds <= 0):
             raise ValueError("Choose a start inside the clip and a positive length")
@@ -269,11 +271,11 @@ def clip(path, out, start=0., seconds=None):
         sheets.append(out/f"shots-{k//9+1}.jpg")
         sheets[-1].write_bytes(_sheet(cells, 4, 320))
     fps = round(source.fps)
-    high = 2*round(1920/source.aspect/2)
+    wide, high = source.size
     result = dict(clip=str(source.path), start=start, seconds=round(source.count/source.fps, 3), frames=source.count, fps=round(source.fps, 3),
-                  picture=f"1920x{high}", shots=rows, sound_hits=_hits(source),
+                  picture=f"{wide}x{high}", shots=rows, sound_hits=_hits(source),
                   loudness_each_second=[round(max(source.sound[i:i+10])) for i in range(0, len(source.sound), 10)], sheets=[str(s) for s in sheets], plan=str(out/"plan.json"))
-    plan = dict(title="Study", fps=fps, width=1920, height=high, style="cinematic", continuity={}, assets=[],
+    plan = dict(title="Study", fps=fps, width=wide, height=high, style="cinematic", continuity={}, assets=[],
                 shots=[dict(id=f"s{r['shot']:04d}", sequence="seq001", frames=max(1, round(r["last"]*fps/source.fps)-round((r["first"]-1)*fps/source.fps)),
                             action="Black" if r["begins"] == "black" else "") for r in rows])
     (out/"plan.json").write_text(json.dumps(plan, indent=1)+"\n", encoding="utf-8")

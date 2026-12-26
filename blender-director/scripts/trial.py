@@ -131,6 +131,10 @@ def trial(root, ids=None, at=None, each=3, width=480, final=False, beside=None, 
     out.write_bytes(review.compose(cells, labels, width, height, columns))
     answer = dict(sheet=str(out), width=width, quality="final" if final else "draft", shots=found,
                   minutes_for_these_shots=max(.1, round(total/60, 1)))
+    # More pixels take longer in proportion. The other shots count like the average of these.
+    wanted = f["width"] if final else 640
+    everything = total/sum(s["frames"] for s, _ in rows)*sum(s["frames"] for s in f["shots"])
+    answer["whole_film"] = f"about {max(1, round(everything*max(1, wanted/width)**2/60))} minutes to render the {'final' if final else 'draft'} at {wanted} pixels wide"
     if flaws:
         answer["faults"] = flaws
     slow = [row for row in found if row.get("seconds_per_frame_in_cycles", 1e9) < .6*row["seconds_per_frame"]]
