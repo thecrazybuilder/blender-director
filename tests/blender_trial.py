@@ -53,6 +53,10 @@ with tempfile.TemporaryDirectory() as folder:
     places = red_at(answer["sheet"], 3)
     print("box at", places)
     assert None not in places and places[0]+.1 < places[1] < places[2]-.1, places
+    assert "faults" not in answer, answer
+    (root/"stage.py").write_text(STAGE.replace("(.8, .05, .03, 1)", "(1, 1, 1, 1)").replace("height=3)", "height=3)\n    scene.camera.data.clip_end = 1"))
+    fault, = trial.trial(root, ids="b", at=[1, 12], width=240)["faults"]
+    assert fault["shot"] == "b" and fault["frames"] == [1, 12] and "flat" in fault["fault"], fault
     for wrong, words in ((dict(at=[1]), "Choose one shot"), (dict(ids="a", at=[25]), "runs from frame 1 to 24"), (dict(width=333), "even width"), (dict(ids="x"), "Unknown shot")):
         try:
             trial.trial(root, **wrong)

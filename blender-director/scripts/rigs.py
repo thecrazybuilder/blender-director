@@ -524,9 +524,26 @@ class Keyed:
         self.local_inv = {n: m.inverted() @ (self.rest[joints[n][0]] if joints[n][0] else Matrix.Identity(4))
                           for n, m in self.rest.items()}
         self.aim = {n: m.to_3x3() for n, m in self.rest.items()}
-        self.previous = {}
+        self.previous, self.posed = {}, {}
+
+    def where(self, part="eyes", frame=None):
+        """The world point of a part on a frame that has been posed, or in the last pose: "eyes" for the middle of the face, a limb such as
+        "arm.L" for its hand or foot, or any bone for its joint. Aim cameras, lights and gazes of others at it."""
+        if frame not in self.posed:
+            raise ValueError(f"Pose frame {frame} first" if self.posed else "Pose the figure first")
+        tr, start = self.posed[frame], None
+        if part == "eyes" and part not in self.joints:
+            pair = [self.joints[n][1] for n in ("eye.L", "eye.R") if n in self.joints]
+            part, start = "head", sum(pair, Vector())/2 if pair else (self.joints["head"][1]+self.joints["head"][2])/2 if "head" in self.joints else None
+        limb = getattr(self, "limbs", {}).get(part)
+        part = limb["bones"][2] if limb else part
+        if part not in tr:
+            raise ValueError(f"There is no {part}. Choose eyes or one of {', '.join([*getattr(self, 'limbs', {}), *tr])}")
+        point, turned = tr[part]
+        return point+turned @ (start-self.joints[part][1]) if start else point.copy()
 
     def _apply(self, frame, tr, only=None):
+        self.posed[frame] = self.posed[None] = tr
         world = {}
         for key, (point, turned) in tr.items():
             parent = self.joints[key][0]

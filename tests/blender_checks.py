@@ -2,6 +2,7 @@
 import json
 import sys
 import tempfile
+from math import radians
 from pathlib import Path
 
 import bpy
@@ -189,8 +190,41 @@ def camera_moves():
             assert abs(size-2.718281828**closer) < .05, (turn, size, closer)
 
 
+def placed_in_the_picture():
+    """What is put at a place in the picture is there, as large as asked, and falls along the path it was given."""
+    sc = fresh(48)
+    sc.render.resolution_x, sc.render.resolution_y = 1280, 540
+    face = Vector((.4, -2, 1.6))
+    cam = looks.camera(sc, target=face, azimuth=25, elevation=5, lens=65, height=.5, at=(.7, .62), roll=6, fstop=2)
+    bpy.context.view_layer.update()
+    seen = world_to_camera_view(sc, cam, face)
+    assert abs(seen.x-.7) < 1e-4 and abs(seen.y-.62) < 1e-4, seen
+    up = cam.matrix_world.to_3x3().normalized().col[1]*.23
+    assert abs((world_to_camera_view(sc, cam, face+up)-seen).y-.23/.5) < 1e-3, "A head as tall as .23 m fills 46% of .5 m"
+    assert abs(cam.data.dof.focus_distance-seen.z) < 1e-4 and cam.data.dof.use_dof and abs(up.normalized().z) < .995
+    ball = bpy.data.objects.new("Ball", None)
+    sc.collection.objects.link(ball)
+    for f in (1, 48):
+        ball.location = f*.05, 0, 1
+        ball.keyframe_insert("location", frame=f)
+    looks.track(cam, ball, 1, 48, smooth=0, height=[(1, 3), (48, 1)], at=[(1, .3, .5), (48, .6, .7)])
+    rock = bpy.data.objects.new("Rock", None)
+    sc.collection.objects.link(rock)
+    path = [(10, .8, 1.3, 4), (16, .7, .4, 3.6), (22, .5, -.4, 3)]
+    looks.fly(cam, rock, path, spin=(120, 0, 0))
+    for f, x, y in ((1, .3, .5), (48, .6, .7)):
+        sc.frame_set(f)
+        seen = world_to_camera_view(sc, cam, ball.matrix_world.translation)
+        assert abs(seen.x-x) < 1e-3 and abs(seen.y-y) < 1e-3 and rock.hide_render, (f, seen)
+    for f, x, y, away in path:
+        sc.frame_set(f)
+        seen = world_to_camera_view(sc, cam, rock.matrix_world.translation)
+        assert abs(seen.x-x) < 1e-3 and abs(seen.y-y) < 1e-3 and not rock.hide_render, (f, seen)
+        assert abs((rock.location-cam.location).length-away) < 1e-3 and abs(rock.rotation_euler.x-radians(120*(f-10)/24)) < 1e-3
+
 clay()
 camera_moves()
+placed_in_the_picture()
 with tempfile.TemporaryDirectory() as folder:
     mechanical(Path(folder) / "machine.blend")
     person(Path(folder) / "actor.blend")

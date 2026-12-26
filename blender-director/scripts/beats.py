@@ -2,18 +2,20 @@
 from bisect import bisect_right
 from math import exp, cos,pi
 
-def curve(f, *poses):
-    """Cubic Hermite interpolation for a row of (frame,value) pairs with monotone slopes."""
+def curve(f, *poses, rest=True):
+    """A value that passes through rows of (frame, value) without going beyond them. Rows with several values, (frame, x, y), give a tuple.
+    It comes to rest at the first and last row. With rest=False it is already moving there, as when a shot begins in the middle of a move."""
+    if len(poses[0])>2:
+        return tuple(curve(f,*((k[0],k[i]) for k in poses),rest=rest) for i in range(1,len(poses[0])))
     if f<=poses[0][0]:return poses[0][1]
     if f>=poses[-1][0]:return poses[-1][1]
     j=bisect_right([k[0] for k in poses],f)-1
     a,b=poses[j:j+2]
     d=b[0]-a[0]; x=(f-a[0])/d
     def slope(k):
-        if k==0 or k>=len(poses)-1:return 0
-        p,q,r=poses[k-1:k+2]
-        m=(q[1]-p[1])/(q[0]-p[0]);n=(r[1]-q[1])/(r[0]-q[0])
-        return 0 if m*n<=0 else 2*m*n/(m+n)
+        before,after=((q[1]-p[1])/(q[0]-p[0]) if p and q else None for p,q in ((poses[k-1] if k else None,poses[k]),(poses[k],poses[k+1] if k+1<len(poses) else None)))
+        if before is None or after is None:return 0 if rest else after if before is None else before
+        return 0 if before*after<=0 else 2*before*after/(before+after)
     return a[1]+(b[1]-a[1])*x*x*(3-2*x)+d*x*(1-x)*((1-x)*slope(j)-x*slope(j+1))
 
 def pulse(f, center, width):

@@ -380,10 +380,15 @@ class Person(rigs.Rig):
         mask, mix = tree.nodes.new("ShaderNodeAttribute"), tree.nodes.new("ShaderNodeMix")
         mask.attribute_name, mix.data_type = "Scalp", "RGBA"
         first, second = [i for i in mix.inputs if i.type == "RGBA"]
-        second.default_value = (*[float(c)*.7 for c in color], 1)
+        second.default_value = (*[float(c)*.5 for c in color], 1)
         tree.links.new(shader.inputs["Base Color"].links[0].from_socket, first)
         tree.links.new(mask.outputs["Fac"], next(i for i in mix.inputs if i.enabled and i.type == "VALUE"))
         tree.links.new(next(o for o in mix.outputs if o.enabled), shader.inputs["Base Color"])
+        for name in ("Specular IOR Level", "Subsurface Weight"):    # Skin that shines through the hair looks like a bald spot.
+            less = tree.nodes.new("ShaderNodeMapRange")
+            less.inputs["To Min"].default_value, less.inputs["To Max"].default_value = shader.inputs[name].default_value, 0
+            tree.links.new(mask.outputs["Fac"], less.inputs["Value"])
+            tree.links.new(less.outputs[0], shader.inputs[name])
 
     def _apply(self, frame, tr, only=None):
         super()._apply(frame, tr, only)

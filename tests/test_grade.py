@@ -45,6 +45,17 @@ class GradeTest(unittest.TestCase):
         grade.check({"curves": curves})
         self.assertLessEqual(max(abs(a-b) for a, b in curves["blue"][1:-1]), .001)
 
+    def test_a_shot_fades_in_and_out(self):
+        movie(self.root/"a.mp4", "color=c=white")
+        shot = dict(id="a", frames=12, fade=[.5, .25])
+        subprocess.run(media.command("-y", "-i", self.root/"a.mp4", "-vf", director.fades(shot, 12), self.root/"b.mp4"), check=True)
+        light = [sum(middle(self.root/"b.mp4", k/12, .08)[0])/3 for k in range(12)]
+        self.assertTrue(light[0] < .1 < light[3] < .9 < light[7] and light[11] < .5, light)
+        self.assertEqual(director.fades(dict(id="a", frames=12), 12), "")
+        for wrong in ([1], [.8, .8], [-1, 0], 2, ["1", 0]):
+            with self.assertRaises(ValueError):
+                director.fades(dict(id="a", frames=12, fade=wrong), 12)
+
     def test_words_do_what_they_say(self):
         movie(self.root/"a.mp4", "gradients=c0=0x302820:c1=0xb0a090:x0=0:y0=0:x1=128:y1=0:nb_colors=2:seed=1:speed=0.00001")
         before, colorful = middle(self.root/"a.mp4")

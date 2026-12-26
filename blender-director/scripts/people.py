@@ -57,8 +57,8 @@ CUTS = {
     "strand_high_ponytail": ("tied high", dict(length="neck", tie="high", mess=.15, volume=.1, layers=0)),
     "strand_curls": ("full, springy curls to the jaw", dict(length="jaw", comb="up", curl=.62, mess=.5, layers=.6, volume=.5, locks=.9)),
     "strand_afro": ("round, tight curls", dict(length=.075, comb="up", curl=1., mess=.4, volume=.9, locks=.3, strands=16000)),
-    "strand_side_part": ("short sides, longer top combed to the side", dict(length=.085, sides=.22, part=.6, mess=.15, volume=.25, locks=.7)),
-    "strand_swept_back": ("short sides, top combed back", dict(length=.11, sides=.25, comb="back", mess=.2, volume=.4, locks=.7)),
+    "strand_side_part": ("short sides, longer top combed to the side", dict(length=.085, sides=.2, part=.6, mess=.3, volume=.6, locks=.7)),
+    "strand_swept_back": ("short sides, top combed back", dict(length=.11, sides=.2, comb="back", mess=.3, volume=.6, locks=.7)),
     "strand_messy_short": ("short and tousled", dict(length=.06, sides=.5, comb="forward", mess=.9, volume=.55, locks=.8)),
     "strand_crop": ("very short", dict(length=.022, sides=.45, comb="forward", mess=.3, volume=.2, locks=.2)),
     "strand_buzz": ("shaved to a few millimeters", dict(length=.006, sides=.8, comb="up", mess=.1, volume=0, locks=0, strands=30000)),
@@ -72,6 +72,9 @@ BEARDS = {
     "strand_goatee": ("around the mouth and chin", dict(length=.016, area="chin", strands=5000)),
     "strand_moustache": ("upper lip only", dict(length=.014, area="lip", sides=1., strands=2200)),
 }
+SAME = {"pant": "trouser", "slack": "trouser", "vest": "tank", "singlet": "tank", "undershirt": "tank", "jumper": "sweater", "pullover": "sweater",
+        "tee": "tshirt", "coat": "jacket", "trainer": "sneaker", "sandal": "flat", "gown": "dress", "armour": "armor", "cloak": "robe", "tie": "suit",
+        "blond": "hair", "fringe": "bang", "mustache": "moustache", "spectacle": "glass", "eyeglass": "glass", "bald": "buzz"}
 LEVELS = ("brow", "eyes", "cheek", "ear", "jaw", "chin", "neck", "shoulders", "chest", "back", "waist")
 
 
@@ -87,9 +90,9 @@ def search(query="", kind=None, limit=20):
     """Hair, clothes, skins and more that match the words, or everything of one kind."""
     if kind and kind not in (*KINDS, "shape"):
         raise ValueError(f"Choose a kind from {', '.join((*KINDS, 'shape'))}")
-    words = {w.rstrip("s") for w in re.findall(r"[a-z0-9]+", query.lower())}
     rows = []
     labels = {key: f"{key} {sort} {about}".lower().replace("_", " ") for key, (sort, _, _, about) in catalog()["items"].items()}
+    words = {SAME.get(w.rstrip("s"), w.rstrip("s")) for w in re.findall(r"[a-z0-9]+", query.lower())}
     rare = {w: 1/max(1, sum(w in label for label in labels.values()))**.5 for w in words}       # A word that fits few things says more.
     if kind == "shape":
         for group, names in catalog()["shapes"].items():

@@ -38,5 +38,8 @@ class Shots(unittest.TestCase):
         self.assertEqual(beats.blink(10,10),1)
         self.assertEqual(beats.blink(16,10),0)
         self.assertTrue(0<beats.curve(3,(1,0),(5,1))<1)
+        rows=(1,0,5),(5,1,3),(9,0,3)
+        self.assertEqual([beats.curve(f,*rows) for f in (0,5,9)],[(0,5),(1,3),(0,3)])
+        self.assertLess(beats.curve(1.1,*rows)[0],beats.curve(1.1,*rows,rest=False)[0])
 
 if __name__=='__main__':unittest.main()

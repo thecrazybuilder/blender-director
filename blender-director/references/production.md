@@ -51,6 +51,8 @@ python3 "$D/trial.py" work/film --ids s040 --final --beside clip.mp4     # Final
 
 Look at a trial after every change to stage code, and render a whole shot only when its frames are right. It also measures how long the film will take. When it advises Cycles, which is often faster on a computer without a graphics card, set `"engine": "cycles"` in film.json. Cel and ink need Eevee.
 
+The answer also lists `faults` a viewer would notice first: a face that is hidden, blurred or too dark, a cropped head, something that seems to grow out of a head, a head that melts into the background, feet above or below the ground, a person who never moves, burnt-out white areas and flat light. Correct them or decide that they belong to the story, then look at the shot again. `job.py` repeats these checks on the whole film and prints them as `LOOK AT` lines. To run them alone, use `faults.py work/film --ids s040`. They miss a lot, such as a weak pose or a wrong expression, so an empty list does not replace looking.
+
 For more than a few shots, give each its own `script`, such as `"script": "s040.py"`, and keep the shared cast and set in a helper listed in `assets`. Then a change to one shot rebuilds only that shot. Do not edit files of a film while it renders.
 
 ## Plan and cache

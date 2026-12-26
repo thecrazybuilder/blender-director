@@ -1,5 +1,6 @@
 """Blender 5.2 Eevee look presets. Import inside Blender. All colors are scene-linear."""
 from math import atan2, cos, degrees, isfinite, radians, sin
+import beats
 import bpy
 import gpu
 from mathutils import Matrix, Vector
@@ -577,18 +578,26 @@ def apply(scene, style, target=(0,0,1), scale=1.0, *, light_stops=None, light_an
     return made
 
 
-def subject_light(scene, subjects, target, camera=None, *, side=None, key=1., fill=.12, rim=1., color=None, rim_color=None, scale=1.):
+def subject_light(scene, subjects, target=None, camera=None, *, side=None, key=1., fill=.12, rim=1., color=None, rim_color=None, scale=1.):
     """Light that falls only on the subject, so the set can stay dark and quiet and the subject still stands out.
 
     The key comes from one side of the camera in degrees, negative for the left of the picture. The rim comes from behind on the other
     side and draws a bright edge along hair, shoulders and arms. Key, fill and rim are strengths, 1 is normal. Match the colors to the
     lights in the story, for example an orange key beside a fire. Without colors and a side it follows the sun and the sky of land.air():
     a sun behind the subject becomes the rim and the sky the key, a sun in front the key. Call it after apply() or land.air().
-    Returns the three lights."""
+
+    Give people as they are, and leave out the target: the lights then stay with the face of the first one, also in a run. For objects,
+    target is the point to light. Returns the three lights."""
     camera = camera or scene.camera
     if not camera:
         raise ValueError('Add a camera first. The light is placed around its view')
-    subjects = [subjects] if isinstance(subjects, bpy.types.Object) else list(subjects)
+    subjects = [subjects] if isinstance(subjects, bpy.types.Object) or hasattr(subjects, 'rig') else list(subjects)
+    leader = next((s for s in subjects if hasattr(s, 'where')), None) if target is None else None
+    if target is None and not leader:
+        raise ValueError('Say which point to light with target')
+    subjects = [getattr(s, 'rig', s) for s in subjects]
+    way = {f: leader.where('eyes', f) for f in sorted(k for k in leader.posed if k is not None)} if leader else {}
+    target = way.get(scene.frame_current) or next(iter(way.values())) if way else leader.where('eyes') if leader else target
     lit = bpy.data.collections.new('Lit subject')
     for ob in {o for s in subjects for o in (s, *s.children_recursive)}:
         lit.objects.link(ob)
@@ -611,16 +620,26 @@ def subject_light(scene, subjects, target, camera=None, *, side=None, key=1., fi
             side = (-50. if turn > 0 else 50.) if behind else max(-75.,min(75.,turn if abs(turn) > 20 else 35.))
         edge = max(-152.,min(152.,turn)) if behind else None
     side, color, rim_color = -50. if side is None else side, color or (1,.86,.70), rim_color or (.62,.80,1)
-    way = 1 if side > 0 else -1
+    turned = 1 if side > 0 else -1
     lights = []
     for role, angle, up, far, watts, tone, size in (('Key',side,.75,2.6,150*key,color,.5), ('Fill',-side*.8,.15,3.,150*fill,rim_color,2.5),
-                                                    ('Rim',edge or -way*142,.55 if edge else .8,2.4,(900 if edge else 260)*rim,rim_color,.6)):
+                                                    ('Rim',edge or -turned*142,.55 if edge else .8,2.4,(900 if edge else 260)*rim,rim_color,.6)):
         place = Matrix.Rotation(radians(angle),3,'Z') @ back*far+Vector((0,0,up*far))
         light = _light(scene, 'Subject • '+role, target, scale, (place, watts, tone, size))
         if role == 'Fill':  # A large light mirrored in the eyes hides where people look. Eevee and Cycles each have a setting.
             light.data.specular_factor, light.visible_glossy = 0, False
         light.light_linking.receiver_collection = light.light_linking.blocker_collection = lit
         lights.append(light)
+    if max(((p-target).length for p in way.values()), default=0) > .3*scale:    # Someone who walks takes the light along.
+        holder = bpy.data.objects.new('Subject • lights', None)
+        scene.collection.objects.link(holder)
+        frames = list(way)
+        for f in frames:
+            near = [way[k] for k in range(f-6, f+7) if k in way]
+            holder.location = sum(near, Vector())/len(near)-target
+            holder.keyframe_insert('location', frame=f)
+        for light in lights:
+            light.parent = holder
     return lights
 
 
@@ -697,9 +716,9 @@ def compose(scene, subjects, *, azimuth=15., elevation=8., lens=50., margin=.08,
         scene.camera = cam
     return cam
 
-def _pose(cam,target,scale,azimuth,elevation,lens,height,scene):
-    if min(scale,lens,height)<=0 or not -90<elevation<90:
-        raise ValueError('Use positive scale, lens, height and elevation between -90 and 90 degrees.')
+def _pose(cam,target,scale,azimuth,elevation,lens,height,scene,at,roll,fstop):
+    if min(scale,lens,height)<=0 or not -90<elevation<90 or fstop is not None and fstop<=0:
+        raise ValueError('Use positive scale, lens, height and fstop, and elevation between -90 and 90 degrees.')
     r = scene.render
     aspect = (r.resolution_x*r.pixel_aspect_x)/(r.resolution_y*r.pixel_aspect_y)
     cam.data.sensor_fit = 'HORIZONTAL'
@@ -707,24 +726,30 @@ def _pose(cam,target,scale,azimuth,elevation,lens,height,scene):
     cam.data.lens = lens
     a,e = radians(azimuth),radians(elevation)
     offset = Vector((sin(a)*cos(e),-cos(a)*cos(e),sin(e)))
-    distance = height*scale*aspect*lens/36
-    cam.location = Vector(target) + offset*distance
-    cam.rotation_euler = (-offset).to_track_quat('-Z','Y').to_euler('XYZ',cam.rotation_euler)
+    high = height*scale
+    distance = high*aspect*lens/36
+    turn = (-offset).to_track_quat('-Z','Y') @ Matrix.Rotation(radians(roll),3,'Z').to_quaternion()
+    cam.location = Vector(target) + offset*distance - turn @ Vector(((at[0]-.5)*high*aspect,(at[1]-.5)*high,0))
+    cam.rotation_euler = turn.to_euler('XYZ',cam.rotation_euler)
     cam.data.dof.focus_distance = distance
+    if fstop is not None:
+        cam.data.dof.use_dof, cam.data.dof.aperture_fstop = True, fstop
     cam.data.clip_start,cam.data.clip_end = scale*.01,max(200*scale,distance*3)
 
-def camera(scene,target=(0,0,1),scale=1.0,azimuth=15,elevation=8,lens=50,height=2.5):
-    """Create and activate an unparented shot camera. Height is the vertical span at target."""
+def camera(scene,target=(0,0,1),scale=1.0,azimuth=15,elevation=8,lens=50,height=2.5,at=(.5,.5),roll=0.,fstop=None):
+    """Create and activate an unparented shot camera. The target appears at `at` in the picture, from (0,0) at the bottom left to (1,1) at
+    the top right, and height is how many meters fit into the picture from bottom to top at that distance. A head is .23 m tall, so a face
+    that fills 60% of the picture needs height .38. With fstop, everything but the target blurs: 1.4 a lot, 5.6 a little."""
     cam = bpy.data.objects.new('Shot', bpy.data.cameras.new('Shot'))
     scene.collection.objects.link(cam)
     scene.camera = cam
-    _pose(cam,target,scale,azimuth,elevation,lens,height,scene)
+    _pose(cam,target,scale,azimuth,elevation,lens,height,scene,at,roll,fstop)
     return cam
 
-def shot(camera,frame,target=(0,0,1),scale=1.0,azimuth=15,elevation=8,lens=50,height=2.5):
-    """Key a camera pose at frame. Key another pose for a move."""
+def shot(camera,frame,target=(0,0,1),scale=1.0,azimuth=15,elevation=8,lens=50,height=2.5,at=(.5,.5),roll=0.,fstop=None):
+    """Key a camera pose at frame. Key another pose for a move. Takes the same settings as camera()."""
     scene = next((s for s in camera.users_scene if s.camera==camera), camera.users_scene[0])
-    _pose(camera,target,scale,azimuth,elevation,lens,height,scene)
+    _pose(camera,target,scale,azimuth,elevation,lens,height,scene,at,roll,fstop)
     for data, paths in ((camera,('location','rotation_euler')), (camera.data,('lens','dof.focus_distance'))):
         for path in paths:
             data.keyframe_insert(data_path=path,frame=frame)
@@ -762,25 +787,13 @@ def travel(camera, first, path, target, turn=0., smooth=True):
         raise ValueError('The target lies behind the camera')
     corners = camera.data.view_frame(scene=scene)
     wide = (corners[0].x-corners[3].x)/-corners[0].z            # Width of the picture at a distance of 1.
-    slopes = [[(b[k]-a[k])/(b[0]-a[0]) for a, b in zip(rows, rows[1:])] for k in (1,2,3)]
     fps = scene.render.fps/scene.render.fps_base
     camera.rotation_mode = 'QUATERNION'
     for f in range(first, first+round((rows[-1][0]-rows[0][0])*fps)+1):
         t = min(rows[-1][0], rows[0][0]+(f-first)/fps)
         i = max(k for k in range(len(rows)-1) if rows[k][0] <= t)
-        a, b = rows[i], rows[i+1]
-        h = b[0]-a[0]
-        u = (t-a[0])/h
-        now = []
-        for k, slope in zip((1,2,3), slopes):
-            if smooth:  # Pass through every row without a kink or an overshoot.
-                m = [0 if j in (0, len(rows)-1) and len(rows) > 2 and abs(slope[min(j,len(slope)-1)]) < 1e-9 else
-                     slope[0] if j == 0 else slope[-1] if j == len(rows)-1 else
-                     0 if slope[j-1]*slope[j] <= 0 else 2*slope[j-1]*slope[j]/(slope[j-1]+slope[j]) for j in (i,i+1)]
-                now.append((2*u**3-3*u**2+1)*a[k]+(u**3-2*u**2+u)*h*m[0]+(3*u**2-2*u**3)*b[k]+(u**3-u**2)*h*m[1]-rows[0][k])
-            else:
-                now.append(a[k]+(b[k]-a[k])*u-rows[0][k])
-        right, up, closer = now
+        now = beats.curve(t, *(rows if smooth else rows[i:i+2]), rest=False)
+        right, up, closer = (a-b for a, b in zip(now, rows[0][1:]))
         near = distance*2.718281828**-closer
         side, rise = right*wide*near*(1-turn), up*wide*near*(1-turn)
         camera.location = start.translation + axes @ Vector((side, rise, near-distance))
@@ -793,14 +806,20 @@ def travel(camera, first, path, target, turn=0., smooth=True):
     return camera
 
 def track(camera, subject, first, last, offset=(0,0,0), smooth=4, bone=None, **framing):
-    """Bake a follow shot from an object or pose-bone origin. Smooth in frames. Offset is world space."""
+    """Bake a follow shot. Subject is an object, or a person, whose eyes are followed. Bone names another part, as in Rig.where(). Smooth
+    in frames. Offset is world space. Any setting of shot() may change on the way when given as rows of (frame, value):
+    height=[(1, 2.4), (60, .8)], at=[(1, .3, .5), (60, .6, .55)]."""
     if last < first or smooth < 0:
         raise ValueError('Expected first <= last and smooth >= 0')
     scene = next((s for s in camera.users_scene if s.camera==camera), camera.users_scene[0])
     frame, subframe = scene.frame_current, scene.frame_subframe
+    moving = {k: v for k, v in framing.items() if isinstance(v, (list, tuple)) and v and isinstance(v[0], (list, tuple))}
     path = []
     try:
         for f in range(first,last+1):
+            if hasattr(subject, 'where'):
+                path.append(subject.where(bone or 'eyes', f) + Vector(offset))
+                continue
             scene.frame_set(f)
             matrix = subject.matrix_world
             if bone:
@@ -812,7 +831,32 @@ def track(camera, subject, first, last, offset=(0,0,0), smooth=4, bone=None, **f
                 w = smooth + 1 - abs(i-j)
                 total += w * path[j]
                 weight += w
-            shot(camera,i+first,target=total/weight,**framing)
+            shot(camera,i+first,target=total/weight,**framing | {k: beats.curve(i+first, *rows, rest=False) for k, rows in moving.items()})
     finally:
         scene.frame_set(frame,subframe=subframe)
     return camera
+
+def fly(camera, thing, path, spin=(0,0,0)):
+    """Move an object along places in the picture, such as a rock that falls past the lens or a bird that crosses the sky. Path is rows of
+    (frame, x, y, meters from the camera) with x and y from (0,0) at the bottom left. It turns by spin degrees a second about X, Y and Z
+    and is hidden before the first row and after the last. Animate the camera first."""
+    scene = next((s for s in camera.users_scene if s.camera==camera), camera.users_scene[0])
+    rows, frame, fps = [tuple(map(float, row)) for row in path], scene.frame_current, scene.render.fps/scene.render.fps_base
+    if any(len(row) != 4 or row[3] <= 0 for row in rows):
+        raise ValueError('Expected rows of (frame, x, y, meters from the camera)')
+    first, last, still = round(rows[0][0]), round(rows[-1][0]), Vector(thing.rotation_euler)
+    try:
+        for f in range(first, last+1):
+            scene.frame_set(f)
+            x, y, away = beats.curve(f, *rows, rest=False)
+            thing.location = picture_point(camera, x, y, away)
+            thing.rotation_euler = still+Vector([radians(s)*(f-first)/fps for s in spin])
+            thing.keyframe_insert('location', frame=f)
+            thing.keyframe_insert('rotation_euler', frame=f)
+        for f, away in ((min(first, scene.frame_start)-1, True), (first, False), (last+1, True)):
+            thing.hide_render = thing.hide_viewport = away
+            for name in ('hide_render', 'hide_viewport'):
+                thing.keyframe_insert(name, frame=f)
+    finally:
+        scene.frame_set(frame)
+    return thing

@@ -5,7 +5,7 @@
     trial.py FILM --ids s040 --beside CLIP      the same moments of a reference clip above each row
     trial.py FILM --ids s040 --final            with the light, samples and motion blur of the final film
 
-Also tells how long the film would take to render on this computer.
+Also tells how long the film would take to render on this computer, and what a viewer may notice first: see faults.py.
 """
 import argparse
 import json
@@ -23,6 +23,7 @@ MOST = 48                                        # Pictures on a sheet
 def _inside(cfg):
     """Runs in Blender, with the scene open."""
     import bpy
+    import faults
     import looks
     import preview
     scene, times = bpy.context.scene, []
@@ -45,8 +46,9 @@ def _inside(cfg):
         return time.time()-before
     for k, frame in enumerate(cfg["frames"]):
         times.append(draw(frame, f"{k:03d}.png"))
+    seen = faults.inspect(scene, cfg["frames"], [str(Path(cfg["out"])/f"{k:03d}.png") for k in range(len(times))], cfg["style"])
     # The first frame also pays for loading the scene.
-    result = dict(size=size, engine=r.engine, seconds=min(times[1:] or times), first=times[0])
+    result = dict(faults=seen, size=size, engine=r.engine, seconds=min(times[1:] or times), first=times[0])
     if result["seconds"] > SLOW and r.engine == "BLENDER_EEVEE" and not cfg["engine"] and looks.works_in_cycles(scene):
         looks.engine(scene, "cycles")
         if not cfg["final"]:
@@ -67,6 +69,7 @@ def _fit(picture, width, height, wanted):
 def trial(root, ids=None, at=None, each=3, width=480, final=False, beside=None, start=0., engine=None, out=None):
     """Build the chosen shots, render some of their frames and return what was found, with the path of the sheet."""
     import director
+    import faults
     import grade
     import media
     import review
@@ -88,13 +91,13 @@ def trial(root, ids=None, at=None, each=3, width=480, final=False, beside=None, 
     if pictures > MOST:
         raise ValueError(f"That makes {pictures} pictures and a sheet holds {MOST}. Choose fewer shots with ids, or fewer frames")
     director.build(root, f, shots)
-    height, cells, labels, found, total, columns = None, [], [], [], 0, max(len(frames) for _, frames in rows)
+    flaws, height, cells, labels, found, total, columns = [], None, [], [], [], 0, max(len(frames) for _, frames in rows)
     with tempfile.TemporaryDirectory(dir=root) as temp:
         for s, frames in rows:
             here = Path(temp)/s["id"]
             here.mkdir()
             cfg = here/"job.json"
-            cfg.write_text(json.dumps(dict(frames=frames, width=width, final=final, engine=engine, out=str(here))))
+            cfg.write_text(json.dumps(dict(frames=frames, width=width, final=final, engine=engine, style=s["style"], out=str(here))))
             job = subprocess.run([director.require_blender(), "-b", "--factory-startup", "--disable-autoexec", str(director.source(root, s)),
                                   "--python-exit-code", "1", "-P", __file__, "--", str(cfg)], capture_output=True, text=True)
             if job.returncode or not (here/"result.json").is_file():
@@ -121,12 +124,15 @@ def trial(root, ids=None, at=None, each=3, width=480, final=False, beside=None, 
             if "cycles" in result:
                 row["seconds_per_frame_in_cycles"] = round(result["cycles"], 1)
             found.append(row)
+            flaws += faults.gather(s["id"], [tuple(flaw) for flaw in result["faults"]])
             total += result["first"]+result["seconds"]*(s["frames"]-1)
     out = Path(out or root/"progress"/"trial.jpg")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(review.compose(cells, labels, width, height, columns))
     answer = dict(sheet=str(out), width=width, quality="final" if final else "draft", shots=found,
                   minutes_for_these_shots=max(.1, round(total/60, 1)))
+    if flaws:
+        answer["faults"] = flaws
     slow = [row for row in found if row.get("seconds_per_frame_in_cycles", 1e9) < .6*row["seconds_per_frame"]]
     if slow:
         answer["advice"] = (f"Cycles draws {slow[0]['shot']} in {slow[0]['seconds_per_frame_in_cycles']} s instead of {slow[0]['seconds_per_frame']} s. "

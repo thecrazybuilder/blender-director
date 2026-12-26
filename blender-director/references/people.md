@@ -46,7 +46,7 @@ def build(scene, shot, film):
         face = {'afraid': .7*worry, **talk(t)}
         mira.pose(f, **mira.alive(t, look=(1.5, -4, 1.5), face=face, **pose))
     mira.finish()
-    looks.camera(scene, target=(0, 0, 1.45), lens=60, height=.7)
+    looks.camera(scene, target=mira.where('eyes', scene.frame_end), at=(.45, .58), lens=60, height=.7)
     looks.apply(scene, shot['style'], target=(0, 0, 1.4))
 ```
 
@@ -62,6 +62,7 @@ def build(scene, shot, film):
   The eyes jump first, then lids, brows and mouth follow, the head turns last, and the breath and parted lips show how strong it is. Two or three cues are enough for one shot. Keep most amounts between .2 and .7, because a strong feeling held back is easier to believe than a grimace.
 - `blink` closes the lids. `alive` already blinks, breathes and moves the eyes a little. Call it on every frame.
 - `mira.wears['tank_top']`, `mira.hair` and `mira.body` are ordinary Blender objects, for example to add dust to a material.
+- `mira.where('eyes', f)` is the point between the eyes on a frame you have posed. Aim cameras, lights and the gaze of others at it. `mira.where('arm.R', f)` is the right hand, `'leg.L'` the left foot, and any bone name its joint. Works on every rig.
 - `mira.scale`, `mira.details` and `mira.joints` give sizes and positions for sets and props.
 
 Strands swing by themselves once every frame is posed and `finish` was called. For wind set `mira.wind = lambda t: (3+2*math.sin(2*t), 0, 0)` before `finish`, in meters per second squared. Clothes follow the body and do not simulate wind. For close-ups, check the hands, the eyes and where clothes meet the skin in a still. Skin looks best with soft light from one side, a weaker fill and a rim light, as in the `realistic` and `cinematic` looks.

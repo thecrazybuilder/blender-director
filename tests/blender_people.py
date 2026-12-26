@@ -12,6 +12,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
+from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Vector as V
 from mathutils.bvhtree import BVHTree
 
@@ -19,6 +20,8 @@ if not bpy.app.background:
     raise RuntimeError("Only run this in a separate background process")
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1]/"blender-director"/"scripts")]
+import faults  # noqa: E402
+import looks  # noqa: E402
 import people  # noqa: E402
 import walker  # noqa: E402
 
@@ -336,6 +339,42 @@ def feelings():
         raise AssertionError("Cues out of order should be refused")
 
 
+def seen_and_lit():
+    """where() names the points a camera needs, a follow shot keeps the eyes in place, and the light comes along."""
+    scene = fresh()
+    who = people.person(scene, "mira", FILM)
+    for f in range(1, 49):
+        who.pose(f, **who.walk((0, 3, 0), (0, 0, 0), f/48))
+    who.finish()
+    for f in (1, 48):
+        scene.frame_set(f)
+        bpy.context.view_layer.update()
+        middle = sum((who.rig.matrix_world @ who.rig.pose.bones[n].matrix.translation for n in ("eye.L", "eye.R")), V())/2
+        assert (who.where("eyes", f)-middle).length < 1e-3 and (who.where("arm.R hand", f)-who.where("arm.R", f)).length < 1e-6, f
+    for wrong in (("nose", 1), ("eyes", 99)):
+        try:
+            who.where(*wrong)
+        except ValueError:
+            continue
+        raise AssertionError(f"{wrong} should be refused")
+    cam = looks.camera(scene)
+    looks.track(cam, who, 1, 48, smooth=0, height=.5, at=(.6, .6))
+    key, *_ = looks.subject_light(scene, who, side=-40)
+    apart = []
+    for f in (1, 48):
+        scene.frame_set(f)
+        bpy.context.view_layer.update()
+        spot = world_to_camera_view(scene, cam, who.where("eyes", f))
+        assert abs(spot.x-.6) < 1e-3 and abs(spot.y-.6) < 1e-3, spot
+        apart.append((key.matrix_world.translation-who.where("eyes", f)).length)
+    assert max(apart)-min(apart) < .25, apart
+    bpy.ops.mesh.primitive_plane_add(size=40)
+    found = lambda: " ".join(row[1] for row in faults.scan(scene, [1, 48])[0])
+    assert "floats" not in found() and "mira" not in found(), found()
+    who.rig.location.z = .08
+    assert "mira floats" in found() and "above Plane" in found(), found()
+
+
 def strands_of_hair():
     """Real strands end where the cut says, stay outside the head, follow it exactly, fall forward when it bows and swing on after a stop."""
     people.make(FILM, "nora", preview=False, age=22, hair="strand_bob", hair_color="5a2418", wear=["tank_top", "slim_trousers"])
@@ -392,6 +431,13 @@ def strands_of_hair():
     bpy.context.view_layer.update()
     crown = max(p[2] for p in seen(capped.wears["fedora"])[0])
     assert len(spots(capped.hair)) > 5000 and spots(capped.hair)[:, :, 2].max() < crown, "Hair stays under a hat"
+    people.make(FILM, "sam", preview=False, gender="man", wear=["polo"])
+    man = people.person(fresh(), "sam", FILM)
+    man.pose(1)
+    bpy.context.view_layer.update()
+    skull = BVHTree.FromPolygons(*[x.tolist() if hasattr(x, "tolist") else [list(f) for f in x] for x in seen(man.body)])
+    away = np.array([skull.find_nearest(V(p))[3] for p in spots(man.hair)[::40, -1]])
+    assert np.quantile(away, .98) < .035 and spots(man.hair)[:, :, 2].min() > man.where("eyes")[2]-.09, "A short cut stays close to the head"
     man = people.person(fresh(), "bert", FILM)
     beard = spots(bpy.data.objects["Beard"])[:, 0]
     mouth = man.joints["eye.L"][1].z-.068*man.details["height"]/1.7
@@ -403,7 +449,7 @@ def strands_of_hair():
 for person, wanted in CAST.items():
     people.make(FILM, person, preview=False, **wanted)
 only = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
-for check in (stands_and_stays_dressed, nothing_shows_at_the_waist, arms_stay_outside, rests_on_things, eyes_and_mouth, alive_and_speaking, feelings, strands_of_hair):
+for check in (stands_and_stays_dressed, nothing_shows_at_the_waist, arms_stay_outside, rests_on_things, eyes_and_mouth, alive_and_speaking, feelings, seen_and_lit, strands_of_hair):
     if not only or check.__name__ in only:
         check()
         print(check.__name__, "ok")

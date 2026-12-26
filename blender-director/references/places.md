@@ -20,7 +20,7 @@ def build(scene, shot, film):
     cam = looks.camera(scene, target=(0, 0, top+.3), azimuth=35, height=3)
     looks.apply(scene, shot['style'], lights=False)
     land.air(scene, 'golden', far=900, sun=150, low=(-60, 60), valley=(-5, -40))
-    looks.subject_light(scene, mira.rig, (0, 0, top+.4), key=.4)
+    looks.subject_light(scene, mira, key=.4)
 ```
 
 ## Build

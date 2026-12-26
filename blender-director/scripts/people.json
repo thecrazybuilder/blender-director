@@ -53,7 +53,7 @@
 "bodice": ["top", "shirts01", "clothes/toigo_bodice-style_top", "black fitted top with thin straps"],
 "camisole": ["top", "shirts01", "clothes/toigo_camisole_top", "pink patterned top with wide straps"],
 "knit_sweater": ["top", "shirts01", "clothes/toigo_fisherman_sweater", "red knitted sweater"],
-"tank_top": ["top", "shirts01", "clothes/toigo_keyhole_tank_top", "leopard tank top with wide straps"],
+"tank_top": ["top", "shirts01", "clothes/toigo_keyhole_tank_top", "tank top with wide straps, leopard print, plain when you choose a color"],
 "halter_top": ["top", "shirts01", "clothes/toigo_turtleneck_halter_top", "sleeveless turtleneck top, purple"],
 "loose_trousers": ["bottom", "pants01", "clothes/cortu_cargo_pants", "loose dark trousers with side pockets, man"],
 "denim_shorts": ["bottom", "pants01", "clothes/cortu_jeans_shorts", "short denim shorts, woman"],

@@ -107,6 +107,8 @@ class PeopleTest(unittest.TestCase):
     def test_search(self):
         self.assertEqual(people.search("long braids")["parts"][0]["id"], "braid")
         self.assertTrue(all(p["kind"] == "shoes" for p in people.search("", "shoes")["parts"]))
+        for words, found in (("brown leather pants", "leather_trousers"), ("vest", "tank_top"), ("mustache", "strand_moustache")):
+            self.assertEqual(people.search(words)["parts"][0]["id"], found)
         nose = people.search("nose", "shape")["parts"]
         self.assertIn("nose-hump", [p["id"] for p in nose])
         self.assertIn("-1 is", nose[0]["about"])

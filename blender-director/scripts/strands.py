@@ -12,7 +12,9 @@ from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
 # Where hair begins on an ordinary head: degrees up from the ear at each angle around, from the nose (0) to the back (180).
-LINE = np.array([(0, 41), (20, 42), (36, 40), (49, 30), (58, 12), (66, -6), (74, -14), (80, 2), (90, 14), (102, 8), (114, -10), (130, -26), (150, -35), (180, -38)], float)
+LINE = np.array([(0, 38), (20, 39), (36, 37), (49, 28), (58, 12), (66, -6), (74, -14), (80, 2), (90, 14), (102, 8), (114, -10), (130, -26), (150, -35), (180, -38)], float)
+# Where the top of the head begins for a barber who cuts the sides short, in the same degrees.
+RIDGE = np.array([(0, 28), (35, 33), (55, 44), (90, 47), (140, 47), (180, 50)], float)
 
 
 def _unit(v):
@@ -112,6 +114,13 @@ class Head:
         return at[keep], self.normals[own][pick][keep], inside[keep]
 
 
+def _top(at, head):
+    """0 on the sides and the back of the head, 1 on top."""
+    around, up = _angles(at, head.middle)
+    u = np.clip((up-np.interp(around, RIDGE[:, 0], RIDGE[:, 1])+7)/16, 0, 1)
+    return u*u*(3-2*u)
+
+
 def _comb(at, side, cut, head, fringe):
     """The way hair is combed at places on the head."""
     up, crown = np.array([0., 0, 1]), head.middle+np.array([0, .045, .11])*head.unit
@@ -127,6 +136,9 @@ def _comb(at, side, cut, head, fringe):
         round_ = _unit((at-crown)*[1, 1, .3])
         front = np.stack([side, .42+0*side, -.15+0*side], 1)
         out = _unit(front)*(1-behind)+round_*behind
+    if cut["sides"] < .4 and cut["comb"] != "up":       # Short sides are combed down and back.
+        top = _top(at, head)[:, None]
+        out = _unit(out)*top+_unit(np.array([0, .45, -1.]))*(1-top)
     if fringe.any():
         sweep = {"side": np.array([-1., -.55, -.25]), "straight": np.array([0, -1., -.45])}[cut["fringe_way"]]
         own = np.repeat(sweep[None], fringe.sum(), 0)
@@ -160,7 +172,10 @@ def _grow(head, cut, at, normal, chance, steps):
         whole = head.top-head.level(level)+.09*unit
     else:
         stop = np.full(n, -9.)
-        low = np.clip((head.mouth[2]-at[:, 2])/(.05*unit), 0, 1) if beard else np.clip((up-line)/45, 0, 1)
+        low = np.clip((head.mouth[2]-at[:, 2])/(.05*unit), 0, 1) if beard else _top(at, head)
+        if not beard and cut["sides"] < .4 and cut["comb"] != "up":     # The top is cut so that it ends where the short sides begin.
+            edge = head.middle[2]+(.050+.008*chance.standard_normal(n))*unit
+            stop = np.where(at[:, 2] > edge+.012*unit, edge, stop)
         long = level*unit*(cut["sides"]+(1-cut["sides"])*low**.8)
         whole = level*unit*1.05
     if fringe.any():
@@ -178,7 +193,10 @@ def _grow(head, cut, at, normal, chance, steps):
     if cut["comb"] == "part":                           # Hair lies flat along the parting.
         rank = rank*np.clip(.25+1.1*cut["curl"]+np.abs(at[:, 0]-split)/(.05*unit)+np.clip((at[:, 1]-head.middle[1]-.03*unit)/(.03*unit), 0, 1), 0, 1)
     cover = np.where(fringe, .5, 1)*(.0035+(.004+.042*cut["volume"])*rank)*unit
+    short, full = not beard and cut["sides"] < .4 and not isinstance(level, str), cover
     for i in range(1, steps):
+        if short:                                       # It thins out toward the sides instead of ending in a ledge.
+            cover = full*(.15+.85*np.clip((now[:, 2]-head.middle[2]-.050*unit)/(.050*unit), 0, 1))
         pull = _comb(now, side, cut, head, fringe)
         if tie is not None:
             left = tie-now
@@ -187,9 +205,11 @@ def _grow(head, cut, at, normal, chance, steps):
             pull = np.where(tied[:, None], [0, .25, -1], _unit(left))
         if tie is None:                                 # A comb only guides hair along the head. Then it falls.
             pull = _unit(pull-np.maximum((pull*skin).sum(1, keepdims=True), 0)*skin)
+        if short:                                       # Combed hair bends around the back of the head and does not stick out.
+            pull = _unit(pull-1.5*np.clip((gap-cover)/(.008*unit), 0, 1)[:, None]*skin)
         held = np.clip((now[:, 2]-head.eye[2]+.01*unit)/(.06*unit), 0, 1) if tie is None else np.where(tied, .2, 1.)
         if tie is None:
-            held = held*np.clip(1.6-gap/np.maximum(cover, .004*unit), 0, 1)
+            held = held*np.clip(1.6-gap/np.maximum(cover, .004*unit), .8*short, 1)
         way = _unit(way*stiff+pull*(.55 if tie is None else .9)*held[:, None]*min(1, h/.012/unit)+np.array([0, 0, -1])*(fall if tie is None else fall*tied[:, None]))
         step = np.minimum(h, np.maximum(long-gone, 0))*alive
         spot = now+way*step[:, None]

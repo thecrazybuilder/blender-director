@@ -12,6 +12,7 @@ import time
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import director as d
+import faults
 import moves
 import people
 import polyhaven
@@ -151,6 +152,10 @@ def run(args, root):
         if report["frames"] != total:
             raise ValueError("Decoded length differs from the plan")
         report["movie"] = movie.name
+        try:
+            report["faults"] = faults.film(root, movie=movie)
+        except (RuntimeError, OSError, ValueError) as error:
+            report["faults"] = [dict(fault="The scenes could not be checked", **{"try": str(error)})]
         d.save(out / "review.json", report)
         frames = sorted({1+round((total-1)*i/11) for i in range(12)})
         (out / "overview.jpg").write_bytes(review.sheet(movie, frames))
@@ -159,6 +164,10 @@ def run(args, root):
             if not source_zip.exists():
                 archive(root, sources, source_zip)
         warnings = {k:v for k,v in report["totals"].items() if v and k != "marked_cuts"}
+        if report["faults"]:
+            warnings["faults"] = report["faults"]
+        for flaw in report["faults"]:
+            print(f'LOOK AT {flaw.get("shot", "")} {flaw["fault"]}. {flaw["try"]}.', flush=True)
         checkpoint("exported", delivery=str(out.relative_to(root)), review_flags=warnings)
         print(out, flush=True)
     except (Exception, KeyboardInterrupt) as error:

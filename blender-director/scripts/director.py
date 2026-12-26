@@ -1,6 +1,6 @@
 """Shot planner, selective builds and restartable film assembly. Python 3.10+."""
 from pathlib import Path
-import argparse, ast, subprocess, json, os, sys, tempfile, shutil, re, hashlib, math, platform
+import argparse, ast, subprocess, json, os, sys, tempfile, shutil, re, hashlib, platform
 from functools import lru_cache
 
 HERE = Path(__file__).resolve().parent
@@ -107,6 +107,13 @@ def _project_paths(row,keys):
     if 'assets' in row:
         row['assets']=[p.replace('\\','/') for p in row['assets']]
 
+def fades(shot,fps):
+    """FFmpeg filters for "fade": [seconds in from black, seconds out to black]."""
+    long,fade=shot['frames']/fps,shot.get('fade') or (0,0)
+    if not (isinstance(fade,(list,tuple)) and len(fade)==2 and all(type(t) in (int,float) and t>=0 for t in fade) and sum(fade)<=long):
+        raise ValueError(f"fade in {shot['id']} takes two numbers, the seconds to come in from black and to go out, no longer together than the shot")
+    return ','.join(f'fade=t={way}:st={at:.4f}:d={t:.4f}' for way,at,t in (('in',0,fade[0]),('out',long-fade[1],fade[1])) if t)
+
 def validate(f):
     shots=f['shots']
     _project_paths(f,('mix','score'))
@@ -117,6 +124,7 @@ def validate(f):
     seen=set()
     for s in shots:
         if s.get('grade'):grade.check(s['grade'])
+        fades(s,f['fps'])
         _project_paths(s,('script','blend','audio'))
         key=s['id']
         if not re.fullmatch('[a-zA-Z][a-zA-Z0-9_-]{0,63}',key) or key.lower() in seen:raise ValueError('Invalid or duplicate shot id '+key)
@@ -182,7 +190,7 @@ def stage_inputs(root,f,s):
     them, so moving a shot or renaming the film keeps finished work. A use missed here fails with a
     KeyError rather than leaving a stale scene."""
     uses=set() if s.get('blend') else set().union(*(u for u,_,_ in _stage_code(root,f,s).values()))
-    return ({k:v for k,v in s.items() if k!='grade' and (k!='offset' or 'offset' in uses)},
+    return ({k:v for k,v in s.items() if k not in ('grade','fade') and (k!='offset' or 'offset' in uses)},
             {k:v for k,v in f.items() if k not in ('shots','grade') and (k!='title' or 'title' in uses)})
 
 def reserved(name):
@@ -341,7 +349,7 @@ def assemble(root,f,final,width,dest):
         td=Path(td)
         listing=td/'concat.txt'
         audio=[]
-        looks={s['id']:grade.filters(grade.of(f,s)) for s,_ in paths}
+        looks={s['id']:','.join(filter(None,(grade.filters(grade.of(f,s)),fades(s,fps)))) for s,_ in paths}
         with listing.open('w') as out:
             for s,p in paths:
                 if '\n' in str(p) or '\r' in str(p):raise ValueError('Cannot use newline in media path')

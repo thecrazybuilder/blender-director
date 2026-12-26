@@ -45,6 +45,8 @@ Path("impact.jpg").write_bytes(jpeg)
 
 The scanner streams every image at 40 × 24 luminance samples. It counts near-black frames, including single-frame flashes, and nearly still runs of about 0.75 seconds or longer. It compares each frame with its predecessor and a rolling baseline to find sharp changes. Reports retain up to 120 strongest events per type. Sheets accept 1–60 frames per call and tile widths of 96–1280 pixels within a 28-megapixel total.
 
+For films made with `job.py`, `review.json` also lists `faults` found in the scenes: hidden, blurred or dark faces, cropped heads, floating feet, motionless people and burnt-out areas.
+
 Treat these flags as review cues. Intentional fades, fast pans, sparks and held poses can trigger them. Low-contrast cuts and small movements may pass unnoticed. Inspect important contacts, endpoints and transitions separately at normal speed with sound, then at half speed. If something jumps, compare adjacent frames in a fixed wide view before changing the animation.
 
 Use [landmark travel](motion.md#direction-and-travel) and [camera spacing](composition.md) to investigate whether an issue comes from movement or projection. Listen to individual tracks and the full mix when reviewing [sound timing and balance](balance.md). Recheck each correction in the full edit.
