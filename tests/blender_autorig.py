@@ -103,11 +103,15 @@ def moves():
         return rig.walk(here, there, t/arrive) if t < arrive+.3 else rig.wave((t-arrive-.3)/3, at=there)
     names = ("pelvis", "chest", "head", "arm.L hand", "arm.R hand")
     for rig, life in ((a, False), (a, True)):
-        track = []
+        track, feet = [], []
         for i in range(int((arrive+4)*24)):
             pose = settings(rig, i/24)
             tr = rig.pose(None, **(rig.alive(i/24, **pose) if life else pose))
             track.append([tr[n][0] for n in names])
+            if i/24 >= arrive:                                                   # The feet stay where the walk put them.
+                feet.append([tr[f"leg{side} {part}"][0].xy for side in (".L", ".R") for part in ("foot", "toes")])
+        slide = max((p-q).length for row in feet for p, q in zip(row, feet[0]))
+        assert len(feet) > 80 and slide < 5e-4, f"Standing feet slide {1000*slide:.1f} mm"
         steps = [[q-p for p, q in zip(one, two)] for one, two in zip(track, track[1:])]
         for one, two in zip(steps, steps[1:]):
             for name, p, q in zip(names, one, two):
@@ -117,6 +121,8 @@ def moves():
     assert not a.misses, a.misses[:3]
     ann, ben = (rig.pose(None, **rig.alive(2, **rig.wave(.45)))["arm.R hand"][0] for rig in (a, b))
     assert .005 < (ann-ben).length < .3, (ann, ben)
+    own = rigs.V((.3, -.2, 0))                                                   # A foot the user places stays the user's.
+    assert (a.alive(2, reach={"leg.L": own})["reach"]["leg.L"]-own).length < 1e-9
 
 
 def dressed():

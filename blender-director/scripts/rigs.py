@@ -913,6 +913,11 @@ class Rig(Keyed):
         """A steady number from -1 to 1 for this character, so that a crowd does not move in unison."""
         return crc32(f"{self.rig.name} {k}".encode())/2**31-1
 
+    def _stay(self, at, yaw):
+        """Ground points that keep the feet in place while the body above them moves."""
+        face = Matrix.Rotation(radians(yaw), 3, "Z")
+        return {n: V((at[0], at[1], 0))+face @ self.home(n) for n, spec in self.limbs.items() if spec["planted"]}
+
     def alive(self, seconds, **pose):
         """Add breathing, small shifts of weight and glances to settings for pose(). Nobody stands perfectly still.
         Pass the time in the film. Use it on every frame of a shot, also around walk() and wave()."""
@@ -935,9 +940,10 @@ class Rig(Keyed):
                 turn[bone] = tuple(a+b for a, b in zip(angles, turn.get(bone, (0, 0, 0))))
         for arm in self.curl:
             grip[arm] = grip.get(arm, 0)+.05*drift(4.7, 23+len(arm)+(self.joints[f"{arm} hand"][1].x > 0))
-        face = Matrix.Rotation(radians(pose.get("yaw", 0.)), 3, "Z")
-        at = V(pose.get("at", (0, 0, 0)))+face @ V((-.013*size*side, 0, -.006*size-.0015*size*breath))   # With soft knees.
-        return {**pose, "at": at, "turn": turn, "grip": grip}
+        yaw, at = pose.get("yaw", 0.), V(pose.get("at", (0, 0, 0)))
+        reach = {**self._stay(at, yaw), **(pose.get("reach") or {})}
+        at += Matrix.Rotation(radians(yaw), 3, "Z") @ V((-.013*size*side, 0, -.006*size-.0015*size*breath))   # With soft knees.
+        return {**pose, "at": at, "turn": turn, "grip": grip, "reach": reach}
 
     def wave(self, u, at=(0, 0, 0), yaw=0., arm="arm.R", times=3):
         """Settings for pose() that raise a human hand, wave it and lower it, with u from 0 to 1. Allow about 3 seconds."""
@@ -949,7 +955,7 @@ class Rig(Keyed):
         at, face = V(at), Matrix.Rotation(radians(yaw), 3, "Z")
         up = ease(u/.20)*(1-ease((u-.78)/.22))
         run = min(1., max(0., (u-.16)/.62))
-        busy, beat = ease((u-.14)/.10)*(1-ease((u-.70)/.14))*(1-.4*run), 2*pi*times*(run+.05*sin(2*pi*run))
+        busy, beat = ease((u-.14)/.10)*(1-ease((u-.70)/.14))*(1-.4*run), 2*pi*times*(1+.14*self._vary("beat"))*(run+.05*sin(2*pi*run))
         # The body prepares the lift, gives with it and follows the hand.
         lean, sway = ease(u/.14)*(1-ease((u-.72)/.28)), sin(beat-.9)*busy
         size = min((self.leg_length(n) for n, limb in self.limbs.items() if limb["planted"]), default=1.)
@@ -962,10 +968,10 @@ class Rig(Keyed):
         for n in other:
             turn[self.limbs[n]["bones"][0]] = (-2.5*lean+.8*sway, 1.5*s*lean, 0)
             turn[self.limbs[n]["bones"][1]] = (-4*lean, 0, 0)
-        out = dict(at=at+face @ V((-s*.018*size*lean, 0, -.003*size*lean)), yaw=yaw, grip={arm: -.6*up} if arm in self.curl else {},
+        out = dict(at=at+face @ V((-s*.018*size*lean, 0, -.003*size*lean)), yaw=yaw, reach=self._stay(at, yaw), grip={arm: -.6*up} if arm in self.curl else {},
                    turn={bone: angles for bone, angles in turn.items() if bone in self.joints})
         # Solve the arm once and hand it over as joint angles, so the raised hand moves with the body.
-        tr = self.pose(None, **out, reach={arm: at+face @ point}, palm={arm: face @ V((-.2*s, -1, 0)).normalized()*up},
+        tr = self.pose(None, **{**out, "reach": {**out["reach"], arm: at+face @ point}}, palm={arm: face @ V((-.2*s, -1, 0)).normalized()*up},
                        foot={arm: (13*sin(beat-.7)*busy, -24*s*up, 0)})
         for bone in spec["bones"]:
             out["turn"][bone] = tuple(degrees(x) for x in (tr[self.joints[bone][0]][1].transposed() @ tr[bone][1]).to_euler("XYZ"))

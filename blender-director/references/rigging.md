@@ -139,7 +139,7 @@ The knee or elbow must be slightly bent, because that sets which way it folds. A
 - `rig.walk(start, end, u, gait="walk")` returns these settings for a straight walk, with `u` from 0 to 1. Use `gait="trot"` for a faster animal. Change the result before posing, for example to turn the head.
 - `rig.walk_time(start, end)` returns the seconds a person's walk should take. Less looks rushed, so move the start closer or lengthen the shot instead. Pass the same `stride` to both if you set one.
 - `rig.wave(u, at, yaw, arm="arm.R")` returns the settings for a person's friendly wave, from hand down to hand down. Give it about 3 s.
-- `rig.alive(seconds, **pose)` adds breathing, small shifts of weight and glances to any settings. A character that holds still looks like a statue, so use it on every frame of a person's shot, also while they stand, walk or wave. Each character gets its own rhythm from its name.
+- `rig.alive(seconds, **pose)` adds breathing, small shifts of weight and glances to any settings. A character that holds still looks like a statue, so use it on every frame of a person's shot, also while they stand, walk or wave. Each character gets its own rhythm from its name. The feet stay where they are unless you give them a point with `reach`.
 - `rig.misses` lists limbs that could not reach as (frame, limb, meters).
 - `rig.finish()` ends the bake. Pose every frame, in order.
 
