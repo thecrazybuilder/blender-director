@@ -1494,15 +1494,48 @@ class Rig(Keyed):
         x, y, _ = spots[spots[:, 2] < low+.02*size].mean(0)
         return V((x, y, low))
 
-    def sit(self, height, amount=1., **pose):
+    def sit(self, height, amount=1., hang=0., swing=0., **pose):
         """Settings for pose() with the hips lifted or lowered until they rest at a height. The feet stay where they are.
-        Move the amount from 0 to 1 while a person sits down and back to 0 while they get up."""
+        Move the amount from 0 to 1 while a person sits down and back to 0 while they get up.
+
+        hang    1 lets the legs hang over an edge, such as a ledge, a high wall or a branch. The knees come over the edge about 45 cm
+                in front of the hips. Between 0 and 1 the legs move there from where they were.
+        swing   degrees the lower legs swing forward, one number or one for each leg. Vary it slowly over time"""
+        if hang:
+            pose = self._hang(hang*amount, swing, pose)
         up = (height-.007*self._size()-self.seat(**pose).z)*amount      # A little weight on the seat.
         at = tuple(pose.get("at", (0, 0, 0)))
         out = {**pose, "at": (*at[:2], (at[2] if len(at) > 2 else 0)+up)}
         if pose.get("move"):
-            out["move"] = {**pose["move"], "root": pose["move"]["root"]+V((0, 0, up))}
+            move = out["move"] = {**pose["move"], "root": pose["move"]["root"]+V((0, 0, up))}
+            if hang:
+                move["feet"] = {n: (ankle+V((0, 0, up*hang)), *rest) for n, (ankle, *rest) in move["feet"].items()}
         return out
+
+    def _hang(self, amount, swing, pose):
+        """A pose whose legs hang from the knees."""
+        pose = self.blend(pose, pose, 0)
+        move = pose["move"] = {**pose["move"], "feet": dict(pose["move"]["feet"])}
+        tr, legs = Rig.pose(self, None, move=move, solid=False), list(move["feet"])
+        ahead = tr[self.root][1] @ V((0, -1, 0))
+        ahead.z = 0
+        ahead.normalize()
+        across = ahead.cross(V((0, 0, 1)))
+        still = Matrix((-across, -ahead, V((0, 0, 1)))).transposed()       # Faces the way the hips do.
+        for k, limb in enumerate(legs):
+            hip, knee, foot = (self.joints[n][1] for n in self.limbs[limb]["bones"])
+            own = 4*self._vary(limb)                    # Nobody holds both legs alike.
+            lift, out = radians(-4+.5*own), radians(swing[k % len(swing)] if hasattr(swing, "__len__") else swing)+radians(5+own)
+            start = tr[self.limbs[limb]["bones"][0]][0]
+            aside = across*(1 if (start-tr[self.root][0]).dot(across) > 0 else -1)*.10
+            joint = start+(ahead*cos(lift)+aside+V((0, 0, sin(lift)))).normalized()*(knee-hip).length
+            ankle = joint+(ahead*sin(out)-V((0, 0, cos(out))))*(foot-knee).length
+            old, turned, toes, bend = move["feet"][limb]
+            lean = still @ rotation((22+own, 0, 0))
+            turn = lambda a, b: a.to_quaternion().slerp(b.to_quaternion(), amount).to_matrix()
+            move["feet"][limb] = (old.lerp(ankle, amount), turn(turned, lean), turn(toes, lean),
+                                  bend.lerp(_knee_points(start, joint, ankle, ahead), amount))
+        return pose
 
     def lie(self, height=0., amount=1., **pose):
         """Settings for pose() with the weight of a person on the ground: back, hips, head, arms and legs come to rest at a height.

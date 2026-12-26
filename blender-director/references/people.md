@@ -49,7 +49,7 @@ def build(scene, shot, film):
 - `look=(x, y, z)` turns both eyes to a point. The head follows as far as `attention` says, from 0 to 1. Move the point before the body turns, because people look first. Always give a gaze, or the person stares into nothing.
 - `face={'sad': .8}` mixes `happy`, `sad`, `crying`, `angry`, `afraid`, `surprised`, `pain`, `disgusted`, the mouth shapes `say a`, `say e`, `say i`, `say o`, `say u`, `say m`, `say f`, and single shapes such as `mouth-open` or `eyebrows-inner-up`. Change over 5 to 10 frames, let the eyes lead the mouth, and stay below .8 except for a scream.
 - `blink` closes the lids. `alive` already blinks, breathes and moves the eyes a little. Call it on every frame.
-- `mira.wears['tank_top']`, `mira.hair` and `mira.body` are ordinary Blender objects, for example to add dust to a material.
+- `mira.wears['tank_top']`, `mira.hair`, `mira.strands` (loose hairs) and `mira.body` are ordinary Blender objects, for example to add dust to a material.
 - `mira.scale`, `mira.details` and `mira.joints` give sizes and positions for sets and props.
 
 Hair and clothes follow the body but do not simulate wind. For close-ups, check the hands, the eyes and where clothes meet the skin in a still. Skin looks best with soft light from one side, a weaker fill and a rim light, as in the `realistic` and `cinematic` looks.

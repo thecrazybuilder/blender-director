@@ -190,6 +190,10 @@ def rests_on_things():
             hips, soles = lows(("pelvis",)), lows(("leg.L foot", "leg.L toes", "leg.R foot", "leg.R toes"))
             print(f"seat at {height:.2f} m: hips at {hips:.3f}, soles at {soles:.3f}")
             assert -.03 < hips-height < .03 and abs(soles) < .02, (height, lean, hips, soles)
+    who.pose(1, **who.sit(2, hang=1, at=(0, 0, 2), yaw=90))                     # On a high wall, facing +X.
+    low, tr = lows(("pelvis",)), who.pose(None, **who.sit(2, hang=1, at=(0, 0, 2), yaw=90))
+    knee, ankle = tr[who.limbs["leg.L"]["bones"][1]][0], tr[who.limbs["leg.L"]["bones"][2]][0]
+    assert abs(low-2) < .03 and knee.x > .2*tall and abs(knee.z-2) < .15 and ankle.z < 2-.17*tall and abs(ankle.x-knee.x) < .08*tall, (low, knee, ankle)
     path = Path(bpy.app.tempdir)/"lies.bvh"
     path.write_text(walker.recording(seconds=1, still=1, lies=4))
     parts = {"hips": ("pelvis",), "back": ("chest", "spine"), "head": ("head",), "left hand": ("arm.L hand", "middle1.L", "index1.L"), "right hand": ("arm.R hand", "middle1.R", "index1.R"),

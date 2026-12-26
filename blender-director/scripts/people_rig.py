@@ -131,6 +131,18 @@ def _tone(image):
     return (pixels[:, :3]**2.2).mean(0)
 
 
+def _grain(image):
+    """How much more a picture changes across than along its height: above 1 strands run up and down, near 1 they curl, below 1 they lie flat."""
+    wide, high = image.size
+    pixels = np.empty(len(image.pixels), np.float32)
+    image.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(high, wide, image.channels)
+    gray = pixels[..., :3].mean(-1)*(pixels[..., 3] if image.channels == 4 else 1)
+    k = max(1, max(wide, high)//1024)
+    gray = gray[::k, ::k]
+    return float(np.abs(np.diff(gray, axis=1)).mean()/max(np.abs(np.diff(gray, axis=0)).mean(), 1e-6))
+
+
 def _material(kind, note, color=None):
     """An editable material from the artists' description. A color dyes the cloth or hair and keeps its folds and strands."""
     facts = {}
@@ -185,6 +197,14 @@ def _material(kind, note, color=None):
                                                 "tongue": .35, "shoes": .5}.get(kind, .8)
     if kind in ("hair", "beard", "brows", "lashes"):
         shader.inputs["Specular IOR Level"].default_value = .25
+        if cover and kind in ("hair", "beard") and not .75 < _grain(cover.image) < 1.35:       # The shine breaks up along the strands.
+            gray, strands = nodes.new("ShaderNodeRGBToBW"), nodes.new("ShaderNodeBump")
+            strands.inputs["Strength"].default_value, strands.inputs["Distance"].default_value = .5, .001
+            link(cover.outputs["Color"], gray.inputs[0])
+            link(gray.outputs[0], strands.inputs["Height"])
+            if bumps:
+                link(normal.outputs[0], strands.inputs["Normal"])
+            link(strands.outputs[0], shader.inputs["Normal"])
     if kind == "skin":                                  # Light enters real skin and leaves nearby. Pores break up the shine.
         shader.inputs["Subsurface Weight"].default_value = .15
         shader.inputs["Subsurface Radius"].default_value = (1, .35, .2)
@@ -271,9 +291,10 @@ class Person(rigs.Rig):
         skin = next(p for p in details["parts"] if p["kind"] == "skin")
         self.body = self._mesh("Body", world[used], uv, [[(number[a], b) for a, b in f] for f in shown],
                                _material("skin", next((home/"parts"/skin["id"]).glob("*.mhmat"), None)))
-        self.wears, self.hair = {}, None
+        self.wears, self.hair, self.strands = {}, None, None
         tones = [_linear(p["color"]) if "color" in p else _tone(image) for p, fit in fits if p["kind"] in ("hair", "beard")
                  for image in [bpy.data.images.load(str(fit.picture()), check_existing=True)]]
+        hair = next((_linear(p["color"]) for p, _ in fits if p["kind"] == "hair" and "color" in p), None)
         self.weigh(self.body, self.shares[used])
         moving, skirts = [(self.body, lambda moves: moves[used])], []
         for (part, fit), at, (own_uv, own_faces) in zip(fits, placed, meshes):
@@ -281,6 +302,8 @@ class Person(rigs.Rig):
             color = _linear(part["color"]) if "color" in part else None
             if part["kind"] == "brows":                 # Like the hair, a little darker.
                 color = (color if color is not None else tones[0] if tones else np.array([.03, .018, .01]))*.6
+            elif part["kind"] == "beard" and color is None and hair is not None:
+                color = hair*.85
             ob = self._mesh(part["id"].replace("_", " ").capitalize(), at, own_uv, own_faces, _material(part["kind"], sheet, color))
             if part["kind"] == "eyes":
                 w = np.zeros((len(at), len(order)))
@@ -302,6 +325,7 @@ class Person(rigs.Rig):
                 self.wears[part["id"]] = ob
             elif part["kind"] == "hair":
                 self.hair = ob
+                self._loose(ob, w, tones[0] if tones else np.array([.03, .018, .01]), size, _grain(bpy.data.images.load(str(fit.picture()), check_existing=True)))
         if skirts:
             self._push(skirts, world, [faces[k] for k in groups["body"]], order, size)
         self._face(home, moving, body.shape)
@@ -311,6 +335,83 @@ class Person(rigs.Rig):
             first = next((i for i, m in enumerate(ob.modifiers) if m.type == "SHRINKWRAP"), None)
             if first is not None:                       # Finer cloth wraps around a thigh better.
                 ob.modifiers.move(len(ob.modifiers)-1, first)
+
+    def _loose(self, hair, weights, color, size, grain, seed=4):
+        """Single strands that lie over the hair and stray from it, so that it catches light and its outline is not a hard edge."""
+        mesh, chance = hair.data, np.random.default_rng(seed)
+        mesh.calc_loop_triangles()
+        points = np.array([v.co for v in mesh.vertices])
+        corners, loops = (np.array([getattr(t, k)[:] for t in mesh.loop_triangles]) for k in ("vertices", "loops"))
+        uv = np.empty(2*len(mesh.loops), np.float32)
+        mesh.uv_layers.active.uv.foreach_get("vector", uv)
+        uv = uv.reshape(-1, 2)[loops]
+        p = points[corners]
+        a, b, s, t = p[:, 1]-p[:, 0], p[:, 2]-p[:, 0], uv[:, 1]-uv[:, 0], uv[:, 2]-uv[:, 0]
+        turn = s[:, 0]*t[:, 1]-s[:, 1]*t[:, 0]
+        curly, axis = .75 < grain < 1.35, 0 if grain >= .75 else 1
+        along = b*s[:, axis:axis+1]-a*t[:, axis:axis+1]
+        along *= np.where(along[:, 2] > 0, -1, 1)[:, None]
+        along /= np.maximum(np.linalg.norm(along, axis=1, keepdims=True), 1e-12)
+        area = np.linalg.norm(np.cross(a, b), axis=1)/2*(np.abs(turn) > 1e-9)
+        tree, middle = BVHTree.FromPolygons(points.tolist(), corners.tolist()), np.array([0, points[:, 1].mean(), np.quantile(points[:, 2], .7)])
+        steps, rings, ties, shades = 10, [], [], []
+        for k in chance.choice(len(area), int(min(4200, 60000*area.sum()/size**2)), p=area/area.sum()):
+            u, v = sorted(chance.random(2))
+            spot = p[k].T @ (u, v-u, 1-v)
+            out = (spot-middle)/np.linalg.norm(spot-middle)
+            if tree.ray_cast(V(spot+out*.004*size), V(out))[0] is not None and chance.random() < .9:
+                continue                                # Only the outer layer shows.
+            step = size*(chance.uniform(.006, .014) if curly else chance.uniform(.018, .065))/steps
+            stray, side = size*(.0025*chance.random() if curly else min(.0010*chance.standard_gamma(1.3), .009)), chance.normal()*.5
+            way, line, near = along[k], [], k
+            for i in range(steps):
+                hit = tree.find_nearest(V(spot))
+                if hit[3] < 1.5*step+.002*size:         # It follows the hair, and hangs on past the end of it.
+                    near, spot = hit[2], np.array(hit[0])
+                    own = along[near] if along[near] @ way > 0 else -along[near]
+                    way = .5*way+.5*own
+                else:
+                    way = .8*way+np.array([0, 0, -.2])
+                if curly:
+                    way = way+np.cross(out, way)*1.1*(1 if side > 0 else -1)+out*.5
+                way /= np.linalg.norm(way)
+                out = (spot-middle)/np.linalg.norm(spot-middle)
+                w = i/(steps-1)
+                line.append(spot+out*(.0007*size+stray*w**1.4)+np.cross(way, out)*side*stray*np.sin(2.6*w))
+                ties.append(corners[near])
+                spot = spot+way*step
+            line = np.array(line)
+            ahead = np.gradient(line, axis=0)
+            ahead /= np.maximum(np.linalg.norm(ahead, axis=1, keepdims=True), 1e-9)
+            x = np.cross(ahead, out)
+            x /= np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-9)
+            y, thick = np.cross(ahead, x), (size*.00006*(1-.75*np.linspace(0, 1, steps)**2))[:, None]
+            rings.append(np.stack([line+thick*(np.cos(q)*x+np.sin(q)*y) for q in (0, 2.094, 4.189)], 1))
+            shades.append(chance.uniform(.7, 1.7))
+        if not rings:
+            return
+        n = len(rings)
+        i, j = np.meshgrid(np.arange(steps-1), np.arange(3), indexing="ij")
+        one = np.stack([i*3+j, i*3+(j+1) % 3, i*3+3+(j+1) % 3, i*3+3+j], -1).reshape(-1, 4)
+        faces = (np.arange(n)[:, None, None]*3*steps+one).reshape(-1, 4)
+        data = bpy.data.meshes.new("Loose hair")
+        data.from_pydata(np.array(rings).reshape(-1, 3).tolist(), [], faces.tolist())
+        data.polygons.foreach_set("use_smooth", np.ones(len(faces), bool))
+        tint = np.ones((n*3*steps, 4), np.float32)
+        tint[:, :3] = np.repeat(np.clip(np.array(shades)[:, None]*np.maximum(color, .004), 0, 1), 3*steps, 0)
+        data.color_attributes.new("Shade", "FLOAT_COLOR", "POINT").data.foreach_set("color", tint.ravel())
+        mat = bpy.data.materials.new("Loose hair")
+        if not mat.node_tree:
+            mat.use_nodes = True
+        shader, shade = next(m for m in mat.node_tree.nodes if m.type == "BSDF_PRINCIPLED"), mat.node_tree.nodes.new("ShaderNodeAttribute")
+        shade.attribute_name = "Shade"
+        mat.node_tree.links.new(shade.outputs["Color"], shader.inputs["Base Color"])
+        shader.inputs["Roughness"].default_value = .38
+        data.materials.append(mat)
+        ob = bpy.data.objects.new("Loose hair", data)
+        self.scene.collection.objects.link(ob)
+        ob["soft"], self.strands = True, ob
+        self.weigh(ob, np.repeat(weights[np.array(ties)].mean(1), 3, 0))
 
     def _push(self, skirts, world, faces, order, size):
         """Let the legs push a skirt out of their way. They are hidden copies, because skin under clothes is left out."""

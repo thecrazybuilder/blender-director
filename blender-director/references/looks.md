@@ -55,9 +55,9 @@ python3 "$D/polyhaven.py" add work/film painted_wooden_chair_02
 - `polyhaven.sky(id)` lights the set with a photographed place. It also shows behind the set, so use 4k when the camera sees it. `sky_turn` rotates it and `sky_strength` dims it. For a dark room use about .1 and light it with your own lamps, or build walls that block the sky.
 - `looks.mist(scene, density, target, size)` fills a box with uneven haze. Start at .02. Beams need a strong spotlight and more haze, and too much haze flattens the picture.
 - `looks.lens(scene, distortion, fringe, glow, vignette, noise)` adjusts the camera flaws. Keep them subtle.
-- `looks.handheld(camera, first, last, amount, seed, offset)` adds an operator's small movements after all camera keys are set. Leave it out for a tripod or a smooth crane.
+- `looks.handheld(camera, first, last, amount, seed, offset)` adds an operator's small movements after all camera keys are set. Leave it out for a tripod or a smooth crane. `hits=[(frame, strength)]` jolts the camera on an impact.
 
-Use 1k for most objects and 2k for surfaces close to the camera. Assets are CC0, free for any use. They are saved with their details in the film and packed into `project.zip`. Real-world size makes mistakes obvious, so check each object against a 1.7 m person. For people use [realistic people](people.md) or a detailed character file from the user. The built-in actor is stylized and looks out of place in a realistic set.
+For rock, cliffs, caves, land, trees and distance use [natural places](places.md). Use 1k for most objects and 2k for surfaces close to the camera. Assets are CC0, free for any use. They are saved with their details in the film and packed into `project.zip`. Real-world size makes mistakes obvious, so check each object against a 1.7 m person. For people use [realistic people](people.md) or a detailed character file from the user. The built-in actor is stylized and looks out of place in a realistic set.
 
 ## Compose around the action
 
@@ -80,6 +80,16 @@ lights = looks.apply(scene, 'clay', target=van.matrix_world.translation,
 For a moving subject call `scene.frame_set(f)` at the start, extremes and end. Extend one list with `looks.framing_points(*subjects)` at each sample. Restore the original frame before composing. For a face or fine mechanism, use landmarks on the feature itself. Compare the candidate views using [camera checks](composition.md) and inspect the footage for clutter, occlusion and unintended crops.
 
 `light_angle` rotates the preset lights around the target in degrees about world Z. `light_stops` changes individual powers relative to the preset. A stop of +1 doubles power and −1 halves it. Set key, fill and rim independently, with edge also available for neon. Check whether the dominant light draws attention to the right detail across the entire shot. Adjust the light, background brightness or camera as needed.
+
+## Light the subject
+
+The most common flaw of a dark scene is that the person drowns in it, or that everything is equally bright. Keep the set darker than the subject and draw a bright edge around it:
+
+```python
+looks.subject_light(scene, mira.rig, target=(0, 0, 1.3), side=-50, key=.5, rim=1)
+```
+
+These lights fall only on the subject and what belongs to it, so the set stays quiet. `side` is where the key comes from, negative for the left of the picture. The rim comes from behind on the other side. Match both colors to the lights in the story, for example an orange `color` beside a fire. Add shallow focus on the face with `compose(..., focus=, fstop=)` for a close shot.
 
 ## Framing
 

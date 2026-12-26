@@ -105,6 +105,7 @@ def _light(scene, name, target, scale, spec):
     light = bpy.data.objects.new(name, data)
     scene.collection.objects.link(light)
     light[_TAG+'light'] = True
+    light.visible_camera = False
     light.location = target + Vector(pos)*scale
     light.rotation_euler = (-Vector(pos)).to_track_quat('-Z','Y').to_euler()
     return light
@@ -449,9 +450,10 @@ def mist(scene, density=.02, target=(0,0,1), size=(14,14,5), color=(.80,.86,.92)
     scene.eevee.use_volumetric_shadows = True
     return box
 
-def handheld(camera, first, last, amount=1., *, seed=0, offset=0, fps=None):
+def handheld(camera, first, last, amount=1., *, seed=0, offset=0, fps=None, hits=()):
     """Layer small camera-operator movement over finished camera keys. Pass offset=shot['offset'] to carry it
-    across a cut. An amount of 1 suits a calm operator and 3 suits running."""
+    across a cut. An amount of 1 suits a calm operator and 3 suits running. Hits holds (frame, strength) pairs that jolt the camera,
+    such as a landing or falling rock. A strength of 1 is a heavy thump close by."""
     if last < first or not isfinite(amount) or amount < 0:
         raise ValueError('Expected first <= last and an amount of 0 or more')
     scene = next((s for s in camera.users_scene if s.camera==camera), camera.users_scene[0])
@@ -465,22 +467,27 @@ def handheld(camera, first, last, amount=1., *, seed=0, offset=0, fps=None):
         for f in range(first,last+1):
             scene.frame_set(f)
             t = (f-first+offset)/fps
+            jolt = [0]*3
+            for k,(at,strength) in enumerate(hits):
+                since = (f-at)/fps
+                if 0 <= since < 1.2:  # Strongest on the frame of the hit, then it rings out.
+                    jolt = [j+strength*size*2.718**(-6*since)*cos(6.28318*rate*since+.9*k) for j,size,rate in zip(jolt,(1.5,1.1,.7),(8.5,6.7,7.6))]
             aim = camera.rotation_euler.to_matrix() if camera.rotation_mode!='QUATERNION' else camera.rotation_quaternion.to_matrix()
-            shake = Matrix.Rotation(radians(.45)*amount*drift(0,t),3,'X') @ Matrix.Rotation(radians(.5)*amount*drift(1,t),3,'Y') \
-                @ Matrix.Rotation(radians(.35)*amount*drift(2,t),3,'Z')
+            shake = Matrix.Rotation(radians(.45*amount*drift(0,t)+jolt[0]),3,'X') @ Matrix.Rotation(radians(.5*amount*drift(1,t)+jolt[1]),3,'Y') \
+                @ Matrix.Rotation(radians(.35*amount*drift(2,t)+jolt[2]),3,'Z')
             turn = aim @ shake @ aim.transposed()  # Blender applies the delta outside the keyed rotation.
             if camera.rotation_mode=='QUATERNION':
                 camera.delta_rotation_quaternion = turn.to_quaternion()
             else:
                 camera.delta_rotation_euler = turn.to_euler(camera.rotation_mode)
-            camera.delta_location = [.012*amount*drift(3+i,t) for i in range(3)]
+            camera.delta_location = [.012*amount*drift(3+i,t)+.02*jolt[i-1] for i in range(3)]
             for path in ('delta_location','delta_rotation_quaternion' if camera.rotation_mode=='QUATERNION' else 'delta_rotation_euler'):
                 camera.keyframe_insert(path,frame=f)
     finally:
         scene.frame_set(frame,subframe=subframe)
     return camera
 
-def apply(scene, style, target=(0,0,1), scale=1.0, *, light_stops=None, light_angle=0., sky=None, sky_turn=0., sky_strength=1.):
+def apply(scene, style, target=(0,0,1), scale=1.0, *, light_stops=None, light_angle=0., sky=None, sky_turn=0., sky_strength=1., lights=True):
     """Install a look on a new or working scene. Reapply to switch. Returns area lights.
     The realistic look accepts sky, a panorama such as polyhaven.sky('id'), which then does most of the lighting."""
     if sky and style != 'realistic':
@@ -545,12 +552,42 @@ def apply(scene, style, target=(0,0,1), scale=1.0, *, light_stops=None, light_an
                 slot.material = variants[src]
                 if style == 'clay':
                     ob[_TAG+'size'] = _size(ob)
-    lights = []
-    for role, (pos, watts, color, size) in zip(roles,_RIGS[style][2]):
+    made = []
+    for role, (pos, watts, color, size) in zip(roles,_RIGS[style][2] if lights else ()):
         if sky:  # The photographed sky lights the set. These only shape the subject.
             watts *= {'key': .3, 'fill': 0, 'rim': .3}[role]
         spec = (orbit @ Vector(pos), watts * 2**stops.get(role, 0), color, size)
-        lights.append(_light(scene, style.title()+' • '+role.title(), target, scale, spec))
+        made.append(_light(scene, style.title()+' • '+role.title(), target, scale, spec))
+    return made
+
+
+def subject_light(scene, subjects, target, camera=None, *, side=-50., key=1., fill=.12, rim=1., color=(1,.86,.70), rim_color=(.62,.80,1),
+                  scale=1.):
+    """Light that falls only on the subject, so the set can stay dark and quiet and the subject still stands out.
+
+    The key comes from one side of the camera in degrees, negative for the left of the picture. The rim comes from behind on the other
+    side and draws a bright edge along hair, shoulders and arms. Key, fill and rim are strengths, 1 is normal. Match the colors to the
+    lights in the story, for example an orange key beside a fire. Call it after apply() or land.air(). Returns the three lights."""
+    camera = camera or scene.camera
+    if not camera:
+        raise ValueError('Add a camera first. The light is placed around its view')
+    subjects = [subjects] if isinstance(subjects, bpy.types.Object) else list(subjects)
+    lit = bpy.data.collections.new('Lit subject')
+    for ob in {o for s in subjects for o in (s, *s.children_recursive)}:
+        lit.objects.link(ob)
+    bpy.context.view_layer.update()
+    target = Vector(target)
+    back = camera.matrix_world.translation-target
+    back.z = 0
+    back.normalize()
+    way = 1 if side > 0 else -1
+    lights = []
+    for role, angle, up, far, watts, tone, size in (('Key',side,.75,2.6,150*key,color,.7), ('Fill',-side*.8,.15,3.,150*fill,rim_color,2.5),
+                                                    ('Rim',-way*142,.8,2.4,260*rim,rim_color,.6)):
+        place = Matrix.Rotation(radians(angle),3,'Z') @ back*far+Vector((0,0,up*far))
+        light = _light(scene, 'Subject • '+role, target, scale, (place, watts, tone, size))
+        light.light_linking.receiver_collection = light.light_linking.blocker_collection = lit
+        lights.append(light)
     return lights
 
 

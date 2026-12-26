@@ -313,6 +313,7 @@ def surface(asset):
 def cover(ob, asset, turn=0., size=None):
     """Cover a mesh with a scanned surface at real size. Size overrides the width of one repeat in metres."""
     import bpy
+    import numpy as np
     from math import cos, radians, sin
     if ob.type != "MESH":
         raise ValueError(f"{ob.name} is not a mesh. Convert it first.")
@@ -323,14 +324,17 @@ def cover(ob, asset, turn=0., size=None):
     mesh = ob.data
     layer = mesh.uv_layers.get("Poly Haven") or mesh.uv_layers.new(name="Poly Haven")
     c, s = cos(radians(turn)), sin(radians(turn))
-    for face in mesh.polygons:
-        # Project from the side each face points to. Walls keep the texture upright.
-        lean = [abs(n) / k for n, k in zip(face.normal, stretch)]
-        across, up = ((1, 2), (0, 2), (0, 1))[lean.index(max(lean))]
-        for corner in face.loop_indices:
-            point = mesh.vertices[mesh.loops[corner].vertex_index].co
-            u, v = point[across] * stretch[across], point[up] * stretch[up]
-            layer.uv[corner].vector = ((u*c - v*s) / width, (u*s + v*c) / height)
+    points, normals = np.empty(3*len(mesh.vertices), np.float32), np.empty(3*len(mesh.polygons), np.float32)
+    corners, sizes = np.empty(len(mesh.loops), np.int32), np.empty(len(mesh.polygons), np.int32)
+    mesh.vertices.foreach_get("co", points)
+    mesh.polygons.foreach_get("normal", normals)
+    mesh.polygons.foreach_get("loop_total", sizes)
+    mesh.loops.foreach_get("vertex_index", corners)
+    # Project from the side each face points to. Walls keep the texture upright.
+    side = np.repeat(np.argmax(np.abs(normals.reshape(-1, 3))/stretch, 1), sizes)
+    points = (points.reshape(-1, 3)*stretch)[corners]
+    u, v = (np.take_along_axis(points, np.array(axes)[side][:, None], 1)[:, 0] for axes in ((1, 0, 0), (2, 2, 1)))
+    layer.uv.foreach_set("vector", np.stack([(u*c-v*s)/width, (u*s+v*c)/height], 1).astype(np.float32).ravel())
     mesh.materials.clear()
     mesh.materials.append(surface(asset))
     return ob

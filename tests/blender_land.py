@@ -1,0 +1,145 @@
+"""Run in Blender: blender -b --factory-startup --python-exit-code 1 -P tests/blender_land.py. Natural sets, falling stones, air and drift."""
+from pathlib import Path
+import sys
+
+import bpy
+import numpy as np
+from mathutils import Vector as V
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"blender-director"/"scripts"))
+import land  # noqa: E402
+import looks  # noqa: E402
+
+
+def fresh(frames=1):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.context.scene.frame_end = frames
+    return bpy.context.scene
+
+
+def points(ob):
+    out = np.empty(3*len(ob.data.vertices), np.float32)
+    ob.data.vertices.foreach_get("co", out)
+    out = out.reshape(-1, 3)
+    assert np.isfinite(out).all(), ob.name
+    m = np.array(ob.matrix_world)
+    return out @ m[:3, :3].T+m[:3, 3]
+
+
+def blocks_join():
+    """Neighbouring blocks meet in a slope. A jump would tear the surface into streaks."""
+    line = np.stack([np.linspace(0, 9, 9000), np.full(9000, .3), np.full(9000, .7)], 1)
+    for detail in (0, .08):
+        out, crack, shade = land.broken(line, 3, detail)
+        assert np.abs(np.diff(out)).max() < .05, np.abs(np.diff(out)).max()
+        assert out.std() > .15 and crack.min() >= 0 and crack.max() <= 1 and 0 <= shade.min() <= shade.max() <= 1
+
+
+def places():
+    scene = fresh()
+    floor = land.ground(scene, (16, 12), hills=.5, stones=.4, flat=[(2, 1, 1)], detail=.06)
+    p = points(floor)
+    assert np.allclose(np.ptp(p, 0)[:2], (16, 12), atol=.01) and .1 < np.ptp(p[:, 2]) < 1.5
+    level = p[np.hypot(p[:, 0]-2, p[:, 1]-1) < .9]
+    assert np.ptp(level[:, 2]) < .001, "People need level ground where they stand"
+    slope = land.ground(scene, (8, 8), shape=lambda x, y: .5*x, hills=0, stones=0, detail=.1)
+    assert abs(land.height(slope, 2, 0)-1) < .02 and land.height(slope, 50, 0) is None and land.height(3, 0, 0) == 3
+
+    stone = land.rock(scene, (1, 2, .5), (1.4, 1., .8), sunk=0, turn=0)
+    bpy.context.view_layer.update()
+    p = points(stone)
+    assert np.allclose(np.ptp(p, 0), (1.4, 1., .8), rtol=.06) and abs(p[:, 2].min()-.5) < .05, (np.ptp(p, 0), p.min(0))
+    some = land.rocks(scene, 40, (-6, -5, 6, 5), (.1, .5), floor, avoid=[(0, 0, 2)])
+    assert len(some) == 40 and all(ob.location.xy.length > 2 for ob in some)
+    assert all(-.1 < ob.location.z-land.height(floor, *ob.location.xy) < .5 for ob in some)
+    assert len({ob.data for ob in some}) <= 7, "Copies share their shapes"
+
+    wall = land.cliff(scene, [(-4, 0), (0, .5), (4, 0)], drop=5, depth=3, detail=.06)
+    p = points(wall)
+    assert p[:, 2].max() < .6 and p[:, 2].min() < -4.5 and abs(land.height(wall, 0, 2)) < .35, "The top is level and the face falls away"
+    front = [f.normal for f in wall.data.polygons if -4 < wall.data.vertices[f.vertices[0]].co.z < -1]
+    assert np.mean([n.y < 0 for n in front]) > .8, "The face looks at the viewer"
+
+    hall = land.cave(scene, [(0, -8, 2), (0, 0, 2), (1, 8, 2)], 2.5, floor=.8, detail=.09)
+    inside = land.height(hall, 0, 0, 2)
+    assert -.9 < inside < 1.2, inside
+    middle = V((0, 0, 2))
+    assert np.mean([f.normal.dot(middle-f.center) > 0 for f in hall.data.polygons if abs(f.center.y) < 1]) > .8, "Walls face the people inside"
+
+    far = land.mountains(scene, (0, 200, -10), 200, 50, 80, detail=1)
+    p = points(far)
+    assert 25 < p[:, 2].max()+10 < 80 and p[:, 1].min() > 155
+
+    oak = land.tree(scene, (1, 1, land.height(floor, 1, 1)), 6, .25, ground=floor, leaves=300, branches=6)
+    bpy.context.view_layer.update()
+    p = points(oak)
+    assert 5 < np.ptp(p[:, 2]) < 11
+    roots = p[(np.hypot(p[:, 0]-1, p[:, 1]-1) > 1.1) & (p[:, 2] < 1)]
+    assert len(roots) > 100 and max(abs(z-land.height(floor, x, y)) for x, y, z in roots[::9]) < .2, "Roots follow the ground"
+    assert len(oak.children) == 1 and len(oak.children[0].data.polygons) == 300
+    assert all(ob.data.color_attributes.get("Shade") for ob in scene.objects if ob.type == "MESH")
+
+    again = land.rock(fresh(), seed=5), land.rock(bpy.context.scene, seed=5)
+    assert np.allclose(*(points(ob) for ob in again)) and again[0].active_material == again[1].active_material
+    try:
+        land.ground(bpy.context.scene, (400, 400), detail=.1)
+    except ValueError as error:
+        assert "detail" in str(error)
+    else:
+        raise AssertionError("A set that would fill the memory should be refused")
+
+
+def falling():
+    scene = fresh(96)
+    floor = land.ground(scene, (20, 20), hills=.3, stones=.2, detail=.08)
+    stones = [land.rock(scene, (x, 0, 3+x*.4), (.9-.15*x, .6, .5), seed=x+1, level=4) for x in range(4)]
+    start = [ob.location.copy() for ob in stones]
+    hits = land.fall(scene, stones, 5, floor, push=lambda ob: (0, -1, 0))
+    assert all(h and 10 < h < 70 for h in hits), hits
+    for ob, at in zip(stones, start):
+        lows, places_ = [], []
+        for f in range(1, 97, 5):
+            scene.frame_set(f)
+            p = points(ob)
+            low = p[p[:, 2].argmin()]
+            lows.append(low[2]-land.height(floor, ob.location.x, ob.location.y, ob.location.z+1))
+            places_.append((ob.location.copy(), ob.rotation_quaternion.copy()))
+        assert (places_[0][0]-at).length < .01 and lows[0] > 2, "It waits where it was"
+        assert min(lows) > -.12 and abs(lows[-1]) < .06, lows
+        (a, r), (b, s) = places_[-2:]
+        assert (a-b).length < .001 and r.rotation_difference(s).angle < .01, "It lies still at the end"
+        spots = points(ob)
+        under = spots[spots[:, 2] < spots[:, 2].min()+.06*np.ptp(spots[:, 2])+.02]
+        assert np.ptp(under[:, :2], 0).min() > .1, "It lies on a side and does not balance on a tip"
+
+
+def air_and_light():
+    scene = fresh(24)
+    land.rock(scene)
+    camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    scene.collection.objects.link(camera)
+    camera.location, camera.rotation_euler, scene.camera = (0, -6, 1), (np.pi/2, 0, 0), camera
+    specks = land.drift(scene, 20, (-2, -2, 0), (2, 2, 3), glow=2)
+    for f in (1, 12, 24):
+        scene.frame_set(f)
+        assert all(-2.01 < ob.location.x < 2.01 and -.01 < ob.location.z < 3.01 for ob in specks)
+    land.air(scene, sun=(120, 20), valley=(-2, -20))
+    count = [len(m.node_tree.nodes) for m in bpy.data.materials]
+    land.air(scene, sun=(120, 20))
+    assert [len(m.node_tree.nodes) for m in bpy.data.materials] == count, "Calling it twice must not add the haze twice"
+    lights = looks.subject_light(scene, scene.objects["Rock"], (0, 0, .5), side=-50)
+    key, _, rim = (looks.Vector(x.location) for x in lights)
+    assert key.x < 0 and key.y < 0 and rim.x > 0 and rim.y > 0, "Key from the front left, rim from behind on the right"
+    assert all(list(x.light_linking.receiver_collection.objects) == [scene.objects["Rock"]] for x in lights)
+    looks.handheld(camera, 1, 24, 0, hits=[(10, 1)])
+    turns = []
+    for f in range(1, 25):
+        scene.frame_set(f)
+        turns.append(np.degrees(np.linalg.norm(camera.delta_rotation_euler)))
+    assert max(turns[:9]) < 1e-4 and np.argmax(turns) == 9 and turns[-1] < .15*turns[9], turns
+
+
+for check in (blocks_join, places, falling, air_and_light):
+    check()
+    print("ok", check.__name__)
+print("Passed natural sets")

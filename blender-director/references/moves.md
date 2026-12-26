@@ -54,6 +54,7 @@ mira.pose(f, **mira.alive(t, **mira.lie(0, **move)))                # A fall, so
 ```
 
 - `sit(height, amount)` puts the underside of the hips at a height and leaves the feet where they are. Move `amount` from 0 to 1 during the last half second of sitting down and back while getting up.
+- `sit(height, hang=1, at=(x, y, height))` lets the legs hang over a ledge, a high wall or a branch. The knees come over the edge about 45 cm in front of the hips. Give `swing` a slowly changing number of degrees for idle feet, and pass `ground=height` so that the hands rest beside the hips.
 - `seat(**mira.act(ID, t))` returns the point where the seat has to be. Place the chair, rock or ledge there, about level with the recorded height, and the legs keep their natural bend.
 - `lie(height)` brings hips, back, head, arms and legs to rest on the ground. Leave it on for a whole fall and for getting up again. It does nothing while the person stands.
 - Hands stop at the body, the clothes and the face by themselves. For hands on a table, pass its height to `pose` as `ground`.
