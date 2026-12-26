@@ -46,7 +46,7 @@ class GradeTest(unittest.TestCase):
         self.assertLessEqual(max(abs(a-b) for a, b in curves["blue"][1:-1]), .001)
 
     def test_words_do_what_they_say(self):
-        movie(self.root/"a.mp4", "gradients=c0=0x302820:c1=0xb0a090:x0=0:x1=128:speed=0.00001")
+        movie(self.root/"a.mp4", "gradients=c0=0x302820:c1=0xb0a090:x0=0:y0=0:x1=128:y1=0:nb_colors=2:seed=1:speed=0.00001")
         before, colorful = middle(self.root/"a.mp4")
 
         def graded(**settings):
@@ -61,8 +61,8 @@ class GradeTest(unittest.TestCase):
 
     def test_matches_a_clip_and_joins_without_rendering(self):
         """Two shots of the wrong color end up close to the clip, in one movie, and keep their finished renders."""
-        movie(self.root/"one.mp4", "gradients=c0=0x101820:c1=0x405060:x0=0:x1=128:speed=0.00001")
-        movie(self.root/"two.mp4", "gradients=c0=0x604020:c1=0xe0b080:x0=0:x1=128:speed=0.00001")
+        movie(self.root/"one.mp4", "gradients=c0=0x101820:c1=0x405060:x0=0:y0=0:x1=128:y1=0:nb_colors=2:seed=1:speed=0.00001")
+        movie(self.root/"two.mp4", "gradients=c0=0x4c4030:c1=0xd8b8a0:x0=0:y0=0:x1=128:y1=0:nb_colors=2:seed=1:speed=0.00001")
         (self.root/"list.txt").write_text("file 'one.mp4'\nfile 'two.mp4'\n")
         subprocess.run(media.command("-f", "concat", "-i", self.root/"list.txt", "-c", "copy", self.root/"clip.mp4"), check=True)
         film = director.newfilm(2, 1, 12, "128x72", "custom", "Two")
@@ -74,7 +74,7 @@ class GradeTest(unittest.TestCase):
             for s, picture in zip(director.timeline(film), ("0x181818:c1=0x707070", "0x404040:c1=0xc0c0c0")):
                 d = director.cache(self.root, film, s, False, 640)
                 d.mkdir(parents=True)
-                movie(d/"movie.mp4", f"gradients=c0={picture}:x0=0:x1=128:speed=0.00001")
+                movie(d/"movie.mp4", f"gradients=c0={picture}:x0=0:y0=0:x1=128:y1=0:nb_colors=2:seed=1:speed=0.00001")
                 director.save(d/"verified.json", {"movie.mp4": director.digest(d/"movie.mp4"), "renderer": "x"})
             places = [director.cache(self.root, film, s, False, 640) for s in director.timeline(film)]
             answer = grade.match(self.root, self.root/"clip.mp4", strength=1)
