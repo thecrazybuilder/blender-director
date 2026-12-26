@@ -257,7 +257,7 @@ class Faced(rigs.Rig):
         for limb, spec in self.limbs.items() if not pose.get("move") else ():
             if "palm" in spec:
                 s, shoulder = 1 if self.joints[spec["bones"][0]][1].x >= 0 else -1, self.joints[spec["bones"][0]][0]
-                bend[shoulder] = (0, -s*stance[4])
+                bend[shoulder] = (0, -s*min(stance[4], 13))
                 if limb not in (pose.get("reach") or {}):
                     bend[spec["bones"][0]] = (.12*stance[9], s*(stance[4]-stance[5]))
                     bend[spec["bones"][1]] = (-stance[9], 0)
@@ -337,7 +337,20 @@ def _eye_paint(iris, white, pupil, wide):
     tone = mix(step(hole, 1.08, .92), tone, (.002, .002, .003, 1))
     rim = mix(step(far, .72, 1.), _color(white), _color(np.array(white)*(.62, .50, .48)))
     front = math("MULTIPLY", step(far, 1.04*wide, .98*wide), math("LESS_THAN", y, 0.))
-    link(mix(front, rim, tone), tree.nodes["Principled BSDF"].inputs["Base Color"])
+    # A small window mirrored at the upper left of every eye, wherever the camera goes. Without that light an eye looks dead.
+    geometry, bounce, view, spot = new("ShaderNodeNewGeometry"), new("ShaderNodeVectorMath"), new("ShaderNodeVectorTransform"), new("ShaderNodeVectorMath")
+    bounce.operation, spot.operation = "REFLECT", "DOT_PRODUCT"
+    link(geometry.outputs["Incoming"], bounce.inputs[0])
+    link(geometry.outputs["Normal"], bounce.inputs[1])
+    view.vector_type, view.convert_from, view.convert_to = "VECTOR", "WORLD", "CAMERA"
+    link(bounce.outputs[0], view.inputs[0])
+    link(view.outputs[0], spot.inputs[0])
+    spot.inputs[1].default_value = V((.52, -.60, .60)).normalized()     # The mirrored ray points back into the eye, so this is the other way around.
+    glint = step(spot.outputs["Value"], .935, .955)
+    shader = tree.nodes["Principled BSDF"]
+    link(mix(glint, mix(front, rim, tone), (.95, .96, 1., 1)), shader.inputs["Base Color"])
+    shader.inputs["Emission Color"].default_value = .9, .95, 1., 1
+    link(math("MULTIPLY", glint, .35), shader.inputs["Emission Strength"])
     return mat
 
 
@@ -424,11 +437,11 @@ class Creature(Faced):
     mouth   {"at": its height, "wide": its length along the skin}. Options: curve: how far the corners rise at rest, below 0 they hang,
             inside, tongue, teeth: colors or None, fangs: True for pointed teeth, lips: a color, drop: how far it opens, 0 to 1.
             For a beak or a hinged jaw give {"jaw": object, "hinge": (y, z), "open": degrees} instead, and leave that object out of parts.
-    brows   {"color": ...}. Options: thick, long and up: sizes in eye radii"""
+    brows   {"color": ...}. Options: thick, long and up: sizes in eye radii, off: meters in front of the skin, for fur"""
     droop, acting, lively = .2, 1.8, 1.8                 # Made-up characters look half asleep with low lids, and act with the whole body.
 
     def __init__(self, name, scene, plan, parts=(), hard=None, eyes=None, mouth=None, brows=None):
-        self.sliders, self.lids, self.eyes, self.brows, self.lips, self.jaw = {}, {}, [], [], None, None
+        self.sliders, self.lids, self.eyes, self.brows, self.folds, self.lips, self.jaw = {}, {}, [], [], [], None, None
         super().__init__(name, scene, plan, parts, hard)
         if any((eyes, mouth, brows)):
             self.add_face(eyes, mouth, brows)
@@ -449,6 +462,7 @@ class Creature(Faced):
             self._hinged(mouth) if "jaw" in mouth else self._mouth(mouth)
         if eyes:
             self._eyes(eyes)
+            self._forehead()
         if brows:
             self._brows(brows)
         self.rig.data.pose_position = shown
@@ -911,8 +925,54 @@ class Creature(Faced):
 
     # Brows
 
+    def _forehead(self):
+        """The skin above each eye moves with a feeling, and takes its fur along. A stiff ridge there looks angry in every mood."""
+        for e in self.eyes:
+            middle, r, sign = e["middle"], e["size"], e["sign"]
+            high = e["tall"]*r
+            try:
+                ob, *_ = self._front(middle.x, middle.z+1.45*high)
+            except ValueError:
+                continue
+            mesh, m = ob.data, np.array(ob.matrix_world)
+            if not mesh.shape_keys:
+                ob.shape_key_add(name="Basis")
+            base = np.empty(3*len(mesh.vertices), np.float32)
+            mesh.shape_keys.key_blocks[0].data.foreach_get("co", base)
+            base = base.reshape(-1, 3)
+            at, turn = base @ m[:3, :3].T+m[:3, 3], np.linalg.inv(m)[:3, :3].T
+            across, above, ahead = sign*(at[:, 0]-middle.x)/r, (at[:, 2]-middle.z)/high, (middle.y-at[:, 1])/r
+            fade = lambda x: np.clip(x, 0, 1)**2*(3-2*np.clip(x, 0, 1))
+            share = fade((1.75-np.abs(across-.05))/1.1)*fade((above-.45)/.55)*fade((2.9-above)/1.5)*fade((ahead+1.3)/.9)
+            near = np.flatnonzero(share > 1e-3)
+            if len(near) < 40:                          # A box or a ball has no skin to fold.
+                continue
+            share, across = share[near], across[near]
+            normal = np.zeros((len(mesh.vertices), 3), np.float32)
+            mesh.vertices.foreach_get("normal", flat := np.empty(normal.size, np.float32))
+            normal = flat.reshape(-1, 3)[near] @ np.linalg.inv(m)[:3, :3]
+            normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-9)
+            inner, outer, keys = np.clip((1-across)/2, 0, 1)**1.3, np.clip((1+across)/2, 0, 1)**1.3, {}
+            for name, (up, thick) in {"up": (.40, 0), "down": (-.14-.34*inner+.10*outer, .10*inner), "inner-up": (.62*inner-.16*outer, .05*inner), "extern-up": (.45*outer, 0)}.items():
+                move = np.zeros((len(near), 3))
+                move[:, 2] = up*high*share
+                move -= .85*normal*(move*normal).sum(1)[:, None]     # Along the skull, not into it.
+                move += normal*(np.asarray(thick)*r*share)[:, None]
+                goal = at[near]+move
+                off = (goal-np.array(middle))/[1, 1, e["tall"]]
+                far = np.linalg.norm(off, axis=1)
+                push = np.where((far < 1.16*r) & (off[:, 1] < 0), np.minimum(np.linalg.norm((at[near]-np.array(middle))/[1, 1, e["tall"]], axis=1), 1.16*r)/np.maximum(far, 1e-9), 1.)
+                goal = np.array(middle)+off*np.maximum(push, 1)[:, None]*[1, 1, e["tall"]]
+                new = base.copy()
+                new[near] += ((goal-at[near]) @ turn).astype(np.float32)
+                key = ob.shape_key_add(name=f"brow {e['side']} {name}", from_mix=False)
+                key.data.foreach_set("co", new.ravel())
+                key.slider_max = 1.5
+                keys[name] = key
+            self.folds.append(dict(side=e["side"], keys=keys))
+
     def _brows(self, given):
-        o = _Slot("brows", given, color=..., thick=.20, long=1.15, up=1.55)
+        o = _Slot("brows", given, color=..., thick=.20, long=1.15, up=1.55, off=0.)
         mat = o["color"] if isinstance(o["color"], bpy.types.Material) else _paint("Brow", o["color"], .75, .2)
         for e in self.eyes:
             middle, r, sign = e["middle"], e["size"], e["sign"]
@@ -932,7 +992,7 @@ class Creature(Faced):
                     dx, dz = (px-middle.x)/r, (pz-middle.z)/high
                     if dx*dx+dz*dz < 1.3:               # In front of the lid.
                         y = min(y, middle.y-r*sqrt(max(0., 1.35-dx*dx-dz*dz)))
-                    spots.append(V((px, y-.35*o["thick"]*r, pz)))
+                    spots.append(V((px, y-.35*o["thick"]*r-o["off"], pz)))
                 for _ in range(3):
                     spots = [spots[0], *((a+2*b+c)/4 for a, b, c in zip(spots, spots[1:], spots[2:])), spots[-1]]
                 return spots
@@ -1005,7 +1065,7 @@ class Creature(Faced):
                 part.scale = (1-.07*shut,)*3
                 key(part, "scale")
             key(e["eye"], "rotation_euler")
-        for b in self.brows:
+        for b in self.brows+self.folds:
             for name, slider in b["keys"].items():
                 slider.value = min(1.5, amounts.get(f"eyebrows-{b['side']}-{name}", 0.)+(.35*amounts.get("mouth-corner-puller", 0.) if name == "up" else 0.))
                 key(slider, "value")

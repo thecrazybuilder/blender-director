@@ -2230,11 +2230,17 @@ class Rig(Keyed):
         own = (along > 1.2) & (along < 1.8)
         return float(np.median(_segment(points[own], b, c)))/(np.linalg.norm(b-a)+np.linalg.norm(c-b)) if own.sum() > 8 else .07
 
+    def _step(self, legs):
+        """How far a relaxed step goes. Short legs with big feet reach out, or they would patter on the spot."""
+        size, toes = min(self.leg_length(n) for n in legs), [self.limbs[n].get("toes") for n in legs]
+        foot = max(((self.joints[t][2]-self.joints[self.limbs[n]["bones"][2]][1]).xy.length for n, t in zip(legs, toes) if t), default=0)
+        return max(.50*size, min(size, 1.35*foot))
+
     def walk_time(self, start, end, stride=None):
-        """How many seconds a relaxed walk() between two points takes. Shorter legs step faster."""
-        size = min(self.leg_length(n) for n, spec in self.limbs.items() if spec["planted"])
-        steps = max(2, ceil((V(end)-V(start)).length/(stride or .46*size)-1e-6)+1)
-        return steps*.58*(size/.85)**.5
+        """How many seconds a relaxed walk() between two points takes. Shorter legs step a little faster."""
+        legs = [n for n, spec in self.limbs.items() if spec["planted"]]
+        steps = max(2, ceil((V(end)-V(start)).length/(stride or self._step(legs))-1e-6)+1)
+        return steps*.58*(min(self.leg_length(n) for n in legs)/.85)**.28
 
     def walk(self, start, end, u, gait="walk", stride=None, lift=None, bounce=1.):
         """Pose settings for walking from start to end, with u from 0 to 1. Feet stay planted between steps.
@@ -2416,7 +2422,7 @@ class Rig(Keyed):
     def _stroll(self, start, end, u, legs, stride, lift, bounce):
         """A person's walk. The heel lands first and the foot leaves the ground from its toes."""
         path, size = end-start, min(self.leg_length(n) for n in legs)
-        n = max(2, ceil(path.length/(stride or .46*size)-1e-6)+1)
+        n = max(2, ceil(path.length/(stride or self._step(legs))-1e-6)+1)
         step = path.length/(n-1)/size
         yaw = degrees(atan2(path.x, -path.y)) if path.xy.length > 1e-6 else 0.
         face = Matrix.Rotation(radians(yaw), 3, "Z")
@@ -2454,14 +2460,15 @@ class Rig(Keyed):
         side, swing = sin(pi*t)*ease(2*t)*ease(2*(n-t)), cos(pi*t)*fade
         # Short legs far apart carry the whole body over each foot. A slim adult has 0 of this waddle, a round monster 1.
         rock = fade*bounce*full*min(1., max(0., (max(abs(self.home(n).x) for n in legs)/size/.13-1)/2.2))
-        out["at"] = on_path(along)+face @ V((-(.040+.12*rock)*size*side, 0, (.016*weight**2-.008-.6*(1-(1-min(.9, step/2)**2)**.5))*size*fade*bounce))
+        more = max(0., min(1.2, self.lively-1))*fade*full       # Made-up characters bounce and swing more than people.
+        out["at"] = on_path(along)+face @ V((-(.040+.12*rock)*size*side, 0, (.016*weight**2-.008-.10*more*(1-weight)-.6*(1-(1-min(.9, step/2)**2)**.5))*size*fade*bounce))
         lean, twist, roll, tilt = (1.2+3*full)*fade, 6*swing, 2.6*side*fade*bounce, 2*side*fade*bounce
         turn = {self.root: (0, roll-10*rock*side, -5*rock*swing), "spine": (.44*lean, .56*tilt-.8*roll+2*rock*side, .4*twist), "chest": (.56*lean, .44*tilt-.2*roll, .6*twist),
                 "head": (-.67*lean, -tilt+4.5*rock*side, -.4*twist+2*rock*swing)}
         for name, spec in self.limbs.items():
             if not spec["planted"]:  # Arms swing against the leg on their side.
                 forward = (1 if self.home(name).x >= 0 else -1)*swing*full
-                turn[spec["bones"][0]] = (-15*forward+2*fade, 6*rock*sin(pi*t-.5), 0)   # Arms hang on while the body rocks.
-                turn[spec["bones"][1]] = (-4*fade-13*max(0., forward), 0, 0)
+                turn[spec["bones"][0]] = (-15*(1+more)*forward+2*fade, 6*rock*sin(pi*t-.5), 0)   # Arms hang on while the body rocks.
+                turn[spec["bones"][1]] = (-4*fade-13*(1+1.2*more)*max(0., forward), 0, 0)
         out["turn"] = {bone: angles for bone, angles in turn.items() if bone in self.joints}
         return out

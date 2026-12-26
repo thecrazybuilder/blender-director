@@ -608,30 +608,34 @@ def branch(scene, points, thick=.03, leaf=.07, shape="oval", dense=1., color=(.0
     return Branch(ob, leaves, line, radius)
 
 
-def ferns(scene, spots, size=.5, color=(.06, .16, .02), wind=BREEZE, seed=1, name="Ferns"):
+def ferns(scene, spots, size=.5, color=(.10, .20, .025), wind=BREEZE, seed=1, name="Ferns"):
     """Ferns at the given points, for a forest floor and the front of a picture. Size is about their height in meters."""
     chance = np.random.default_rng(seed)
     green, pieces = leaf_green(name, color, patches=.3, through=.45), []
     for _ in range(4):
-        parts, fronds = [], int(chance.integers(8, 13))
+        parts, fronds, n = [], int(chance.integers(12, 17)), 34
         for k in range(fronds):
-            a, long, lean = 2*pi*(k+.6*chance.random())/fronds, chance.uniform(.75, 1.15), chance.uniform(.35, .8)
-            u = np.linspace(0, 1, 26)
-            angle = lean+1.35*u**1.5                    # Up and out, then over.
-            r, z = np.cumsum(np.sin(angle))/26*long, np.cumsum(np.cos(angle))/26*long
+            a, long, lean = 2*pi*(k+.8*chance.random())/fronds*2, chance.uniform(.75, 1.25), chance.uniform(.10, .75)
+            u = np.linspace(0, 1, n)
+            angle = lean+chance.uniform(1.1, 1.7)*u**1.6                    # Up and out, then over.
+            r, z = np.cumsum(np.sin(angle))/n*long, np.cumsum(np.cos(angle))/n*long
             line = np.stack([r*cos(a), r*sin(a), z], 1)
             side, own = np.array([-sin(a), cos(a), 0]), chance.random()
             stalk = np.concatenate([line-side*.006*(1-.8*u)[:, None], line+side*.006*(1-.8*u)[:, None]])
-            parts.append((stalk, [(i, i+26, i+27, i+1) for i in range(25)], np.full(52, .3), np.full(52, own), 0))
-            for i in range(4, 26):
-                far = .27*long*np.sin(pi*(.12+.88*(u[i]))**.75)+.012
+            parts.append((stalk, [(i, i+n, i+n+1, i+1) for i in range(n-1)], np.full(2*n, .3), np.full(2*n, own), 0))
+            for i in range(5, n):
+                far = .20*long*np.sin(pi*(.10+.90*u[i])**.62)**.9+.010
                 along = line[i]-line[i-1]
                 along /= np.linalg.norm(along)
                 for s in (1, -1):
-                    way = side*s*.92+along*.42-np.array([0, 0, .16])
-                    base, half = line[i], along*.155*far+.0022
-                    leaflet = np.stack([base, base+way*far*.35+half, base+way*far*.75+.62*half, base+way*far, base+way*far*.75-.62*half, base+way*far*.35-half])
-                    parts.append((leaflet, [(0, 1, 5), (1, 2, 4, 5), (2, 3, 4)], np.array([.35, .5, .7, 1, .7, .5]), np.full(6, own), 0))
+                    way = side*s*.92+along*.45-np.array([0, 0, .10+.25*chance.random()])
+                    base, half, tall = line[i]+way*.004, along*.42*long/n, []
+                    for v, w in ((0, .5), (.12, 1.), (.22, .60), (.34, .98), (.45, .52), (.57, .82), (.67, .40), (.78, .58), (.87, .25)):  # Lobed at both edges.
+                        tall.append((base+way*far*v, half*w, v))
+                    m = len(tall)
+                    leaflet = np.array([p+h for p, h, _ in tall]+[base+way*far]+[p-h for p, h, _ in tall])
+                    shade = [.4+.5*v for _, _, v in tall]
+                    parts.append((leaflet, [(j, j+1, m+2+j, m+1+j) for j in range(m-1)]+[(m-1, m, 2*m)], np.array([*shade, 1., *shade]), np.full(2*m+1, own), 0))
         pieces.append(_piece(name, *_join(parts)[:4], [green]))
     spots = np.array([tuple(p) for p in ([spots] if isinstance(spots[0], (int, float)) else spots)], float)
     return scatter(scene, name, spots, _turns([(0, 0, 1)]*len(spots), chance, .3), size*chance.uniform(.7, 1.2, len(spots)), chance.integers(4, size=len(spots)), pieces, wind, wave=.8, swing=.18)

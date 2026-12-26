@@ -104,7 +104,7 @@ def character(scene, name, kind="rabbit", height=1., *, legs=None, coat=None, pa
             parts += anatomy.hand(plan, limb, main, fingers=o["fingers"], thick=1.25 if o["fingers"] < 4 else 1., wide=1.1)
         else:
             parts += anatomy.foot(plan, limb, main, toes=o["toes"], thick=1.1 if o["legs"] == 2 else 1.5, wide=1.1 if o["legs"] == 2 else 1.45)
-    slim = o["legs"] == 2 and max(.33*o["broad"], .15*o["head"])*height*build**.5
+    slim = o["legs"] == 2 and max(.42*o["broad"], .21*o["head"])*height*build**.5
     trunk = anatomy.trunk(plan, main, neck=.078*height if kind == "horse" else slim or None, wide=.92*build**.7*(1+.16*o["belly"]), deep=build**.7*(1+.12*o["belly"]), belly=o["belly"] if o["legs"] == 2 else .5*o["belly"])
     if light and kind != "horse":
         points = [v.co for ob in trunk for v in ob.data.vertices]
@@ -130,14 +130,14 @@ def character(scene, name, kind="rabbit", height=1., *, legs=None, coat=None, pa
             root = plan[plan.chains["tail"][0]][1]
             anatomy.paint(tail, light, lambda p, n: (p-tip).dot((tip-root).normalized()) > 0)
         parts += tail
+    if isinstance(fur, str) and fur not in ("short", "fluffy"):
+        raise ValueError('fur is "short", "fluffy", a length in meters or None')
+    size = {"short": .012, "fluffy": .034}[fur]*height if isinstance(fur, str) else fur
     skin = rigs.fuse(scene, name, parts, detail or height/85)
     who = faces.Creature(name, scene, plan, [skin, *skull.hard], hard=dict.fromkeys(skull.hard, "head"), mouth=skull.mouth,
-                         eyes={**skull.eyes, "iris": iris or usual[3], "iris_size": .66, "open": .76, **({"pupil": "slit"} if kind == "cat" else {})}, brows={"color": brows} if brows else None)
+                         eyes={**skull.eyes, "iris": iris or usual[3], "iris_size": .66, "open": .76, **({"pupil": "slit"} if kind == "cat" else {})}, brows={"color": brows, "thick": .25, "off": .35*(size or 0)} if brows else None)
     if fur:
         fluffy = fur == "fluffy"
-        if isinstance(fur, str) and fur not in ("short", "fluffy"):
-            raise ValueError('fur is "short", "fluffy", a length in meters or None')
-        size = {"short": .012, "fluffy": .034}[fur]*height if isinstance(fur, str) else fur
         bushy = o["tail"] and max(o["tail"][1]) > .05
         who.fur = hair.grow(who, size, mess=.4 if fluffy else .15, clumps=.35 if fluffy else .05, lie=.55 if fluffy else .72, plush=not fluffy, face=.45, feet=.5, ears=.45, tail=4.6 if bushy else 1.)
     return who
@@ -151,8 +151,8 @@ def _upright(h, o):
     at = lambda t, y=0.: (0, y*tall, hip+t*tall)
     plan.bone("pelvis", None, at(.04, .02), at(.24, .03)).bone("spine", "pelvis", at(.24, .03), at(.56, .01)).bone("chest", "spine", at(.56, .01), at(.90, .03))
     plan.bone("neck", "chest", at(.90, .03), (0, .01*tall, throat+.04*skull)).bone("head", "neck", (0, .01*tall, throat+.04*skull), (0, 0, h))
-    out, side, arm = o["broad"]*h, .58*o["broad"]*h, o["arms"]*h
-    top = hip+.79*tall
+    out, side, arm = .84*o["broad"]*h, .58*o["broad"]*h, o["arms"]*h    # Shaped like a pear: the shoulders are low and narrower than the belly.
+    top = hip+.69*tall
     for s, end in rigs.SIDES:
         x = s*side
         plan.leg("leg"+end, "pelvis", (x, 0, hip), (1.03*x, -.012*h, .54*hip), (1.03*x, .012*h, .042*h), (1.12*x, .012*h-.74*o["foot"]*h, .012*h))

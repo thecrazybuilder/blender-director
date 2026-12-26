@@ -158,7 +158,7 @@ def trunk(plan, mat=None, wide=1., deep=1., belly=0., neck=None):
             z = hips[1]+t*tall
             rows.append((V((0, spine(z)+back*dw, z)), across, depth))
         slope = high+max(.11*tall, .85*(throat.lerp(top, .5).z-high))
-        rows += [(V((0, spine(high)+.05*dw, slope)), .60*out, .56*dc), (throat.lerp(top, .75), 1.14*r, 1.12*r), (top, .98*r, r), (top+(top-throat)*.35, .90*r, .92*r)]
+        rows += [(V((0, spine(high)+.05*dw, slope)), max(.60*out, min(.90*out, 1.32*r)), max(.56*dc, min(.95*dc, 1.26*r))), (throat.lerp(top, .75), 1.14*r, 1.12*r), (top, .98*r, r), (top+(top-throat)*.35, .90*r, .92*r)]
         if belly > 0:                                   # Round, below the ribs, and hanging a little forward.
             size = waist*(1+.24*belly), .67*waist*deep*(1+.38*belly), tall*.50
             middle = V((0, spine(hips[1]+.40*tall)+.62*waist*deep-size[1], hips[1]+.40*tall))
