@@ -67,6 +67,7 @@ def _fit(picture, width, height, wanted):
 def trial(root, ids=None, at=None, each=3, width=480, final=False, beside=None, start=0., engine=None, out=None):
     """Build the chosen shots, render some of their frames and return what was found, with the path of the sheet."""
     import director
+    import grade
     import media
     import review
     root = director.project(root)
@@ -103,7 +104,8 @@ def trial(root, ids=None, at=None, each=3, width=480, final=False, beside=None, 
             if height not in (None, high):
                 raise ValueError("The shots have different picture shapes. Choose one shot at a time")
             height = high
-            strip = [subprocess.check_output([*media.command(), "-i", str(here/f"{k:03d}.png"), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+            colors = grade.filters(grade.of(f, s))
+            strip = [subprocess.check_output([*media.command(), "-i", str(here/f"{k:03d}.png"), *(["-vf", colors] if colors else []), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
                      for k in range(len(frames))]
             blank = columns-len(frames)
             if beside:

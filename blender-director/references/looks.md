@@ -91,6 +91,16 @@ looks.subject_light(scene, mira.rig, target=(0, 0, 1.3), side=-50, key=.5, rim=1
 
 These lights fall only on the subject and what belongs to it, so the set stays quiet. `side` is where the key comes from, negative for the left of the picture. The rim comes from behind on the other side. Match both colors to the lights in the story, for example an orange `color` beside a fire. Add shallow focus on the face with `compose(..., focus=, fstop=)` for a close shot.
 
+## Grade
+
+The last step of a professional film is color. Add a `grade` to a shot in film.json, or to the film for all shots. It is applied when the movie is put together, so it costs seconds and no new render.
+
+```json
+"grade": {"brightness": 0.05, "contrast": 0.2, "warmth": 0.1, "saturation": 0.9}
+```
+
+Zero changes nothing, except for `saturation`, where 1 does. Small values such as .1 are visible. `curves` takes exact points for red, green and blue. [Matching a clip](study.md#after-each-draft) writes them for you. Bring shots of one scene close to each other first, then give the whole film one mood. Check skin last. `trial.py` shows the graded picture.
+
 ## Framing
 
 - `camera(scene, target=(0,0,1), scale=1, azimuth=15, elevation=8, lens=50, height=2.5)` creates and activates a camera. Azimuth 0° views from −Y. Positive angles orbit toward +X. Elevation is measured above the target. Set `height` to the visible vertical span at the target in scale units. At scale 1, try 2.5 for full body, 1.3 for a medium and 0.8 for a face with shoulders. Keep room for props and near feet. Use 35–50 mm for action or 60–85 mm for faces.

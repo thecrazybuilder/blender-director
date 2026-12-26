@@ -14,7 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 if sys.platform=='darwin':
     # Desktop launches sometimes omit Homebrew. Prefer explicitly configured tools.
     os.environ['PATH']=os.pathsep.join([os.environ.get('PATH',os.defpath),'/opt/homebrew/bin','/usr/local/bin'])
-import director, media, audit, review, rig_check, find_refs, studio, polyhaven, people, moves, study, trial
+import director, media, audit, review, rig_check, find_refs, studio, polyhaven, people, moves, study, trial, grade
 FLAGS={a for a in sys.argv[1:] if a.startswith('--')}
 PLACES=[a for a in sys.argv[1:] if not a.startswith('--')]
 if FLAGS-{'--produce','--config'} or len(PLACES)>1:raise SystemExit(__doc__)
@@ -110,6 +110,11 @@ if PRODUCE:
     tool('start_render','Build and render a film in the background, then assemble the movie. Runs the film\'s stage code. Finished shots are reused, so call it again after a fix or a stop. Render a draft first and set max_shots=1 to test one shot.',
         {'film':film_arg,'final':flag,'width':{'type':'integer','minimum':64,'maximum':4096,'default':640,'description':'Draft width in even pixels'},
          'max_shots':{'type':'integer','minimum':1,'description':'Stop after this many new shots'}},['film'],readOnlyHint=False)
+    tool('grade_like_clip','Give rendered shots the colors and contrast of the same moments in a clip. Stores a grade with each shot in film.json. Call start_render again to put the movie together. Nothing renders again. Use it after framing and light are right.',
+        {'film':film_arg,'path':{**path_arg,'description':'The clip. '+path_arg['description']},'start':{'type':'number','description':'Seconds into the clip where the film begins','default':0},
+         'shots':{'type':'array','items':text,'maxItems':200,'description':'Shot ids. All by default'},'strength':{'type':'number','minimum':.05,'maximum':1,'default':.8},
+         'final':{**flag,'description':'Measure the final render instead of the draft'},'width':{'type':'integer','minimum':64,'maximum':4096,'default':640,'description':'Width of the draft'}},
+        ['film','path'],readOnlyHint=False,idempotentHint=True)
     tool('stop_render','Stop a running render. Finished shots are kept.',{'film':film_arg},['film'],readOnlyHint=False,idempotentHint=True)
 SCHEMAS={t['name']:t['inputSchema'] for t in tools}
 TYPES={'string':str,'integer':int,'number':(int,float),'boolean':bool,'array':list,'object':dict}
@@ -129,7 +134,7 @@ def check(value,schema,name):
 
 def arguments(name,a):
     if name not in SCHEMAS:
-        hidden=name in ('make_person','add_move','add_asset','create_film','read_project_file','write_project_file','try_frames','start_render','stop_render')
+        hidden=name in ('make_person','add_move','add_asset','create_film','read_project_file','write_project_file','try_frames','grade_like_clip','start_render','stop_render')
         raise ValueError(f'{name} needs production mode. Ask the user to add --produce to this server\'s arguments.' if hidden else f'Unknown tool {name}')
     schema=SCHEMAS[name]
     if not isinstance(a,dict):raise ValueError('arguments must be an object')
@@ -199,6 +204,9 @@ def call(name,a):
         clip=file(a,MOVIES,'beside') if 'beside' in a else None
         answer=trial.trial(film,','.join(a.get('shots',())),a.get('at'),a['each'],a['width'],a['final'],clip,a['start'])
         return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},jpeg(Path(answer['sheet']).read_bytes())]
+    elif name=='grade_like_clip':
+        clip=file(a,MOVIES)
+        answer=grade.match(film,clip,a['start'],','.join(a.get('shots',())) or None,a['strength'],a['final'],a['width'])
     elif name=='stop_render':answer=studio.stop(film)
     elif name=='estimate_film':
         fps=a.get('fps',24)

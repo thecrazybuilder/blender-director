@@ -134,7 +134,7 @@ def run(args, root):
         current = None
         if collect(root, film) != inputs:
             raise ValueError("Project inputs changed. Resume to refresh affected shots.")
-        version = d.hashobj([sources, hashes, style, d.digest(Path(d.__file__))])[:20]
+        version = d.hashobj([sources, hashes, style, d.digest(Path(d.__file__)), d.digest(Path(d.grade.__file__))])[:20]
         out = root / "deliveries" / f"{style}-{version}"
         out.mkdir(parents=True, exist_ok=True)
         movie = out / "film.mp4"

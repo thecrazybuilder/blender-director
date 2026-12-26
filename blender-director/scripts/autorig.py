@@ -7,6 +7,7 @@
 """
 from math import atan2, cos, degrees, radians, sin
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -477,7 +478,13 @@ def person(name, scene, model, height=None):
         start = sum(map(len, points))
         faces += [tuple(start+i for i in face) for face in f]
         points.append(at)
-    body, spine, sides = joints(np.concatenate(points), rigs.triangles(faces))
+    try:
+        body, spine, sides = joints(np.concatenate(points), rigs.triangles(faces))
+    except (ValueError, IndexError) as error:
+        if not re.search("zero-size|empty|out of bounds|argmax|argmin", str(error)):
+            raise
+        raise ValueError("The body, arms and legs of this model cannot be told apart. Use one standing person facing forward, with the arms "
+                         "held away from the sides and no props") from error
     size = height or body.size
     if not .02 < size < 100:
         raise ValueError(f"This model is {size:.3g} m tall. Pass height= in meters.")

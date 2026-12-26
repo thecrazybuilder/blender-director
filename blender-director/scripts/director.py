@@ -5,7 +5,7 @@ from functools import lru_cache
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
-import media
+import grade, media
 GENERATED = {'scenes','cache','progress','deliveries'}
 STYLES = ('cinematic','cel','clay','ink','neon','realistic','custom')
 def add_homebrew():
@@ -113,8 +113,10 @@ def validate(f):
     if not shots or type(f['fps'])!=int or not 1<=f['fps']<=120:raise ValueError('Specify integer fps, 1–120, and at least one shot')
     if any(type(f[k])!=int or f[k]%2 or f[k]<16 for k in ('width','height')):raise ValueError('Even pixel dimensions required')
     if f.get('engine') not in (None,'eevee','cycles'):raise ValueError('Set engine in film.json to "eevee" or "cycles", or leave it out')
+    if f.get('grade'):grade.check(f['grade'])
     seen=set()
     for s in shots:
+        if s.get('grade'):grade.check(s['grade'])
         _project_paths(s,('script','blend','audio'))
         key=s['id']
         if not re.fullmatch('[a-zA-Z][a-zA-Z0-9_-]{0,63}',key) or key.lower() in seen:raise ValueError('Invalid or duplicate shot id '+key)
@@ -180,8 +182,8 @@ def stage_inputs(root,f,s):
     them, so moving a shot or renaming the film keeps finished work. A use missed here fails with a
     KeyError rather than leaving a stale scene."""
     uses=set() if s.get('blend') else set().union(*(u for u,_,_ in _stage_code(root,f,s).values()))
-    return ({k:v for k,v in s.items() if k!='offset' or 'offset' in uses},
-            {k:v for k,v in f.items() if k!='shots' and (k!='title' or 'title' in uses)})
+    return ({k:v for k,v in s.items() if k!='grade' and (k!='offset' or 'offset' in uses)},
+            {k:v for k,v in f.items() if k not in ('shots','grade') and (k!='title' or 'title' in uses)})
 
 def reserved(name):
     """Tool and Blender modules load before a film's own helpers of the same name."""
@@ -339,11 +341,17 @@ def assemble(root,f,final,width,dest):
         td=Path(td)
         listing=td/'concat.txt'
         audio=[]
+        looks={s['id']:grade.filters(grade.of(f,s)) for s,_ in paths}
         with listing.open('w') as out:
             for s,p in paths:
                 if '\n' in str(p) or '\r' in str(p):raise ValueError('Cannot use newline in media path')
                 # Keep the streams homogeneous when some clips have dialogue and others are silent.
-                if len(with_audio)!=len(paths) and s['id'] in with_audio:
+                if looks[s['id']]:  # The same encoder settings as preview.py, so that all parts join without another pass.
+                    colored=td/(s['id']+'.graded.mp4')
+                    run(*media.command('-i',p,'-map','0:v:0','-an','-vf',looks[s['id']]+',format=yuv420p','-c:v','libx264','-pix_fmt','yuv420p','-fps_mode','cfr',
+                                       '-crf',15 if final else 18,'-preset','medium' if final else 'veryfast','-movflags','+faststart',colored))
+                    p=colored
+                elif (len(with_audio)!=len(paths) or any(looks.values())) and s['id'] in with_audio:
                     pure=td/(s['id']+'.video.mp4')
                     run(*media.command('-i',p,'-map','0:v:0','-an','-c:v','copy',pure))
                     p=pure

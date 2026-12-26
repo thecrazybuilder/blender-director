@@ -76,7 +76,7 @@ If you also use another Blender connection, mention Blender Director by name.
 - **Motion checks:** measures foot slip, contact, timing and framing in the saved scene.
 - **References:** finds real movement to study on YouTube or in your own clips.
 - **Quick looks:** checks a few frames in seconds before it spends time on a render.
-- **Match a clip:** give it a video and it finds every cut, camera move, light level and color, then scores each draft against it.
+- **Match a clip:** give it a video and it finds every cut, camera move, light level and color, scores each draft against it, and can grade your film to the same colors.
 - **Sound:** dialogue, effects and music, with level and timing checks.
 - **Long films:** renders shot by shot, repairs damaged frames and reuses finished work.
 

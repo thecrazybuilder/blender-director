@@ -31,4 +31,13 @@ python3 "$D/study.py" compare reference.mp4 out/draft.mp4 --out work/compare-01 
 
 The sheets show the reference (R) above your draft (D) at the same moments. `compare.json` gives a likeness from 0 to 100 for each shot, plain sentences on what differs, and `fix_first` with the weakest shots. Work on those, in this order: cut timing, camera and subject size, movement, light and color, detail.
 
+When framing and light are right, give the shots the colors of the clip. With MCP use `grade_like_clip`, then `start_render` again.
+
+```sh
+python3 "$D/grade.py" match work/film reference.mp4 --start 12 --width 640
+python3 "$D/job.py" work/film --width 640
+```
+
+It measures each rendered shot against the same moment and stores a [grade](looks.md#grade) in film.json. Nothing renders again. A grade cannot repair a light from the wrong side or a wrong frame. After changing a shot's light, match it again.
+
 The number compares timing, layout, light, color and movement. It does not hear the sound or understand the story, so a high value can still hide a wrong pose or expression. Always look at the sheets, and have [independent reviewers](review.md) watch both clips. To judge one movement at speed, use [a side-by-side clip](compare-clips.md).

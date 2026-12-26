@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -347,6 +348,16 @@ def refuses():
     told("no mesh", lambda scene: [])
     told("do not match", half)
     told("Use a", tight)
+
+    def post(scene):
+        return [rigs.fuse(scene, "Post", [tube((0, 0, 0), (0, 0, 1.6), .2), tube((-.5, 0, 1.6), (.5, 0, 1.6), .1)], .02)]
+    told("Use ", post)
+    normal = autorig.joints
+    autorig.joints = lambda *some: np.max([])           # Whatever comes up empty inside ends the same way.
+    try:
+        told("cannot be told apart", lambda scene: [body(scene, 0, .02)[0]])
+    finally:
+        autorig.joints = normal
 
 
 if __name__ == "__main__":
