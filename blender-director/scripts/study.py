@@ -126,7 +126,7 @@ def _cuts(clip):
                     starts[f] = "from black"
             run = None
     best = None
-    halves = sorted({max(3, round(part*clip.fps)) for part in (.18, .35)})
+    halves = sorted({max(3, round(part*clip.fps)) for part in (.18, .35, .7)})
     for f in range(halves[0], n-halves[0]):     # In a dissolve, the middle is a mix of both sides.
         fits, near = [], False
         for half in halves:
@@ -148,6 +148,20 @@ def _cuts(clip):
     if best:
         starts[best[1]] = "dissolve"
     return dict(sorted(starts.items())), step
+
+
+def _blend(clip, f):
+    """How many frames the dissolve around a frame lasts. The share of the new picture grows evenly while it runs."""
+    found = 0
+    for half in range(2, min(f, clip.count-1-f, round(1.5*clip.fps))+1):
+        a, b = f-half, f+half
+        x, y = clip.luma[a][::5], clip.luma[b][::5]
+        gap = sum((q-p)**2 for p, q in zip(x, y)) or 1
+        share = lambda k: sum((m-p)*(q-p) for m, p, q in zip(clip.luma[k][::5], x, y))/gap
+        if max(abs(share(a+k)-k/(2*half)) for k in range(1, 2*half, max(1, half//4))) > .05:
+            break
+        found = 2*half
+    return found
 
 
 def _rgb(y, u, v):
@@ -252,6 +266,8 @@ def _shots(clip):
         last = end-1
         row = dict(shot=len(rows)+1, first=first+1, last=end, frames=end-first, seconds=round((end-first)/clip.fps, 2), at=round(first/clip.fps, 2),
                    begins=begins)
+        if begins == "dissolve":
+            row["dissolve_seconds"] = round(_blend(clip, first)/clip.fps, 2)
         if begins != "black":
             inside = step[first+1:end] or [0.]
             top = max(range(len(inside)), key=inside.__getitem__)
@@ -302,9 +318,19 @@ def clip(path, out, start=0., seconds=None):
     result = dict(clip=str(source.path), start=start, seconds=round(source.count/source.fps, 3), frames=source.count, fps=round(source.fps, 3),
                   picture=f"{wide}x{high}", shots=rows, sound_hits=_hits(source),
                   loudness_each_second=[round(max(source.sound[i:i+10])) for i in range(0, len(source.sound), 10)], sheets=[str(s) for s in sheets], plan=str(out/"plan.json"))
-    plan = dict(title="Study", fps=fps, width=wide, height=high, style="cinematic", continuity={}, assets=[],
-                shots=[dict(id=f"s{r['shot']:04d}", sequence="seq001", frames=max(1, round(r["last"]*fps/source.fps)-round((r["first"]-1)*fps/source.fps)),
-                            action="Black" if r["begins"] == "black" else "") for r in rows])
+    shots = [dict(id=f"s{r['shot']:04d}", sequence="seq001", frames=max(1, round(r["last"]*fps/source.fps)-round((r["first"]-1)*fps/source.fps)),
+                  action="Black" if r["begins"] == "black" else "") for r in rows]
+    for before, shot, r in zip([None, *shots], shots, rows):
+        long = shot["frames"]/fps
+        fade = [min(1.25*r.get(f"fade_{way}_seconds", 0), .5*long) for way in ("in", "out")]
+        if any(fade):
+            shot["fade"] = [round(t, 2) for t in fade]
+        more = min(round(r.get("dissolve_seconds", 0)*fps), shot["frames"], before["frames"])//2 if before else 0
+        if more:                                        # Both shots go on while one turns into the other.
+            before["frames"] += more
+            shot["frames"] += more
+            shot["dissolve"] = round(2*more/fps, 4)
+    plan = dict(title="Study", fps=fps, width=wide, height=high, style="cinematic", continuity={}, assets=[], shots=shots)
     (out/"plan.json").write_text(json.dumps(plan, indent=1)+"\n", encoding="utf-8")
     (out/"study.json").write_text(json.dumps(result, indent=1)+"\n", encoding="utf-8")
     return result

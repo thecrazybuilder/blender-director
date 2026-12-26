@@ -94,7 +94,7 @@ def _nodes():
         return tree
     tree = bpy.data.node_groups.new(name, "GeometryNodeTree")
     tree.interface.new_socket("Fur", in_out="INPUT", socket_type="NodeSocketGeometry")
-    for label, kind in (("Hairs", "NodeSocketInt"), ("Spread", "NodeSocketFloat")):
+    for label, kind in (("Hairs", "NodeSocketInt"), ("Spread", "NodeSocketFloat"), ("Skin", "NodeSocketObject"), ("Map", "NodeSocketString")):
         tree.interface.new_socket(label, in_out="INPUT", socket_type=kind)
     tree.interface.new_socket("Fur", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     new, link = tree.nodes.new, tree.links.new
@@ -102,7 +102,22 @@ def _nodes():
         "GeometryNodeDuplicateElements", "GeometryNodeSetPosition", "FunctionNodeRandomValue", "ShaderNodeVectorMath", "GeometryNodeCurveOfPoint"))
     copy.domain, shift.data_type, scale.operation = "SPLINE", "FLOAT_VECTOR", "SCALE"
     link(start.outputs["Fur"], ride.inputs[0])
-    link(ride.outputs[0], copy.inputs["Geometry"])
+    # Hairs remember which way the skin below them faces, for soft light.
+    skin, spots, spot, facing, near, keep = (new(k) for k in ("GeometryNodeObjectInfo", "GeometryNodeInputNamedAttribute", "GeometryNodeInputNamedAttribute",
+        "GeometryNodeInputNormal", "GeometryNodeSampleUVSurface", "GeometryNodeStoreNamedAttribute"))
+    link(start.outputs["Skin"], skin.inputs["Object"])
+    skin.transform_space = "RELATIVE"
+    spots.data_type = near.data_type = keep.data_type = "FLOAT_VECTOR"
+    spot.data_type, keep.domain = "FLOAT_VECTOR", "CURVE"
+    link(start.outputs["Map"], spots.inputs["Name"])
+    spot.inputs["Name"].default_value, keep.inputs["Name"].default_value = "surface_uv_coordinate", "Skin normal"
+    link(skin.outputs["Geometry"], near.inputs["Mesh"])
+    link(facing.outputs[0], next(i for i in near.inputs if i.enabled and i.name == "Value"))
+    link(next(o for o in spots.outputs if o.enabled), near.inputs["UV Map" if "UV Map" in near.inputs else "Source UV Map"])
+    link(next(o for o in spot.outputs if o.enabled), near.inputs["Sample UV"])
+    link(ride.outputs[0], keep.inputs["Geometry"])
+    link(next(o for o in near.outputs if o.enabled), next(i for i in keep.inputs if i.enabled and i.name == "Value"))
+    link(keep.outputs[0], copy.inputs["Geometry"])
     link(start.outputs["Hairs"], copy.inputs["Amount"])
     low, high = [i for i in shift.inputs if i.enabled][:2]
     low.default_value, high.default_value = (-1,)*3, (1,)*3
@@ -115,7 +130,33 @@ def _nodes():
     return tree
 
 
-def grow(who, length=.02, color=None, *, parts=None, dense=1., mess=.35, clumps=.4, lie=.6, face=.3, feet=.5, ears=.5, tail=1.2, seed=4, name="Fur"):
+def _plush():
+    """Short fur shines little and is lit like the skin it covers, so it looks even and soft from every side."""
+    mat = bpy.data.materials.new("Short fur")
+    nodes, link = mat.node_tree.nodes, mat.node_tree.links.new
+    base, out = nodes["Principled BSDF"], next(n for n in nodes if n.type == "OUTPUT_MATERIAL")
+    tone, way, turn, own, mix, thin, both = (nodes.new(k) for k in ("ShaderNodeAttribute", "ShaderNodeAttribute", "ShaderNodeVectorTransform", "ShaderNodeNewGeometry",
+        "ShaderNodeMix", "ShaderNodeBsdfTranslucent", "ShaderNodeMixShader"))
+    tone.attribute_name, way.attribute_name = "Shade", "Skin normal"
+    turn.vector_type, turn.convert_from, turn.convert_to = "NORMAL", "OBJECT", "WORLD"
+    link(way.outputs["Vector"], turn.inputs[0])
+    mix.data_type = "VECTOR"
+    mix.inputs[0].default_value = .22
+    link(turn.outputs[0], mix.inputs[4])
+    link(own.outputs["Normal"], mix.inputs[5])
+    link(mix.outputs[1], base.inputs["Normal"])
+    link(tone.outputs["Color"], base.inputs["Base Color"])
+    link(tone.outputs["Color"], thin.inputs["Color"])
+    base.inputs["Roughness"].default_value, base.inputs["Specular IOR Level"].default_value = .6, .15
+    base.inputs["Sheen Weight"].default_value, base.inputs["Sheen Roughness"].default_value = .35, .4
+    both.inputs[0].default_value = .12
+    link(base.outputs[0], both.inputs[1])
+    link(thin.outputs[0], both.inputs[2])
+    link(both.outputs[0], out.inputs["Surface"])
+    return mat
+
+
+def grow(who, length=.02, color=None, *, parts=None, dense=1., mess=.35, clumps=.4, lie=.6, face=.3, feet=.5, ears=.5, tail=1.2, plush=False, seed=4, name="Fur"):
     """Cover a character or a mesh with fur in the colors of its skin. Returns the fur object, one for each covered part.
 
     who     what rigs.Rig, faces.Creature or autorig.person returned, or a mesh object such as a rug
@@ -124,16 +165,17 @@ def grow(who, length=.02, color=None, *, parts=None, dense=1., mess=.35, clumps=
     parts   the meshes to cover, or None for the biggest one of a character
     dense   1 is normal. Use more for a close-up and less for a crowd.
     mess, clumps, lie   0 to 1: how much hairs differ, how much their tips stick together, and how flat they lie on the skin
+    plush   True for the short, even, velvety coat of most cartoon animals. False shines like real hair, for long fur
     face, feet, ears, tail   length around the nose, on hands and feet, on ears and on a tail, against the rest. Fingers get less"""
     rig = who if hasattr(who, "parts") else None
     if parts is None:
         parts = [max((ob for ob in rig.parts if ob.type == "MESH"), key=lambda ob: float(np.prod(np.array(ob.dimensions)+1e-3)))] if rig else [who]
     if not 0 < length < 5:
         raise ValueError("length is in meters")
-    return [made for k, ob in enumerate(parts) if (made := _cover(ob, rig, length, color, dense, mess, clumps, lie, dict(face=face, feet=feet, ears=ears, tail=tail), seed+k, name))]
+    return [made for k, ob in enumerate(parts) if (made := _cover(ob, rig, length, color, dense, mess, clumps, lie, dict(face=face, feet=feet, ears=ears, tail=tail), plush, seed+k, name))]
 
 
-def _cover(ob, rig, length, color, dense, mess, clumps, lie, share, seed, name):
+def _cover(ob, rig, length, color, dense, mess, clumps, lie, share, plush, seed, name):
     pick = np.random.default_rng(seed)
     mesh = ob.data
     if mesh.uv_layers.get(name):
@@ -201,7 +243,7 @@ def _cover(ob, rig, length, color, dense, mess, clumps, lie, share, seed, name):
     # Thin hairs in large numbers. The file keeps one of each group, and Blender adds its neighbors when it draws.
     total, copies = area.sum(), 7
     count = int(np.clip(dense*2.2*total/(length*length)*10, 6000, 60000*max(1., dense)))
-    thick = np.clip(1.5*total/(count*copies*length*.8), length*.004, length*.05)
+    thick = np.clip(1.5*total/(count*copies*length*.8), length*.004, length*(.09 if plush else .05))
     # Short hair needs more of it than long hair.
     chance = area/np.maximum(long[tris].mean(1), .3)
     tri = pick.choice(len(tris), count, p=chance/chance.sum())
@@ -253,13 +295,13 @@ def _cover(ob, rig, length, color, dense, mess, clumps, lie, share, seed, name):
     save("radius", "FLOAT", "POINT", (thick/scale*np.clip(reach/length, .35, 1)[:, None]*(1-.85*t**1.5)[None]).ravel())
     save("surface_uv_coordinate", "FLOAT2", "CURVE", (uv[corners[tri]]*bary[:, :, None]).sum(1), "vector")
     tone = np.tile(np.asarray(color, float), (count, 1)) if color is not None else _colors(ob, corners[tri], bary, slots[tri])
-    tone = .62*np.maximum(tone, .003)*np.exp(.22*pick.normal(size=count)*(.4+mess))[:, None]
+    tone = (1. if plush else .62)*np.maximum(tone, .003)*np.exp((.12 if plush else .22)*pick.normal(size=count)*(.4+mess))[:, None]
     shade = np.ones((count, steps, 4))
-    shade[:, :, :3] = np.clip(tone[:, None]*(.55+.65*t)[None, :, None], 0, .95)
+    shade[:, :, :3] = np.clip(tone[:, None]*(.80+.32*t if plush else .55+.65*t)[None, :, None], 0, .95)
     save("Shade", "FLOAT_COLOR", "POINT", shade, "color")
     made = bpy.data.objects.new(f"{ob.name} • {name.lower()}", data)
     (ob.users_collection or [bpy.context.scene.collection])[0].objects.link(made)
-    data.materials.append(strands.material(tone.mean(0)))
+    data.materials.append(_plush() if plush else strands.material(tone.mean(0)))
     made.parent = ob
     data.surface, data.surface_uv_map = ob, name
     made["soft"] = True
@@ -268,5 +310,6 @@ def _cover(ob, rig, length, color, dense, mess, clumps, lie, share, seed, name):
     mod.node_group = tree
     keys = {i.name: i.identifier for i in tree.interface.items_tree if i.in_out == "INPUT"}
     getattr(mod.properties.inputs, keys["Hairs"]).value = copies
+    getattr(mod.properties.inputs, keys["Skin"]).value, getattr(mod.properties.inputs, keys["Map"]).value = ob, name
     getattr(mod.properties.inputs, keys["Spread"]).value = float(.55*np.sqrt(total/count)/scale)
     return made

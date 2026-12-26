@@ -34,7 +34,15 @@ MOODS = {
     "pain": {"eyebrows-down": .9, "eyebrows-inner-up": .4, "eye-closure": .6, "eye-slit": .5, "mouth-upward-retraction": .6, "nose-compression": .5,
              "mouth-open": .12},
     "disgusted": {"nose-elevation": .8, "eyebrows-down": .5, "eye-slit": .4, "mouth-depression": .4},
+    "laughing": {"mouth-corner-puller": 1., "mouth-open": .45, "eye-slit": .6, "eyebrows-up": .3},
+    "sly": {"mouth-corner-puller": .9, "eyebrows-down": .7, "eye-slit": .35, "eye-closure": .12},
+    "worried": {"eyebrows-inner-up": .8, "eye-opened-up": .3, "mouth-retraction": .25, "mouth-depression": .2},
+    "screaming": {"mouth-open": 1., "mouth-retraction": .4, "eye-opened-up": 1., "eyebrows-up": .8, "eyebrows-inner-up": .5},
+    "tired": {"eye-closure": .45, "eyebrows-inner-up": .3, "mouth-depression": .15},
 }
+SAME = {"smile": "happy", "smiling": "happy", "joy": "happy", "laugh": "laughing", "fear": "afraid", "scared": "afraid", "frightened": "afraid", "terrified": "screaming",
+        "scream": "screaming", "shocked": "surprised", "surprise": "surprised", "anger": "angry", "furious": "angry", "sadness": "sad", "cry": "crying", "grin": "sly",
+        "wicked": "sly", "evil": "sly", "smug": "sly", "disgust": "disgusted", "concerned": "worried", "nervous": "worried", "sleepy": "tired", "hurt": "pain"}
 SOUNDS = {
     "say a": {"mouth-open": .5}, "say e": {"mouth-open": .22, "mouth-retraction": .35}, "say i": {"mouth-open": .1, "mouth-retraction": .5},
     "say o": {"mouth-open": .35, "mouth-pursing": .45}, "say u": {"mouth-open": .1, "mouth-protusion": .4, "mouth-pursing": .6},
@@ -53,7 +61,7 @@ class Faced(rigs.Rig):
         for name, amount in face.items():
             if not 0 <= amount <= 1.5:
                 raise ValueError(f"Use 0 to 1.5 for {name}")
-            for unit, part in {**MOODS, **SOUNDS}.get(name, {name: 1.}).items():
+            for unit, part in {**MOODS, **SOUNDS}.get(SAME.get(name, name), {name: 1.}).items():
                 first, _, rest = unit.partition("-")
                 sides = unit, f"{first}-left-{rest}", f"{first}-right-{rest}"
                 both = [u for u in sides if u in self.sliders]
@@ -169,7 +177,7 @@ class Faced(rigs.Rig):
         now, every = seconds+20*self._vary("time"), 3.6
         n = floor(now/every)
         since = now-(n+.5+.42*self._vary(f"blink {n}"))*every
-        out["blink"] = max(pose.get("blink", 0.), ease(since/.07)*(1-ease((since-.10)/.17)) if since > 0 else 0.)
+        out["blink"] = max(pose.get("blink", 0.), ease(since/.07)*(1-ease((since-.10)/.17)) if 0 < since < seconds-.5 else 0.)     # Never right after a cut.
         if pose.get("look") is not None:
             step = floor(now/.9)
             look = V(pose["look"])
@@ -502,8 +510,8 @@ class Creature(Faced):
         self.jaw = turned, o["open"]
 
     def _line(self, tree, start, wide, curve, thick):
-        """Follow the skin from the middle of the mouth to both sides. Returns angles around a point inside the head, places along the mouth from
-        -1 to 1 and beyond, and points."""
+        """Follow the skin from the middle of the mouth to both sides. Returns half the width that fits, a point inside the head, angles around it,
+        places along the mouth from -1 to 1 and beyond, and points."""
         inner = start+V((0, min(.7*wide, .5*thick), 0))
         sides = []
         for sign in (-1, 1):
@@ -518,11 +526,13 @@ class Creature(Faced):
                 rows.append((sign*radians(a), sign*s, spot))
                 if s > 1.7:
                     break
+            if .6 < s < 1.02:                           # A little too wide: use what the head has.
+                return self._line(tree, start, .96*s*wide, curve, thick)
             if s < 1.02:
                 raise ValueError(f"The mouth is too wide for this head. Use wide={1.8*s*wide:.3g} or less, or move it to a broader place.")
             sides.append(rows)
         rows = [*sides[0][::-1], (0., 0., start), *sides[1]]
-        return inner, np.array([r[0] for r in rows]), np.array([r[1] for r in rows]), np.array([tuple(r[2]) for r in rows])
+        return wide, inner, np.array([r[0] for r in rows]), np.array([r[1] for r in rows]), np.array([tuple(r[2]) for r in rows])
 
     def _mouth(self, given):
         """Cut a slit into the skin, put a mouth behind it and make the shapes it can take."""
@@ -535,7 +545,7 @@ class Creature(Faced):
         tree = BVHTree.FromPolygons(points.tolist(), polys)
         through = tree.ray_cast(start+V((0, .02*h, 0)), V((0, 1, 0)))[0]
         thick = through.y-start.y if through else 2*h
-        inner, angles, places, line = self._line(tree, start, h, curve, thick)
+        h, inner, angles, places, line = self._line(tree, start, h, curve, thick)
         u = min(h, 1.15*np.abs(line[np.abs(places) <= 1, 0]).max())             # A long snout is narrow, and lips, teeth and tongue fit its width.
         deep = V((0, start.y+min(1.5*h, .6*thick), start.z))
 
@@ -656,7 +666,10 @@ class Creature(Faced):
                         continue
                     p, room = row[i].co, sqrt(max(0., 1-s_at[i]**2))
                     inside = p.lerp(V((deep.x, deep.y, p.z)), .03+.80*t)
-                    inside.z = p.z+(start.z-p.z)*t+sign*tall*room*(.06 if k == 1 else sin(pi*(.12+.68*t)))
+                    inside.z = p.z+(start.z-p.z)*t
+                    wall = tree.ray_cast(inside, V((0, 0, sign)))[0]        # A narrow jaw leaves less room than the middle of the head.
+                    most = min(tall, .5*abs(wall.z-inside.z)) if wall else .2*tall
+                    inside.z += sign*most*room*(.06 if k == 1 else sin(pi*(.12+.68*t)))
                     v = bm.verts.new(inside, row[i])
                     v[mark] = 0
                     v[deform].clear()

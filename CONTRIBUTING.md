@@ -37,6 +37,7 @@ blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/bl
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_faces.py
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_fur.py
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_anatomy.py
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tests/blender_cartoon.py
 python3 tests/blender_batch.py
 ```
 

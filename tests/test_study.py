@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"blender-director"/"scripts"))
+import director  # noqa: E402
 import media  # noqa: E402
 import study  # noqa: E402
 
@@ -62,7 +63,7 @@ class StudyTest(unittest.TestCase):
         self.assertGreater(rows[0]["fade_out_seconds"], .3)
         plan = json.loads((self.home/"out"/"plan.json").read_text(encoding="utf-8"))
         self.assertEqual(sum(s["frames"] for s in plan["shots"]), 128)
-        import director
+        self.assertTrue(plan["shots"][0]["fade"][1] > .3 and plan["shots"][2]["fade"][0] > .5, plan)
         director.validate(plan)
 
     def test_dissolve(self):
@@ -70,6 +71,11 @@ class StudyTest(unittest.TestCase):
         found = self.starts(path)
         self.assertEqual([kind for _, kind in found], ["start", "dissolve"])
         self.assertAlmostEqual(found[1][0], 52, delta=5)
+        rows = study.clip(path, self.home/"out")["shots"]
+        self.assertAlmostEqual(rows[1]["dissolve_seconds"], 18/24, delta=.2)
+        plan = director.validate(json.loads((self.home/"out"/"plan.json").read_text(encoding="utf-8")))
+        self.assertEqual(director.length(plan), 102)
+        self.assertAlmostEqual(plan["shots"][1]["dissolve"], 18/24, delta=.2)
 
     def test_short_dissolve_with_movement(self):
         pan = "crop=560:315:x='min(n,70)':y=20,scale=640:360"
@@ -77,6 +83,7 @@ class StudyTest(unittest.TestCase):
         found = self.starts(path)
         self.assertEqual([kind for _, kind in found], ["start", "dissolve"])
         self.assertAlmostEqual(found[1][0], 57, delta=4)
+        self.assertAlmostEqual(study.clip(path, self.home/"out")["shots"][1]["dissolve_seconds"], 8/24, delta=.17)
 
     def test_cut_into_a_hurry(self):
         # After the cut every frame differs strongly from the one before, as in a fast chase. Only the colors tell.

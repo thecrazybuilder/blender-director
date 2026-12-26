@@ -1,12 +1,15 @@
-"""Bodies, limbs, hands, paws and feet with real proportions for characters built from shapes. Runs inside Blender.
+"""Bodies, heads, limbs, hands, paws and feet with real proportions for characters built from shapes. Runs inside Blender.
 
     plan = rigs.person(1.7)                                 # Or your own plan with the same names for the bones of the trunk.
-    parts = anatomy.trunk(plan, skin)                       # Hips, waist, ribs, shoulders and neck. The head is up to you.
+    parts = anatomy.trunk(plan, skin)                       # Hips, waist, ribs, shoulders and neck.
+    parts += anatomy.head(plan, skin, "bear", pale=cream)      # Skull, muzzle, cheeks, brow, nose and ears as one form.
     parts += anatomy.limb(plan, "arm.L", skin)                 # Muscles from the shoulder to the wrist. Before rigs.fuse().
     parts += anatomy.hand(plan, "arm.L", skin, fingers=3)      # A thumb, jointed fingers and their bones.
     parts += anatomy.limb(plan, "leg.L", skin)
     parts += anatomy.foot(plan, "leg.L", skin, toes=3)
-    claws = anatomy.claws(plan, horn)                          # Optional. Give them to the rig beside the body."""
+    claws = anatomy.claws(plan, horn)                          # Optional. Give them to the rig beside the body.
+
+cartoon.character() puts all of this together in one line."""
 from __future__ import annotations
 
 from math import cos, pi, radians, sin, sqrt
@@ -26,6 +29,31 @@ TOES = {1: (1.,), 2: (1., .96), 3: (1., 1., .88), 4: (.94, 1., .96, .84), 5: (1.
 SHAPES = {"leg": (((0, 1., 0), (.30, .92, -.06), (.70, .72, -.05), (1, .60, 0)), ((0, .60, 0), (.12, .60, .05), (.32, .64, .14), (.62, .48, .08), (1, .40, 0))),
           "arm": (((0, 1., 0), (.22, .92, 0), (.55, .82, -.05), (.86, .66, 0), (1, .64, 0)), ((0, .64, 0), (.24, .72, 0), (.58, .58, 0), (1, .47, 0))),
           "paw": (((0, 1., 0), (.35, .92, .05), (.75, .58, .02), (1, .44, 0)), ((0, .44, 0), (.30, .39, .04), (.70, .30, 0), (1, .29, 0)))}
+
+# Heads. Lengths are shares of the height of the skull.
+# muzzle: how far it stands out from the face, snout and root: its radius at the front and where it leaves the face, eyes: their radius,
+# apart: from the middle to an eye, brow, cheeks, jaw and chin: 0 for none, 1 for a strong one.
+HEADS = {
+    "person": dict(muzzle=.0, snout=.13, root=.20, cheeks=.30, brow=.20, jaw=.45, chin=.7, wide=.92, eyes=.105, apart=.165, nose="bulb", ears="human"),
+    "cat": dict(muzzle=.10, snout=.125, root=.21, cheeks=.75, brow=.15, jaw=.30, chin=.5, wide=1.12, eyes=.135, apart=.200, nose="button", ears="point"),
+    "fox": dict(muzzle=.40, snout=.080, root=.27, cheeks=.85, brow=.20, jaw=.20, chin=.3, wide=1.04, eyes=.100, apart=.180, nose="button", ears="tall"),
+    "dog": dict(muzzle=.34, snout=.150, root=.23, cheeks=.35, brow=.45, jaw=.45, chin=.5, wide=.98, eyes=.100, apart=.175, nose="button", ears="flop"),
+    "rabbit": dict(muzzle=.17, snout=.150, root=.25, cheeks=.90, brow=.30, jaw=.40, chin=.4, wide=.98, eyes=.115, apart=.210, nose="button", ears="long"),
+    "squirrel": dict(muzzle=.19, snout=.095, root=.23, cheeks=.95, brow=.20, jaw=.20, chin=.3, wide=1.02, eyes=.145, apart=.215, nose="button", ears="tuft"),
+    "mouse": dict(muzzle=.32, snout=.055, root=.27, cheeks=.80, brow=.05, jaw=.10, chin=.1, wide=1.02, eyes=.105, apart=.185, nose="button", ears="dish"),
+    "bear": dict(muzzle=.22, snout=.150, root=.22, cheeks=.70, brow=.40, jaw=.50, chin=.5, wide=1.14, eyes=.080, apart=.175, nose="button", ears="round"),
+    "horse": dict(muzzle=.72, snout=.150, root=.27, cheeks=.20, brow=.30, jaw=1., chin=.5, wide=.86, eyes=.095, apart=.290, nose="nostrils", ears="leaf"),
+    "monster": dict(muzzle=.06, snout=.260, root=.30, cheeks=.60, brow=.90, jaw=1., chin=.9, wide=1.16, eyes=.130, apart=.205, nose="button", ears="side")}
+# Ears: base, the way they grow, length, half width, the turn of their opening to the side in degrees, how they bend over, and their outline.
+EARS = {"point": ((.235, .04, .30), (.40, .02, 1.), .48, .175, 24, 0, "point"), "tall": ((.195, .05, .33), (.26, .06, 1.), .70, .16, 24, 0, "point"),
+        "tuft": ((.26, .06, .33), (.40, .14, 1.), .40, .12, 26, 0, "leaf"), "round": ((.31, .06, .31), (.72, .04, .75), .28, .17, 14, 0, "round"),
+        "dish": ((.27, .06, .32), (.66, .08, .85), .58, .32, 18, 0, "round"), "long": ((.15, .06, .43), (.20, .18, 1.), 1.18, .15, 16, 12, "leaf"),
+        "flop": ((.33, .02, .30), (1., .02, .42), .62, .19, 40, 125, "leaf"), "leaf": ((.24, .10, .38), (.36, .02, 1.), .46, .12, 34, 0, "leaf"),
+        "side": ((.40, .02, .12), (1., .12, .16), .52, .16, 8, 22, "leaf"), "human": ((.375, .07, -.10), (.10, .16, 1.), .27, .115, 62, 0, "round")}
+
+
+class Head(list):
+    """The parts of a head, with the place for its eyes, mouth and brows, and the pieces that stay hard."""
 
 
 def _tube(bm, points, radii, flat=None, sides=14):
@@ -185,10 +213,280 @@ def chain(plan, name, mat=None, radii=(.03, .01)):
         raise ValueError(f"No chain called {name} in the plan. Use plan.chain() first")
     links = [plan[bone] for bone in plan.chains[name]]
     points = [links[0][1], *(end for _, _, end in links)]
+    fine = []                                           # A soft curve through the joints.
+    for i, (p, q) in enumerate(zip(points, points[1:])):
+        o, r = points[max(i-1, 0)], points[min(i+2, len(points)-1)]
+        fine += [.5*(2*p+(q-o)*t+(2*o-5*p+4*q-r)*t*t+(3*p-3*q+r-o)*t**3) for t in (0, .2, .4, .6, .8)]
+    points = [*fine, points[-1]]
     bm, spots = bmesh.new(), [i*(len(radii)-1)/(len(points)-1) for i in range(len(points))]
     thick = [radii[int(s)]+(radii[min(int(s)+1, len(radii)-1)]-radii[int(s)])*(s-int(s)) for s in spots]
     _tube(bm, points, thick)
     return [_finish(bm, name, mat)]
+
+
+def paint(parts, mat, where):
+    """Give a region of parts another material before rigs.fuse(): a pale belly, socks, a mask, the tip of a tail.
+
+    where   says for a point on the skin and its direction outward whether it belongs to the region: lambda p, n: p.z < .1"""
+    for ob in parts:
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        for _ in range(2):                              # Smaller faces along the edge of the region give it a clean line.
+            bm.normal_update()
+            inside = {v: bool(where(v.co, v.normal)) for v in bm.verts}
+            edge = [f for f in bm.faces if len({inside[v] for v in f.verts}) > 1]
+            bmesh.ops.subdivide_edges(bm, edges=list({e for f in edge for e in f.edges}), cuts=2, use_grid_fill=True)
+        bm.to_mesh(ob.data)
+        bm.free()
+        if not ob.data.materials:
+            ob.data.materials.append(None)
+        ob.data.materials.append(mat)
+        for f in ob.data.polygons:
+            if where(f.center, f.normal):
+                f.material_index = len(ob.data.materials)-1
+    return parts
+
+
+def head(plan, mat=None, kind="person", pale=None, dark=None, inner=None, at=None, size=None, **change):
+    """The head of a cartoon character with a real profile: skull, brow, cheeks, jaw, muzzle, chin, nose and ears with bones. A list of parts for rigs.fuse().
+
+    kind   person, cat, fox, dog, rabbit, squirrel, mouse, bear, horse or monster. A start, not a finished design: change it for every character
+    pale   material of the muzzle. dark: of the nose. inner: of the inside of the ears. None uses mat, except for the nose
+    at, size   the middle and the height of the skull in meters. None takes them from the head bone
+    change     any value of anatomy.HEADS[kind], such as muzzle=.4, brow=1., cheeks=.5, wide=1.2, ears="round" or ears=None
+
+        skull = anatomy.head(plan, coat, "rabbit", pale=cream)
+        body = rigs.fuse(scene, "Hare", parts+skull, detail=.01)
+        hare = faces.Creature("Hare", scene, plan, [body, *skull.hard], hard=dict.fromkeys(skull.hard, "head"),
+                              eyes={**skull.eyes, "iris": (.3, .2, .05)}, mouth=skull.mouth, brows={"color": (.1, .1, .1)})"""
+    if kind not in HEADS:
+        raise ValueError(f"kind is one of {', '.join(HEADS)}")
+    if "head" not in plan:
+        raise ValueError("The plan has no bone called head")
+    o = {**HEADS[kind], **change}
+    if set(o) != set(HEADS[kind]):
+        raise ValueError(f"A head takes {', '.join(HEADS[kind])}, not {', '.join(sorted(set(o)-set(HEADS[kind])))}")
+    _, base, top = plan["head"]
+    long = (top-base).length
+    upright = (top-base).z > .5*long
+    s = size or (long if upright else .92*long)
+    c = V(at) if at else base+(V((0, -.03*s, .52*s)) if upright else V((0, -.30*s, .16*s)))
+    out, w = Head(), o["wide"]
+    tip, r = -(.43+o["muzzle"]), o["snout"]             # The front of the muzzle and its radius there.
+    low = -.16-.16*o["muzzle"]                          # It points down a little.
+    field, own = _skull(o, tip, low)
+    # Look from every side at the shape and take the outermost skin. Looks are dense toward the muzzle, which stands out.
+    rings, sides = 96, 88
+    eye = np.array((0, -.06, -.06))
+    front = np.array((0, tip, low))-eye
+    front /= np.linalg.norm(front)
+    up = np.cross((1., 0, 0), front)
+    angle = np.concatenate(([0], pi*(np.arange(1, rings)/rings)**1.6, [pi]))
+    turn = np.arange(sides)*2*pi/sides
+    ways = np.array([front]+[cos(t)*front+sin(t)*(cos(q)*np.array((1., 0, 0))+sin(q)*up) for t in angle[1:-1] for q in turn]+[-front])
+    far = np.full(len(ways), 1.2-tip)
+    for _ in range(90):
+        far = np.maximum(far-.75*field(eye+ways*far[:, None]), .01)
+    points = eye+ways*far[:, None]
+    bm = bmesh.new()
+    verts = [bm.verts.new(q) for q in points]
+    at_ = lambda i, j: 1+(i-1)*sides+j % sides
+    last = len(verts)-1
+    for i in range(1, rings-1):
+        for j in range(sides):
+            bm.faces.new([verts[q] for q in (at_(i, j), at_(i, j+1), at_(i+1, j+1), at_(i+1, j))])
+    for j in range(sides):
+        bm.faces.new((verts[0], verts[at_(1, j+1)], verts[at_(1, j)]))
+        bm.faces.new((verts[last], verts[at_(rings-1, j)], verts[at_(rings-1, j+1)]))
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    if pale:
+        middles = np.array([f.calc_center_median()[:] for f in bm.faces])
+        for f, inside in zip(bm.faces, own(middles)):
+            f.material_index = int(inside)
+    place = Matrix.Translation(c) @ Matrix.Scale(s, 4)
+    bm.transform(place)
+    skull = _finish(bm, "Skull", mat, .013*s)
+    if pale:
+        if not mat:
+            skull.data.materials.append(None)
+        skull.data.materials.append(pale)
+    out.append(skull)
+
+    def piece(name, material, build):
+        bm = bmesh.new()
+        build(bm)
+        bm.transform(place)
+        return _finish(bm, name, material)
+    out.hard = []
+    if o["nose"] == "button":                           # Wide on top, narrow below, with a soft triangle as on a cat or a bear.
+        k = .30+.85*min(max(r, .085), .17)/.17
+        z0 = low+min(.60*r, .10)
+        y0 = -np.linalg.norm(points[np.argmin(np.abs(points[:, 0])+np.abs(points[:, 2]-z0)+(points[:, 1] > -.2)*9)]-[0, 0, z0])
+
+        def button(bm):
+            bmesh.ops.create_uvsphere(bm, u_segments=28, v_segments=20, radius=1.)
+            for v in bm.verts:
+                x, y, z = v.co
+                v.co = V((x*(.074+.026*z)*k, y0+(y*.048+.010-(.012 if z > 0 else 0))*k, z0+(z*.050-.010*(1-abs(x)))*k))
+        out.hard.append(piece("Nose", dark or _skin("Nose", (.03, .02, .02), .28), button))
+    elif o["nose"] == "nostrils":
+        def holes(bm):
+            for side in (1, -1):
+                spot = np.array((side*.62*r, tip+.30*r, low+.42*r))
+                spot = points[np.argmin(((points-spot)**2).sum(1))]
+                bmesh.ops.create_uvsphere(bm, u_segments=20, v_segments=14, radius=1., matrix=Matrix.Translation(V(spot)*.985) @ Matrix.Rotation(side*.5, 4, "Z") @ Matrix.Diagonal((.15*r, .16*r, .22*r, 1)))
+        out.hard.append(piece("Nostrils", dark or _skin("Nostril", (.02, .012, .012), .6), holes))
+    elif o["nose"] not in (None, "bulb"):
+        raise ValueError("nose is button, bulb, nostrils or None")
+    if o["ears"]:
+        out += ears(plan, mat, o["ears"], inner, c, s, w)
+    out.eyes = {"at": (o["apart"]*w*s+c.x, c.z+.025*s), "size": o["eyes"]*s}
+    out.mouth = {"at": c.z+(low-.42*r)*s, "wide": (.10+1.5*r+1.05*o["muzzle"])*s}
+    return out
+
+
+def _skull(o, tip, low):
+    """The shape of a head as a distance to its skin, below 0 inside, and a test for the part that a pale muzzle colors."""
+    w, r, long = o["wide"], o["snout"], o["muzzle"]
+
+    def egg(p, at, size):
+        q = (p-np.array(at))/np.array(size)
+        a, b = np.linalg.norm(q, axis=1), np.linalg.norm(q/np.array(size), axis=1)
+        return a*(a-1)/np.maximum(b, 1e-9)
+
+    def cone(p, a, b, ra, rb, flat=1.):
+        a, b = np.array(a), np.array(b)
+        d = b-a
+        t = np.clip((p-a) @ d/(d @ d), 0, 1)
+        q = p-a-t[:, None]*d
+        q[:, 2] /= flat
+        return (np.linalg.norm(q, axis=1)-(ra+(rb-ra)*t))*min(1., flat)
+
+    def join(a, b, soft):
+        h = np.maximum(soft-np.abs(a-b), 0)/soft
+        return np.minimum(a, b)-h*h*soft/4
+
+    def nose(p):
+        """Muzzle and the soft pads on both sides of its front."""
+        d = cone(p, (0, -.12, -.12), (0, tip+r, low), o["root"], r, .92)
+        pads = egg(p, (.46*r, tip+.80*r, low-.02*r), (.72*r, .82*r, .72*r))
+        return join(d, pads, .5*r)
+
+    def shape(p):
+        p = p*[1, 1, 1]
+        p[:, 0] = np.abs(p[:, 0])
+        d = egg(p, (0, .03, .07), (.405*w, .47, .43))
+        d = join(d, egg(p, (0, -.03, -.20), ((.27+.06*o["jaw"])*w, .35, .25+.02*o["jaw"])), .16)
+        if o["cheeks"]:
+            k = o["cheeks"]
+            d = join(d, egg(p, ((.20+.05*k)*w, -.20, -.17), (.13+.05*k, .13+.05*k, .14+.04*k)), .15)
+        if o["jaw"] > .6 and long > .5:                 # The deep jaw of a horse.
+            d = join(d, egg(p, (.10*w, -.10, -.26), (.13, .24, .22)), .14)
+        d = join(d, nose(p), .10+.08*min(1., long/.4))
+        if long > .12:                                  # The lower jaw, deep enough for a mouth that opens.
+            d = join(d, cone(p, (0, -.16, -.20-.10*o["jaw"]), (0, tip+1.30*r, low-.72*r), .60*o["root"], .52*r), .07)
+        if o["chin"]:
+            k = o["chin"]
+            d = join(d, egg(p, (0, tip+1.25*r+.10*long, low-.95*r), (.62*r, .75*r+.10*long, (.22+.24*k)*r)), .30*r)
+        if o["brow"]:
+            k = o["brow"]
+            out, thick = o["apart"]+1.1*o["eyes"], .040+.022*k  # Along the skull, and gone where the forehead turns to the side.
+            y = [.03-.47*sqrt(max(.05, 1-(x/.405)**2-.05)) for x in (0, .55*out, out)]
+            line = [(0, y[0]+.75*thick-.04*k, .195-.035*k), (.55*out*w, y[1]+.4*thick-.05*k, .200+.01*k), (out*w, y[2]+1.1*thick, .150+.02*k)]
+            d = join(d, cone(p, line[0], line[1], .8*thick, thick), .10)
+            d = join(d, cone(p, line[1], line[2], thick, .7*thick), .10)
+        if o["nose"] == "bulb":
+            d = join(d, cone(p, (0, -.415, .045), (0, -.475, -.050), .022, .046), .045)
+            d = join(d, egg(p, (.036, -.445, -.064), (.030, .040, .030)), .03)
+            d = join(d, egg(p, (0, tip+.02, low-.42*r+.022), (.085, .035, .026)), .03)
+            d = join(d, egg(p, (0, tip+.022, low-.42*r-.026), (.065, .035, .024)), .03)
+        return d
+
+    def own(p):
+        p = p*[1, 1, 1]
+        p[:, 0] = np.abs(p[:, 0])
+        # Pale around the nose, down over the chin, and a little onto the cheeks.
+        near = nose(p)-.036-.014*np.clip((low-p[:, 2])/.15+.5, 0, 1)
+        return join(-near, -(p[:, 1]+.27+.10*long), .10) > 0
+    return shape, own
+
+
+def _skin(name, color, rough):
+    mat = bpy.data.materials.new(name)
+    base = mat.node_tree.nodes["Principled BSDF"]
+    base.inputs["Base Color"].default_value, base.inputs["Roughness"].default_value = (*color, 1), rough
+    return mat
+
+
+def ears(plan, mat=None, kind="point", inner=None, at=None, size=None, wide=1.):
+    """A pair of cupped ears with bones, called ear.L and ear.R. head() makes them, and any other head can wear them too.
+
+    kind       point, tall, tuft, round, dish, long, flop, leaf, side or human, or your own (base, direction, length, half width, turn, bend, outline)
+    inner      material of the inside
+    at, size   the middle and the height of the skull. None takes them from the head bone"""
+    if isinstance(kind, str) and kind not in EARS:
+        raise ValueError(f"Ears are {', '.join(EARS)}")
+    base, way, long, half, turn, bend, outline = EARS[kind] if isinstance(kind, str) else kind
+    _, a, b = plan["head"]
+    s = size or (b-a).length
+    c = V(at) if at else a+V((0, -.03*s, .52*s))
+    made, steps, across = [], 18, 15
+    for sign, end in ((1, ".L"), (-1, ".R")):
+        now, spot = V(way).normalized(), V((base[0]*wide, base[1], base[2]))-V(way).normalized()*.10*long
+        line, ways = [], []
+        for i in range(steps+1):                        # The middle line, which falls over where the ear is soft.
+            u = i/steps
+            line.append(spot.copy())
+            ways.append(now.copy())
+            fall = radians(bend)/steps*1.9*max(0., 1-abs(u-.42)/.42)
+            axis = now.cross(V((0, 0, -1)))
+            now = Matrix.Rotation(fall, 3, axis.normalized() if axis.length > 1e-4 else V((0, 1, 0))) @ now
+            spot = spot+now*1.10*long/steps
+        front = Matrix.Rotation(radians(turn), 3, "Z") @ V((0, -1, 0))
+        bm, skins = bmesh.new(), ([], [])
+        for i, (p, t) in enumerate(zip(line, ways)):
+            u = i/steps
+            if outline == "point":
+                share = (1-u)**.78*(1-.08*u)+.06
+            elif outline == "round":
+                share = sqrt(max(0., 1-((u-.42)/.60)**2))
+            else:
+                share = max(.04, sin(pi*min(1., max(0., .10+.90*u**.75))))**.75
+            f = (front-t*front.dot(t)).normalized()
+            side = t.cross(f)
+            for j in range(across):
+                v = -cos(pi*j/(across-1))                # Close together at the rim, which is round.
+                x = v*half*share
+                cup = .42*half*share*(v*v)-.16*half*share
+                thick = ((.030+.030*(1-v*v)*(1-.6*u))*(1-v**6)**.5+.007)*(1-.55*u**4)
+                for skin, depth in zip(skins, (cup-.012+thick*.5, cup-.012-thick)):
+                    q = p+side*x+f*depth
+                    skin.append(bm.verts.new((sign*q.x, q.y, q.z)))
+        at_ = lambda i, j: i*across+j
+        inside = []
+        for i in range(steps):
+            for j in range(across-1):
+                quad = (at_(i, j), at_(i, j+1), at_(i+1, j+1), at_(i+1, j))
+                face = bm.faces.new([skins[0][q] for q in quad])
+                if inner and 1 < j < across-3 and i > 2:
+                    inside.append(face)
+                bm.faces.new([skins[1][q] for q in quad[::-1]])
+        rim = [at_(0, j) for j in range(across)]+[at_(i, across-1) for i in range(1, steps+1)]+[at_(steps, j) for j in range(across-2, -1, -1)]+[at_(i, 0) for i in range(steps-1, 0, -1)]
+        for p, q in zip(rim, rim[1:]+rim[:1]):
+            bm.faces.new((skins[0][p], skins[1][p], skins[1][q], skins[0][q]))
+        for face in inside:
+            face.material_index = 1
+        bm.transform(Matrix.Translation(c) @ Matrix.Scale(s, 4))
+        ob = _finish(bm, "ear"+end, mat, .010*s)
+        if inner:
+            if not mat:
+                ob.data.materials.append(None)
+            ob.data.materials.append(inner)
+        made.append(ob)
+        if "ear"+end not in plan.chains:
+            points = [c+V((sign*line[i].x, line[i].y, line[i].z))*s for i in (1, steps//3, 2*steps//3, steps)]
+            plan.chain("ear"+end, "head", points)
+    return made
 
 
 def hand(plan, arm, mat=None, fingers=3, thick=1., wide=1., wrist=None, spread=1.):

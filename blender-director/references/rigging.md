@@ -1,6 +1,6 @@
 # Rig any character
 
-Use `rigs` to give your own model a skeleton that bends smoothly: a person, an animal, a creature with a tail, a robot or a walking plant. The [built-in actor](actors.md) already has one. Animals and creatures also get a [face](#give-it-a-face) and [fur](#fur). Balls, vehicles and most props need no skeleton. Animate those directly.
+Use `rigs` to give your own model a skeleton that bends smoothly: a person, an animal, a creature with a tail, a robot or a walking plant. The [built-in actor](actors.md) already has one. A [cartoon animal or monster](#a-cartoon-animal-or-monster-in-one-line) takes one line. Any creature can get a [face](#give-it-a-face) and [fur](#fur). Balls, vehicles and most props need no skeleton. Animate those directly.
 
 Have a finished model of a person already? [Bring it in with one call](#bring-in-a-finished-person). For anything else, [model it around a plan](#model-plan-bind-pose).
 
@@ -37,45 +37,52 @@ def build(scene, shot, film):
 - Use only models you have the right to use, and keep their license with the film.
 - Building takes about 5 to 20 seconds for each character. Run the [pose test](#test-the-joints) once and look at its pictures.
 
+## A cartoon animal or monster in one line
+
+`cartoon.character` builds a whole character that can act at once: body, hands, feet, head, ears, tail, eyes, mouth, bones and fur.
+
+```python
+import bpy, cartoon, looks, rigs
+
+def build(scene, shot, film):
+    bpy.ops.mesh.primitive_plane_add(size=20)
+    hare = cartoon.character(scene, "Hare", "rabbit", height=1.2, coat=(.45, .40, .33), build=1.2, features={"ears": "flop", "brow": .7})
+    here, there = (0, 1.2, 0), (0, 0, 0)
+    arrive = hare.walk_time(here, there)
+    for f in range(1, scene.frame_end+1):
+        t = (f-1)/scene.render.fps
+        mood = {"happy": rigs.ease((t-arrive)/.4)}
+        hare.pose(f, **hare.alive(t, look=(.6, -4, 1.1), face=mood, **hare.walk(here, there, min(1, t/arrive))))
+    hare.finish()
+    looks.camera(scene, target=(0, 0, .65), azimuth=25, elevation=6, height=1.9)
+    looks.apply(scene, shot["style"], target=(0, 0, .6))
+```
+
+- Kinds: `cat`, `fox`, `dog`, `horse` on four legs, `rabbit`, `squirrel`, `mouse`, `bear`, `monster` on two. `legs=2` or `4` changes that. Two legs come with arms and hands. For people use [`people`](people.md).
+- Make it your own design. `build` goes from .7 for thin to 1.5 for stout, `belly` from 0 to 1.5, `head` is the share of the height that the skull takes, and `arms`, `leg`, `foot`, `broad`, `limbs`, `tail=None` and the other values of `cartoon.BODIES` change the proportions. `coat`, `pale`, `inner` and `iris` are colors.
+- `features` shapes the head with any value of `anatomy.HEADS`: `muzzle`, `snout`, `root`, `cheeks`, `brow`, `jaw`, `chin`, `wide`, `eyes`, `apart`, `nose` and `ears`. A heavy `brow` and a deep `jaw` look tough, large low `eyes` with a small `muzzle` look young.
+- `fur` is `"short"`, `"fluffy"`, a length in meters, or `None` for a soft surface without hairs. Use `None` for small figures in the background, which draw several times faster.
+- It stands at the origin facing −Y. Move it with `at` and `yaw`, or with `walk`. Building takes 10 to 30 seconds.
+- Add clothes, a hat or glasses with [`attach`](#attach-things). For a creature that fits none of the kinds build it from the same parts below.
+
 ## Model, plan, bind, pose
 
 ```python
-import anatomy, bpy, faces, fur, looks, rigs
-from mathutils import Vector
-
-def material(name, color):
-    m = bpy.data.materials.new(name)
-    m.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (*color, 1)
-    return m
-
-def ball(at, size, mat):
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=20, location=at)
-    ob = bpy.context.object
-    ob.scale = size
-    ob.data.materials.append(mat)
-    return ob
+import anatomy, bpy, cartoon, faces, fur, looks, rigs
 
 def make_cat(scene):
-    coat, pale, pink = material("Coat", (.16, .13, .12)), material("Pale", (.75, .72, .70)), material("Nose", (.45, .16, .16))
-    plan = rigs.animal(length=.45, height=.30, width=.10, tail=.32, head=.11)
-    at = lambda bone, end=False: plan[bone][2 if end else 1]        # Start or end of a bone.
-    head = at("head")
-    parts = [ball(head+Vector((0, -.03, .01)), (.070, .065, .062), coat), ball(head+Vector((0, -.085, -.014)), (.034, .026, .024), pale)]
+    coat, pale, pink = cartoon.coat("Coat", (.16, .13, .12)), cartoon.coat("Pale", (.75, .72, .70)), cartoon.coat("Ear", (.45, .20, .18))
+    plan = rigs.animal(length=.45, height=.30, width=.10, tail=.32, head=.12)
+    parts = []
     for side in (".L", ".R"):
         for leg in ("front", "hind"):
             parts += anatomy.limb(plan, leg+side, coat)+anatomy.foot(plan, leg+side, pale, toes=4)
-        x = .035 if side == ".L" else -.035
-        base = head+Vector((x, -.02, .05))
-        tip = base+Vector((x*.3, 0, .06))
-        plan.chain("ear"+side, "head", [base, (base+tip)/2, tip])     # Add your own chains before binding.
-        parts += anatomy.chain(plan, "ear"+side, coat, (.026, .003))
     parts += anatomy.trunk(plan, coat, belly=.3)+anatomy.chain(plan, "tail", coat, (.017, .016))
-    body = rigs.fuse(scene, "Cat", parts, detail=.006)               # One smooth body. Colors carry over.
-    nose = ball(head+Vector((0, -.111, -.002)), (.008, .005, .006), pink)
-    cat = faces.Creature("Cat", scene, plan, [body, nose], hard={nose: "head"},
-                         eyes={"at": (.030, head.z+.026), "size": .0165, "iris": (.30, .42, .06), "pupil": "slit", "iris_size": .7},
-                         mouth={"at": head.z-.018, "wide": .05})
-    fur.grow(cat, length=.012)
+    head = anatomy.head(plan, coat, "cat", pale=pale, inner=pink, size=.13, cheeks=1.)       # With ears and their bones.
+    body = rigs.fuse(scene, "Cat", parts+head, detail=.005)                                  # One smooth body. Colors carry over.
+    cat = faces.Creature("Cat", scene, plan, [body, *head.hard], hard=dict.fromkeys(head.hard, "head"),
+                         eyes={**head.eyes, "iris": (.30, .42, .06), "pupil": "slit", "iris_size": .7}, mouth=head.mouth)
+    fur.grow(cat, length=.008, plush=True)
     return cat
 
 def build(scene, shot, film):
@@ -100,7 +107,7 @@ def build(scene, shot, film):
 
 Imported animals and creatures work too. Convert them to meshes, apply their scale, remove any old skeleton, fit a plan to them and pass all their parts to `Creature`.
 
-## Bodies, hands and feet
+## Bodies, heads, hands and feet
 
 Do not stack a character from balls and cones. `anatomy` gives a plan flesh with real proportions, from a slim adult or a lean cat to a round monster:
 
@@ -111,7 +118,8 @@ for side in (".L", ".R"):
     parts += anatomy.limb(plan, "arm"+side, skin)+anatomy.hand(plan, "arm"+side, skin, fingers=3)
     parts += anatomy.limb(plan, "leg"+side, skin)+anatomy.foot(plan, "leg"+side, skin, toes=3)
 parts += anatomy.trunk(plan, skin, belly=0)                            # After the limbs, so the hips fit them. Up to the neck.
-parts += my_head(plan)                                                 # The head is the character. Shape it yourself, with a muzzle, cheeks and ears.
+head = anatomy.head(plan, skin, "bear", pale=light, muzzle=.3)         # Its shape makes the character.
+parts += head
 body = rigs.fuse(scene, "Hero", parts, detail=.012)
 claws = anatomy.claws(plan, horn)                                      # Optional. Pass it to the rig beside the body.
 ```
@@ -120,6 +128,8 @@ claws = anatomy.claws(plan, horn)                                      # Optiona
 - `trunk` takes `wide`, `deep`, `belly` from 0 to 1.5 and the radius of the `neck`. It fits the distance between the shoulders and between the hips, so change those in the plan first. Add more shapes on top for a hump, a chest or a skirt.
 - `hand` has a thumb and 2, 3 or 4 `fingers` with bones for `grip`, `wave` and [`hands`](#hands-that-act). Three look right on most cartoon characters. It runs from the wrist to the fingertips of the plan, so make that about as long as the face is high, or longer for a cartoon.
 - `foot` has up to 5 `toes`, or 0 for a sock or a shoe. `thick` goes from .8 for slim fingers and toes to 1.4 for a chubby monster, `wide` broadens the palm or the foot.
+- `head` shapes the skull, brow, cheeks, jaw, muzzle, chin, nose and ears as one smooth form. Start from the nearest kind in `anatomy.HEADS` and change its values, or pass your own closed shape instead. `head.eyes` and `head.mouth` hold the right places for the face, and `head.hard` the nose, which stays hard. `ears` makes a pair for any other head.
+- `paint(parts, mat, lambda p, n: p.z < .1)` colors a region before `fuse`: a pale belly, socks, a mask, the tip of a tail. `p` is a point on the skin and `n` its direction outward.
 - `chain` fills a tail, ear or trunk that you added with `plan.chain`. Give it the radii from the root to the tip.
 - `fuse` gives hands and toes a finer skin than the rest, so `detail` can stay coarse.
 
@@ -136,16 +146,16 @@ beast.pose(f, **beast.alive(t, look=(0, -3, 1), face={"happy": .7, "mouth-open":
 beast.pose(f, **beast.feel(t, [(0, {"happy": .5}, ball_at), (1.2, {"afraid": .8}, dog_at)]))
 ```
 
-- Model the head first, as one closed skin from `rigs.fuse` that faces −Y, with a muzzle, cheeks and a nose. Leave the places of the eyes and the mouth smooth. Eyes settle into the skin by themselves and are mirrored. An eye at x = 0 stays alone.
+- Model the head first, with [`anatomy.head`](#bodies-heads-hands-and-feet) or as your own closed skin from `rigs.fuse` that faces −Y, with a muzzle, cheeks and a nose. Leave the places of the eyes and the mouth smooth. Eyes settle into the skin by themselves and are mirrored. An eye at x = 0 stays alone.
 - `eyes` also takes `white`, `pupil` ("round", "slit", "wide"), `iris_size`, `tall` for upright cartoon eyes, `out` for how much of the ball stands out, `turn` for eyes at the side of a head, `open` for sleepy (.4) to wide (.8) lids, `lids` and `rim` for their colors and `socket` for the swelling around them. Large eyes low on the face look young and friendly, small ones high up look old or dangerous.
 - `mouth` also takes `curve` for the line at rest, `inside`, `tongue`, `teeth` with `fangs=True` or `buck=True`, `lips` and `drop` for how far it opens. On a snout a mouth that is as long as the snout opens like a jaw. A beak or a metal jaw is an object of its own: `mouth={"jaw": lower_beak, "hinge": (y, z)}`.
-- Moods and sounds are those of people: `happy`, `sad`, `crying`, `angry`, `afraid`, `surprised`, `pain`, `disgusted`, `say a` and so on. Chains named `ear` and `tail` join in, and `alive` flicks and sways them.
+- Moods and sounds are those of people: `happy`, `sad`, `crying`, `angry`, `afraid`, `surprised`, `pain`, `disgusted`, `laughing`, `sly`, `worried`, `screaming`, `tired`, `say a` and so on. Everyday words such as `smile`, `scared` or `grin` work too. Chains named `ear` and `tail` join in, and `alive` flicks and sways them.
 - `add_face(eyes=..., mouth=..., brows=...)` gives a face to a finished model from [`autorig.person`](#bring-in-a-finished-person) that has none, such as a mannequin or a robot.
 - Look at the face from the front, from the side and with `blink=1` before animating.
 
 ## Fur
 
-`fur.grow(cat, length=.012)` covers a character in fur that takes its colors from the skin, lies in the direction real fur does, stays short on the face, the feet and the ears, and follows every movement. It also works on a plain mesh such as a rug or a hat. `length` is in meters: 1/8 of the head for a cat, 1/5 for a bear, half the head for a yak. `lie` 0 stands up like a chick's down, 1 lies flat like a horse's. `mess` and `clumps` make it wild or wet, `color` dyes it and `dense` below 1 saves time in a crowd. Give the model its pattern with differently colored parts before `fuse`.
+`fur.grow(cat, length=.012)` covers a character in fur that takes its colors from the skin, lies in the direction real fur does, stays short on the face, the feet and the ears, and follows every movement. It also works on a plain mesh such as a rug or a hat. `length` is in meters: 1/8 of the head for a cat, 1/5 for a bear, half the head for a yak. `lie` 0 stands up like a chick's down, 1 lies flat like a horse's. `plush=True` gives the short, even, velvety coat of most cartoon animals, for lengths up to about 1/60 of the height. `mess` and `clumps` make it wild or wet, `color` dyes it and `dense` below 1 saves time in a crowd. Give the model its pattern with differently colored parts before `fuse`.
 
 ## Attach things
 

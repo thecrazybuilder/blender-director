@@ -11,9 +11,9 @@ python3 "$D/study.py" clip reference.mp4 --out work/study --start 12 --seconds 3
 ```
 
 1. Look at every `shots-N.jpg`. Each row is one shot from its first to its last frame. Write one line per shot: who does what, the size of the subject in the picture, the camera height, the light direction and what the viewer should feel.
-2. Copy `plan.json` to `film.json`. It holds every shot with the exact number of frames, so the edit matches from the start. Fill in the style and the actions.
+2. Copy `plan.json` to `film.json`. It holds every shot with the exact number of frames, so the edit matches from the start, with its [fades and dissolves](looks.md#grade). Fill in the style and the actions.
 3. Read `study.json` for each shot:
-   - `begins`: start, cut, dissolve, black or from black, with `fade_in_seconds` and `fade_out_seconds`.
+   - `begins`: start, cut, dissolve, black or from black, with `fade_in_seconds`, `fade_out_seconds` and `dissolve_seconds`.
    - `camera`: how far the picture travels over the whole shot. `right` and `up` count in picture widths, and `closer` is the change in size, so .2 means 20% larger. The `note` says it in words. `path` holds the same move about every half second. Give it to [`looks.travel`](looks.md#framing) to repeat the move.
    - `brightness`, `shadows` and `highlights` from 0 to 100, `warmth` below 0 for cool and above 0 for warm, `colorfulness`, and the main `colors` with their share of the picture.
    - `motion`: how much the picture changes, and `most_motion_at` for the peak. `loudness_db` for the shot, `sound_hits` for sudden sounds in seconds, and `loudness_each_second` for the rise and fall of the whole track.
@@ -38,6 +38,6 @@ python3 "$D/grade.py" match work/film reference.mp4 --start 12 --width 640
 python3 "$D/job.py" work/film --width 640
 ```
 
-It measures each rendered shot against the same moment and stores a [grade](looks.md#grade) in film.json. Nothing renders again. A grade cannot repair a light from the wrong side or a wrong frame. After changing a shot's light, match it again.
+It measures each rendered shot against the same moment and stores a [grade](looks.md#grade) in film.json. Nothing renders again. A grade cannot repair a light from the wrong side or a wrong frame. After changing a shot's light, match it again. Add `--together --ids s010,s020` for shots of one place that should share a single grade, so that nothing jumps at the cut, and `--final` once the final render is done.
 
 The number compares timing, layout, light, color and movement. It does not hear the sound or understand the story, so a high value can still hide a wrong pose or expression. Always look at the sheets, and have [independent reviewers](review.md) watch both clips. To judge one movement at speed, use [a side-by-side clip](compare-clips.md).

@@ -101,7 +101,7 @@ The last step of a professional film is color. Add a `grade` to a shot in film.j
 
 Zero changes nothing, except for `saturation`, where 1 does. Small values such as .1 are visible. `curves` takes exact points for red, green and blue. [Matching a clip](study.md#after-each-draft) writes them for you. Bring shots of one scene close to each other first, then give the whole film one mood. Check skin last. `trial.py` shows the graded picture.
 
-`"fade": [0.5, 1.2]` in a shot brings it in from black in half a second and lets it go out to black in 1.2 seconds. It costs no new render either.
+`"fade": [0.5, 1.2]` in a shot brings it in from black in half a second and lets it go out to black in 1.2 seconds. `"dissolve": 0.8` in a shot lets the shot before it turn into this one within 0.8 seconds, picture and sound. Both shots overlap during that time, so give each enough frames, and the film gets that much shorter. Neither needs a new render.
 
 ## Framing
 

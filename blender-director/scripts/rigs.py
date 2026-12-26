@@ -289,7 +289,7 @@ def fuse(scene, name, parts, detail=.012, smooth=6):
         # Smoothing fills the creases between parts. What it takes from thin parts such as fingers is given back.
         sharp, points = points, relax(points, edges, int(min(45, smooth*(detail/size)**2)), .5)     # Small steps need more of them.
         out = _normals(points, triangles(made))
-        lost = relax(np.maximum(0, ((sharp-points)*out).sum(1)), edges, 3, .5)
+        lost = relax(np.maximum(0, ((sharp-points)*out).sum(1)), edges, int(3*(detail/size)**1.5), .5)
         skins.append((size, points+.95*out*lost[:, None], made))
     joined = _join(skins) if len(skins) > 1 else (skins[0][1], skins[0][2], edges)
     if not joined:                                      # Rare shapes cannot be united. Then everything gets the coarser skin.
@@ -401,16 +401,19 @@ def inside(points, tris, low, size, shape):
             shell[tuple(((spots.reshape(-1, 3)-low)/size).astype(int).T)] = True
     outside = np.zeros(shape, bool)
     outside[0, 0, 0] = True
-    while True:  # Flood the space around the body. What stays dry is inside.
-        before = outside.sum()
-        for _ in range(8):
-            for axis in range(3):
-                o = np.moveaxis(outside, axis, 0)
-                o[1:] |= o[:-1].copy()
-                o[:-1] |= o[1:].copy()
-                outside &= ~shell
-        if outside.sum() == before:
-            return ~outside
+    walls = []
+    for axis in range(3):                               # The last wall before each cell, seen from both ends of every row.
+        for way in (1, -1):
+            s = np.moveaxis(shell, axis, 0)[::way]
+            count = np.arange(1, len(s)+1, dtype=np.int16)[:, None, None]
+            walls.append((axis, way, count, np.maximum.accumulate(s*count, axis=0)))
+    before = 0
+    while (now := np.count_nonzero(outside)) != before:  # Flood the space around the body, a whole row at a time. What stays dry is inside.
+        before = now
+        for axis, way, count, wall in walls:
+            o = np.moveaxis(outside, axis, 0)[::way]
+            o |= np.maximum.accumulate(o*count, axis=0) > wall
+    return ~outside
 
 
 class Field:

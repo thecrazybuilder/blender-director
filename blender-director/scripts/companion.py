@@ -115,7 +115,7 @@ if PRODUCE:
     tool('grade_like_clip','Give rendered shots the colors and contrast of the same moments in a clip. Stores a grade with each shot in film.json. Call start_render again to put the movie together. Nothing renders again. Use it after framing and light are right.',
         {'film':film_arg,'path':{**path_arg,'description':'The clip. '+path_arg['description']},'start':{'type':'number','description':'Seconds into the clip where the film begins','default':0},
          'shots':{'type':'array','items':text,'maxItems':200,'description':'Shot ids. All by default'},'strength':{'type':'number','minimum':.05,'maximum':1,'default':.8},
-         'final':{**flag,'description':'Measure the final render instead of the draft'},'width':{'type':'integer','minimum':64,'maximum':4096,'default':640,'description':'Width of the draft'}},
+         'together':{**flag,'description':'One grade for all chosen shots, for shots of the same place and light'},'final':{**flag,'description':'Measure the final render instead of the draft'},'width':{'type':'integer','minimum':64,'maximum':4096,'default':640,'description':'Width of the draft'}},
         ['film','path'],readOnlyHint=False,idempotentHint=True)
     tool('stop_render','Stop a running render. Finished shots are kept.',{'film':film_arg},['film'],readOnlyHint=False,idempotentHint=True)
 SCHEMAS={t['name']:t['inputSchema'] for t in tools}
@@ -208,7 +208,7 @@ def call(name,a):
         return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},jpeg(Path(answer['sheet']).read_bytes())]
     elif name=='grade_like_clip':
         clip=file(a,MOVIES)
-        answer=grade.match(film,clip,a['start'],','.join(a.get('shots',())) or None,a['strength'],a['final'],a['width'])
+        answer=grade.match(film,clip,a['start'],','.join(a.get('shots',())) or None,a['strength'],a['final'],a['width'],a['together'])
     elif name=='stop_render':answer=studio.stop(film)
     elif name=='estimate_film':
         fps=a.get('fps',24)
@@ -233,7 +233,7 @@ def call(name,a):
         if p.name!='film.json' or p.stat().st_size>16*1024**2:raise ValueError('Use a film.json under 16 MiB')
         f=director.validate(director.load(p))
         s=list(director.timeline(f));off=max(a.get('offset',0),0)
-        answer=dict(fps=f['fps'],total_shots=len(s),total_frames=sum(row['frames'] for row in s),
+        answer=dict(fps=f['fps'],total_shots=len(s),total_frames=director.length(f),
             shots=[{k:row[k] for k in ('id','sequence','offset','frames','style','start') if k in row} for row in s[off:off+min(50,max(1,a.get('limit',25)))]])
     elif name=='inspect_animation':
         p=file(a,['.blend'])

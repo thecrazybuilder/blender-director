@@ -108,30 +108,40 @@ def fit(theirs, ours, strength=.8, most=.16):
     return out
 
 
-def match(root, clip, start=0., ids=None, strength=.8, final=False, width=640):
+def match(root, clip, start=0., ids=None, strength=.8, final=False, width=640, together=False):
     """Measure every rendered shot against the same moment of a clip and store the grade in film.json."""
     import director
     root, clip = director.project(root), Path(clip).resolve(strict=True)
     file = root/"film.json"
     f = director.validate(director.load(file))
+    middle = lambda rows: round(100*sum(rows[k][len(SPOTS)//2] for k in range(3))/3)
     if not 0 < strength <= 1:
         raise ValueError("Use a strength above 0 and up to 1")
-    chosen, found = {s["id"] for s in director.select(f, ids)}, []
+    chosen, found, scene = {s["id"] for s in director.select(f, ids)}, [], []
     for own, s in zip(f["shots"], director.timeline(f)):
         if s["id"] not in chosen:
             continue
         movie = director.cache(root, f, s, final, width)/"movie.mp4"
         if not director.built(root, f, s) or not movie.is_file():
-            raise ValueError(f"Render {s['id']} first with the same width. The grade is measured on finished pictures")
+            raise ValueError(f"{s['id']} has no finished {'final' if final else f'draft at {width} pixels wide'}. "
+                             f"Render it first, or measure the {'draft without --final' if final else 'final render with --final'}. The grade is measured on finished pictures")
         seconds = s["frames"]/f["fps"]
         theirs, wanted = _levels(clip, start+s["offset"]/f["fps"], seconds)
         ours, has = _levels(movie, 0, seconds)
         if max(max(side) for side in theirs) < .03 or max(max(side) for side in ours) < .03:
             found.append(dict(shot=s["id"], note="Black, left as it is"))
             continue
-        middle = lambda rows: round(100*sum(rows[k][len(SPOTS)//2] for k in range(3))/3)
+        if together:
+            scene.append((own, seconds, theirs, ours))
+            continue
         own["grade"] = check(dict(own.get("grade") or {}, curves=fit(theirs, ours, strength)))
         found.append(dict(shot=s["id"], middle_before=middle(ours), middle_of_clip=middle(theirs), colorful_before=round(has, 2), colorful_clip=round(wanted, 2)))
+    if scene:                                           # One grade for all, so nothing jumps between the shots of one place.
+        whole = sum(row[1] for row in scene)
+        theirs, ours = ([[sum(row[1]*row[side][c][k] for row in scene)/whole for k in range(len(SPOTS))] for c in range(3)] for side in (2, 3))
+        for own, *_ in scene:
+            own["grade"] = check(dict(own.get("grade") or {}, curves=fit(theirs, ours, strength)))
+        found.append(dict(shots=[own["id"] for own, *_ in scene], middle_before=middle(ours), middle_of_clip=middle(theirs)))
     director.save(file, f)
     return dict(shots=found, film=str(file), next="Put the movie together again with job.py or start_render. No shot renders again. "
                 "Look at faces first. When a grade is too strong, run it again with a lower strength.")
@@ -157,6 +167,7 @@ def main():
             p.add_argument("clip")
             p.add_argument("--start", type=float, default=0., help="where the film begins in the clip, in seconds")
             p.add_argument("--strength", type=float, default=.8)
+            p.add_argument("--together", action="store_true", help="one grade for all chosen shots, for shots of the same place and light")
             p.add_argument("--final", action="store_true", help="measure the final render instead of the draft")
             p.add_argument("--width", type=int, default=640, help="width of the draft (default 640)")
         p.add_argument("--ids", help="shots, separated by commas")

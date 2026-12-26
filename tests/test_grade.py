@@ -97,8 +97,52 @@ class GradeTest(unittest.TestCase):
             (want, _), (got, _), (raw, _) = (middle(p, a, 1) for p, a in ((self.root/"clip.mp4", start), (self.root/"out.mp4", start), (places[start]/"movie.mp4", 0)))
             self.assertLess(max(abs(a-b) for a, b in zip(want, got)), .06, (want, got, raw))
             self.assertGreater(max(abs(a-b) for a, b in zip(want, raw)), .06)
+            with self.assertRaisesRegex(ValueError, "has no finished final"):
+                grade.match(self.root, self.root/"clip.mp4", final=True)
+            answer = grade.match(self.root, self.root/"clip.mp4", together=True)
+            self.assertEqual(answer["shots"][0]["shots"], ["s0001", "s0002"])
+            film = json.loads((self.root/"film.json").read_text())
+            self.assertEqual(film["shots"][0]["grade"], film["shots"][1]["grade"])
         grade.clear(self.root)
         self.assertNotIn("grade", (self.root/"film.json").read_text())
+
+    def test_dissolves_overlap_picture_and_sound(self):
+        film = director.newfilm(4, 1, 12, "128x72", "custom", "Blends")
+        colors, tones = ("0x202020", "0xe0e0e0", "0x202020", "0xe0e0e0"), (.5, .25, None, .5)
+        for s, color in zip(film["shots"], colors):
+            s["blend"] = s["id"]+".blend"
+            (self.root/s["blend"]).write_bytes(color.encode())
+        plain = [director.cache(self.root, film, s, False, 640) for s in director.timeline(film)]
+        film["shots"][1]["dissolve"], film["shots"][2]["dissolve"] = .5, .25
+        director.validate(film)
+        self.assertEqual(director.length(film), 48-6-3)
+        self.assertEqual([s["offset"] for s in director.timeline(film)], [0, 6, 15, 27])
+        with mock.patch.object(director, "renderer_stamp", lambda: "x"):
+            for s, color, tone, before in zip(director.timeline(film), colors, tones, plain):
+                d = director.cache(self.root, film, s, False, 640)
+                self.assertEqual(d, before, "A dissolve must not ask for a new render")
+                d.mkdir(parents=True)
+                movie(d/"movie.mp4", f"color=c={color}")
+                if tone:
+                    subprocess.run(media.command("-f", "lavfi", "-i", f"aevalsrc={tone}|{tone}:s=48000:d=1", "-c:a", "pcm_s24le", d/"mix.wav"), check=True)
+                director.save(d/"verified.json", {n: director.digest(d/n) for n in ("movie.mp4", "mix.wav") if (d/n).is_file()} | {"renderer": "x"})
+            director.assemble(self.root, film, False, 640, self.root/"out.mp4")
+        self.assertEqual(int(director.verify(self.root/"out.mp4", 39, 12)["nb_frames"]), 39)
+        raw = subprocess.check_output(media.command("-i", self.root/"out.mp4", "-vf", "scale=1:1:flags=area,format=gray", "-f", "rawvideo", "-"))
+        self.assertTrue(all(v < 45 for v in raw[:6]) and all(v > 210 for v in raw[12:15]) and all(v < 45 for v in raw[18:27]) and all(v > 210 for v in raw[27:]), list(raw))
+        self.assertTrue(all(a < b for a, b in zip(raw[6:12], raw[7:12])) and all(a > b for a, b in zip(raw[15:18], raw[16:18])), list(raw))
+        director.verify(self.root/"out.mp4", 39, 12, decode=True)
+        for shot, value, words in ((0, .5, "first shot"), (1, -1, "time in seconds"), (2, .9, "longer than the shot"), (1, "a", "time in seconds")):
+            wrong = json.loads(json.dumps(film))
+            wrong["shots"][shot]["dissolve"] = value
+            with self.assertRaisesRegex(ValueError, words):
+                director.validate(wrong)
+
+    def test_sound_changes_over_smoothly(self):
+        steady = [int.from_bytes(director._crossfade(b"\0\0\x20"*200, b"\0\0\x20"*200)[k:k+3], "little") for k in range(0, 600, 6)]
+        self.assertLess(max(steady)/2**21, 1.42)
+        self.assertGreater(min(steady)/2**21, .99)
+        self.assertEqual(director._crossfade(b"", b""), b"")
 
 
 if __name__ == "__main__":

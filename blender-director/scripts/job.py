@@ -151,7 +151,7 @@ def run(args, root):
         checkpoint("reviewing")
         cuts = [s["offset"]+1 for s in shots]
         report = review.scan(movie, cuts)
-        if report["frames"] != total:
+        if report["frames"] != d.length(film):
             raise ValueError("Decoded length differs from the plan")
         report["movie"] = movie.name
         try:
@@ -159,7 +159,7 @@ def run(args, root):
         except (RuntimeError, OSError, ValueError) as error:
             report["faults"] = [dict(fault="The scenes could not be checked", **{"try": str(error)})]
         d.save(out / "review.json", report)
-        frames = sorted({1+round((total-1)*i/11) for i in range(12)})
+        frames = sorted({1+round((report["frames"]-1)*i/11) for i in range(12)})
         (out / "overview.jpg").write_bytes(review.sheet(movie, frames))
         if not args.no_archive:
             source_zip = out / "project.zip"

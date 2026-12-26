@@ -128,7 +128,7 @@ def moods():
         beast.pose(None, face={mood: .7})
     feeling = beast.feel(1.5, [(0, {"happy": .5}, (0, -2, .5)), (1, {"afraid": .8}, (1, -2, .5))])
     beast.pose(1, **feeling)
-    for wrong in ({"smile": 1}, {"happy": 3}):
+    for wrong in ({"blue": 1}, {"happy": 3}):
         try:
             beast.pose(None, face=wrong)
         except ValueError:
