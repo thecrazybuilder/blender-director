@@ -225,7 +225,7 @@ def recipe(root,f,s):
         known={root/x for x in (stage,*f.get('assets',[]),*s.get('assets',[]))}
         deps.extend(('code/'+p.relative_to(root).as_posix(),digest(p)) for p in sorted(_stage_code(root,f,s)) if p not in known)
         modules=('stage_runner.py','actors.py','looks.py','motion.py','acting.py','sound.py',
-                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','land.py','plants.py','effects.py','strands.py','fur.py','rigs.py','faces.py','touch.py','fabric.py','autorig.py','hand.json','people.py','people_rig.py','people.json','moves.py')
+                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','land.py','plants.py','effects.py','strands.py','fur.py','paws.py','rigs.py','faces.py','touch.py','fabric.py','autorig.py','hand.json','people.py','people_rig.py','people.json','moves.py')
         deps.extend(('tool/'+x,digest(HERE/x)) for x in modules if (HERE/x).exists())
         deps.extend(downloads(root,f,s))
     shot,film=stage_inputs(root,f,s)

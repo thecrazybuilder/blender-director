@@ -40,7 +40,7 @@ def build(scene, shot, film):
 ## Model, plan, bind, pose
 
 ```python
-import bpy, faces, fur, looks, rigs
+import bpy, faces, fur, looks, paws, rigs
 from mathutils import Vector
 
 def material(name, color):
@@ -74,10 +74,9 @@ def make_cat(scene):
     for side in (".L", ".R"):
         for leg, r in (("front", .024), ("hind", .032)):
             hip, knee, ankle = (at(f"{leg}{side} {part}") for part in ("thigh", "shin", "foot"))
-            toes = at(f"{leg}{side} foot", True)
             parts += [ball(hip, (r*1.2, r*1.6, r*1.7), coat), limb(hip, knee, r*1.2, r*.8, coat), ball(knee, (r*.8,)*3, coat),
-                      limb(knee, ankle, r*.8, .014, coat), ball(ankle, (.015,)*3, coat), limb(ankle, toes, .014, .016, coat),
-                      ball(toes, (.018, .026, .015), pale)]
+                      limb(knee, ankle, r*.8, .014, coat), ball(ankle, (.015,)*3, coat)]
+            parts += paws.foot(plan, leg+side, pale, toes=4, ankle=.014)
         x = .035 if side == ".L" else -.035
         base = head+Vector((x, -.02, .05))
         tip = base+Vector((x*.3, 0, .06))
@@ -114,6 +113,23 @@ def build(scene, shot, film):
 5. **Test.** Run the [pose test](#test-the-joints) before animating.
 
 Imported animals and creatures work too. Convert them to meshes, apply their scale, remove any old skeleton, fit a plan to them and pass all their parts to `Creature`.
+
+## Hands and feet
+
+Viewers notice hands and feet first, so do not build them from a few balls. `paws` gives them real proportions and finger bones for `grip`, `wave` and [`hands`](#hands-that-act):
+
+```python
+import paws
+for side in (".L", ".R"):                                                # After plan.leg() and plan.arm(..., human=True), before rigs.fuse().
+    parts += paws.hand(plan, "arm"+side, skin, fingers=3, wrist=.03)     # A thumb and 2, 3 or 4 fingers, as long as the hand in the plan.
+    parts += paws.foot(plan, "leg"+side, skin, toes=3, ankle=.04)        # 0 toes for a sock or a shoe, up to 5.
+claws = paws.claws(plan, horn)                                           # Optional. Pass it to the rig beside the body.
+```
+
+- `wrist` and `ankle` are the radius where the forearm and the shin end. `thick` goes from .8 for slim fingers to 1.4 for a chubby monster, `wide` broadens the palm or the foot. Three fingers look right on most cartoon characters.
+- The hand in the plan runs from the wrist to the fingertips. Make it about as long as the face is high, or larger for a cartoon.
+- `fuse` gives hands and toes a finer skin than the rest, so `detail` can stay coarse.
+- Paws of four-legged animals work the same way with `paws.foot`.
 
 ## Give it a face
 
@@ -155,7 +171,7 @@ plan.arm("claw.L", "body", shoulder=(.1, -.2, .5), elbow=(.25, -.25, .4), wrist=
 plan.chain("trunk", "head", [(0, -.45, .6), (0, -.5, .5), (0, -.52, .38), (0, -.52, .25)])
 ```
 
-The knee or elbow must be slightly bent, because that sets which way it folds. Any number of legs works. Use a chain for a tail, ear, trunk, tentacle, wing or long neck. Its links are named `trunk1`, `trunk2` and so on. A name ending in `.L` gives `ear1.L`.
+Model a person or a creature with human arms (`plan.arm(..., human=True)`) with the arms held 30 to 50 degrees out, so the armpits get clean skin. The arms are lowered beside the body on their own, as far as its shape allows, and all angles count from that standing pose. A long foot of a two-legged character gets its toes and heel on its own, so it rolls as it walks. The knee or elbow must be slightly bent, because that sets which way it folds. Any number of legs works. Use a chain for a tail, ear, trunk, tentacle, wing or long neck. Its links are named `trunk1`, `trunk2` and so on. A name ending in `.L` gives `ear1.L`.
 
 ## Pose
 

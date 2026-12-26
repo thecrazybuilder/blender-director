@@ -65,7 +65,10 @@ def binds():
         assert all(any(g.group == head and g.weight > .5 for g in v.groups) for v in eyes[0].data.vertices)
         rig.pose(None)
         bpy.context.view_layer.update()
-        assert np.abs(points(body)-rest).max() < 1e-4, "The rest pose moved the model"
+        moved = np.abs(points(body)-rest).max(1)        # Arms that were modeled held out are lowered.
+        arms = {g.index for g in body.vertex_groups if g.name.startswith("arm")}
+        still = np.array([not any(g.group in arms for g in v.groups) for v in body.data.vertices])
+        assert moved[still].max() < 1e-4 and (still.all() or moved[~still].max() > .1), "The rest pose moved the model"
 
 
 def walks():
@@ -121,10 +124,35 @@ def stout():
     legs = {g.index for g in body.vertex_groups if g.name.startswith(("leg", "pelvis"))}
     tips = [v for v in body.data.vertices if abs(v.co.x) > .5 and v.co.z < .42]
     assert len(tips) > 20 and max(sum(g.weight for g in v.groups if g.group in legs) for v in tips) < .02, "Fingertips follow the legs"
+    # It is modeled with its arms held out, and stands with them hanging.
+    stands = rig.pose(None)
+    down = (stands["arm.R hand"][0]-stands["arm.R upper"][0]).normalized()
+    assert down.z < -.93 and stands["arm.R hand"][0].x < -.27, down
+    # The side of the body stays where it is when the arm goes up.
+    flank = [v.index for v in body.data.vertices if -.29 < v.co.x < -.2 and .42 < v.co.z < .52 and abs(v.co.y) < .16]
+    seen = []
+    for f, pose in ((1, {}), (2, rig.wave(.45))):
+        rig.pose(f, **pose)
+        scene.frame_set(f)
+        even = body.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices
+        seen.append(np.array([even[i].co[:] for i in flank]))
+    moved = np.linalg.norm(seen[1]-seen[0], axis=1)
+    assert len(flank) > 30 and np.quantile(moved, .95) < .03, np.quantile(moved, [.5, .95, 1])
     for i in range(12, 30):
         tr = rig.pose(None, **rig.wave(i/40))
         start, elbow, hand = (tr[n][0] for n in ("arm.R upper", "arm.R lower", "arm.R hand"))
         assert hand.y < start.y-.03 and hand.z > start.z and elbow.z < start.z-.05 and elbow.y < start.y+.08, (i, start, elbow, hand)
+    # Short legs far apart waddle: the body leans over the foot that carries it. A slim adult keeps the hips nearly level.
+    slim = rigs.Rig("Slim", scene, rigs.person(1.7))
+    for who, least, most in ((rig, 5, 10), (slim, 0, 3)):
+        lean = []
+        for i in range(30, 70):
+            pose = who.walk((0, .9, 0), (0, -.9, 0), i/100)
+            tr = who.pose(None, **pose)
+            stand = min(pose["reach"], key=lambda n: pose["reach"][n].z)
+            tilt = np.degrees(np.arcsin((tr["pelvis"][1] @ Vector((0, 0, 1))).x))
+            lean.append(tilt*(1 if stand.endswith(".L") else -1) if who is rig else abs(tilt))
+        assert least <= max(lean) < most and (who is slim or min(lean) > -1.5), ("stout" if who is rig else "slim", min(lean), max(lean))
     # A hand that is told to go into the belly still stays outside.
     tr = rig.pose(None, reach={"arm.R": (-.05, -.10, .5)})
     assert tr["arm.R hand"][0].y < -.2, tr["arm.R hand"][0]

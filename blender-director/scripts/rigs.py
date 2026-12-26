@@ -107,6 +107,21 @@ class Plan(dict):
             self.limbs[name]["heel"] = V((*V(heel).xy, 0))
         return self
 
+    def sole(self, name):
+        """Split a foot that was drawn as one flat bone, so it rolls from heel to toe. A paw that stands on its toes stays as it is."""
+        spec = self.limbs[name]
+        foot = spec["bones"][2]
+        parent, ankle, tip = self[foot]
+        ahead = V((*(tip-ankle).xy, 0))
+        if "toes" in spec or f"{name} toes" in self or ahead.length < 1.5*ankle.z:
+            return self
+        ball = V((*(ankle+.62*ahead).xy, max(tip.z, .28*ankle.z)))
+        self[foot] = parent, ankle, ball
+        self.bone(f"{name} toes", foot, ball, V((*tip.xy, .85*ball.z)))
+        spec["toes"] = f"{name} toes"
+        spec.setdefault("heel", V((*(ankle-.25*ahead).xy, 0)))
+        return self
+
     def arm(self, name, parent, shoulder, elbow, wrist, fingertips, bend=None, human=False):
         """An arm whose wrist goes where you put it. The elbow of a human arm drops or swings out like a person's."""
         self._limb(name, parent, (shoulder, elbow, wrist, fingertips), ("upper", "lower", "hand"), bend, False)
@@ -248,10 +263,15 @@ def _world_mesh(ob):
 
 def fuse(scene, name, parts, detail=.012, smooth=6):
     """Merge overlapping shapes, such as a torso, neck and legs made of spheres and tubes, into one smooth body.
-    Each area keeps the material of the part it came from. Shapes must be closed. Removes the parts."""
-    verts, faces, materials = [], [], []
+    Each area keeps the material of the part it came from. Shapes must be closed. Removes the parts.
+    A part with a custom property "detail", such as a hand from paws.py, gets a finer skin than the rest."""
+    verts, faces, materials, own = [], [], [], {}
     for ob in parts:
         points, f, mats = _world_mesh(ob)
+        size = min(detail, ob.get("detail", detail))
+        group = own.setdefault(ob.name if size < .8*detail else "", (size, [], []))
+        group[2].extend(tuple(len(group[1])+i for i in face) for face in f)
+        group[1].extend(points.tolist())
         faces += [tuple(len(verts)+i for i in face) for face in f]
         verts += points.tolist()
         materials += mats
@@ -260,11 +280,22 @@ def fuse(scene, name, parts, detail=.012, smooth=6):
     span = np.ptp(np.array(verts), axis=0)
     if np.prod(span/detail+4) > 2e8:
         raise ValueError(f"detail={detail} is too fine for a body of this size. Try {max(span)/200:.3g}")
-    tree = BVHTree.FromPolygons(verts, faces)
-    points, made, edges = fused(verts, faces, detail)
-    if not made:
-        raise ValueError("Nothing was left after merging. Use closed shapes or a smaller detail.")
-    points = relax(points, edges, smooth, .5)
+    tree, skins = BVHTree.FromPolygons(verts, faces), []
+    for size, points, f in sorted(own.values(), key=lambda g: -g[0]):
+        points, made, edges = fused(points, f, size)
+        if not made:
+            raise ValueError("Nothing was left after merging. Use closed shapes or a smaller detail.")
+        # Smoothing fills the creases between parts. What it takes from thin parts such as fingers is given back.
+        sharp, points = points, relax(points, edges, int(min(45, smooth*(detail/size)**2)), .5)     # Small steps need more of them.
+        out = _normals(points, triangles(made))
+        lost = relax(np.maximum(0, ((sharp-points)*out).sum(1)), edges, 3, .5)
+        skins.append((size, points+.95*out*lost[:, None], made))
+    joined = _join(skins) if len(skins) > 1 else (skins[0][1], skins[0][2], edges)
+    if not joined:                                      # Rare shapes cannot be united. Then everything gets the coarser skin.
+        for ob in parts:
+            ob["detail"] = detail
+        return fuse(scene, name, parts, detail, smooth)
+    points, made, edges = joined
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(points.tolist(), [], made)
     kinds = list(dict.fromkeys(materials))
@@ -280,6 +311,42 @@ def fuse(scene, name, parts, detail=.012, smooth=6):
     for ob in parts:
         bpy.data.objects.remove(ob)
     return body
+
+
+def _join(skins):
+    """Unite closed skins of different fineness, and smooth the line where they meet. Returns None if a piece got lost."""
+    made, points, faces = [], np.zeros((0, 3)), []
+    for _, points, faces in skins:
+        mesh = bpy.data.meshes.new("Join")
+        mesh.from_pydata(points.tolist(), [], faces)
+        made.append(bpy.data.objects.new("Join", mesh))
+        bpy.context.scene.collection.objects.link(made[-1])
+    first, *others = made
+    every = np.concatenate([p for _, p, _ in skins])
+    for solver in ("MANIFOLD", "EXACT"):
+        first.modifiers.clear()
+        for ob in others:
+            mod = first.modifiers.new("Join", "BOOLEAN")
+            mod.operation, mod.solver, mod.object = "UNION", solver, ob
+        bpy.context.view_layer.update()
+        points, faces, _ = _world_mesh(first)
+        sides = np.sort([(a, b) for f in faces for a, b in zip(f, (*f[1:], f[0]))] or [(0, 0)], 1)
+        edges, uses = np.unique(sides, axis=0, return_counts=True)
+        whole = len(points) and max(np.abs(points.min(0)-every.min(0)).max(), np.abs(points.max(0)-every.max(0)).max()) < 1e-4
+        if whole and (uses == 2).all():
+            break
+    else:
+        points = None
+    for ob in made:
+        mesh = ob.data
+        bpy.data.objects.remove(ob)
+        bpy.data.meshes.remove(mesh)
+    if points is None:
+        return None
+    trees, rough = [BVHTree.FromPolygons(p.tolist(), f) for _, p, f in skins], max(size for size, *_ in skins)
+    near = np.array([sum(tree.find_nearest(p, 1.8*rough)[0] is not None for tree in trees) > 1 for p in points.tolist()], float)
+    near = relax(near, edges, 6, .5)
+    return relax(points, edges, 24, .5*np.clip(1.5*near, 0, 1)), faces, edges
 
 
 def _borders(mesh, share):
@@ -653,6 +720,9 @@ class Rig(Keyed):
         roots = [n for n, (parent, *_) in plan.items() if parent is None]
         if len(roots) != 1:
             raise ValueError(f"The plan needs exactly one bone without a parent. Found: {', '.join(roots) or 'none'}")
+        legs = [n for n, spec in plan.limbs.items() if spec["planted"]]
+        for leg in legs if len(legs) == 2 else ():
+            plan.sole(leg)
         self.scene, self.plan, self.root, self.misses, self.pushed, self.ways, self.carried = scene, plan, roots[0], [], {}, {}, []
         self.limbs = {n: dict(spec) for n, spec in plan.limbs.items()}
         self.curl = {}
@@ -679,6 +749,7 @@ class Rig(Keyed):
             upper, lower, end = limb["bones"]
             a, b, c = self.joints[upper][1], self.joints[lower][1], self.joints[end][1]
             rig.pose.bones[lower]["bend_axis"] = list((c-a).cross(limb["bend"]).normalized())
+        self.modeled = dict(self.aim), {n: (spec["bend"], spec.get("palm")) for n, spec in self.limbs.items()}
         if plan.stance or plan.fingers:
             self._stand()
         feet = [self.joints[s["bones"][2]][1].z for s in plan.limbs.values() if s["planted"]]
@@ -687,10 +758,38 @@ class Rig(Keyed):
         self.parts = []
         if parts:
             self.bind(parts, hard)
+            self._lower_arms()
+
+    def _lower_arms(self):
+        """Characters are modeled with their arms held out, but nobody stands like that. Let human arms hang beside the body."""
+        import autorig
+        plan, held = self.plan, []
+        for arm, spec in plan.limbs.items():
+            a, _, c = (plan[n][1] for n in spec["bones"])
+            if "palm" in spec and not plan.stance and degrees((c-a).angle(-Z)) > 18:
+                held.append((arm, spec, a, degrees((c-a).angle(-Z))))
+        if not held:
+            return
+        self._shell()
+        for arm, spec, a, wide in held if self.shell else ():
+            points, _, along, _ = self.shell["arms"][arm]
+            b, c = (plan[n][1] for n in spec["bones"][1:])
+            skin, own, s = self.shell["body"][0], (along > 1.2) & (along < 1.8), 1 if a.x >= 0 else -1
+            skin = skin[(skin[:, 0]*s > 0) & (skin[:, 2] < a.z-.35*(c-a).length)]
+            thick = float(np.median(_segment(points[own], np.array(b), np.array(c)))) if own.sum() > 8 else .035*self.shell["size"]
+            if len(skin) and autorig.hang(plan, arm, skin, thick/self.shell["size"], self.shell["size"], int(min(wide, 60))):
+                autorig.face_thigh(plan, arm)
+            else:                                       # No room. It stays as it was modeled.
+                for bone in spec["bones"]:
+                    plan.stance.pop(bone, None)
+        del self.shell
+        if plan.stance:
+            self._stand()
 
     def _stand(self):
         """Pose from the standing pose from here on, so angles mean the same for every model."""
         turned, joints, curl = {}, {}, {}
+        aims, ways = self.modeled
         for digits in self.plan.fingers.values():
             for chain, digit in digits.items():
                 for bone, (_, add, _) in zip(self.plan.chains[chain], digit["bends"]):
@@ -700,12 +799,12 @@ class Rig(Keyed):
             turned[name] = self.plan.stance.get(name) or above @ curl.get(name, Matrix.Identity(3))
             start = joints[parent][1]+above @ (a-self.plan[parent][1]) if parent else a
             joints[name] = parent, start, start+turned[name] @ (b-a)
-            self.aim[name] = turned[name] @ self.aim[name]
+            self.aim[name] = turned[name] @ aims[name]
         self.joints = joints
-        for spec in self.limbs.values():
-            spec["bend"] = turned[spec["bones"][0]] @ spec["bend"]
+        for limb, spec in self.limbs.items():
+            spec["bend"] = turned[spec["bones"][0]] @ ways[limb][0]
             if "palm" in spec:
-                spec["palm"] = turned[spec["bones"][2]] @ spec["palm"]
+                spec["palm"] = turned[spec["bones"][2]] @ ways[limb][1]
         self.curl = {arm: {bone: (turned[self.plan[self.plan.chains[chain][0]][0]] @ digit["axis"], has+add, full)
                            for chain, digit in digits.items() for bone, (has, add, full) in zip(self.plan.chains[chain], digit["bends"])}
                      for arm, digits in self.plan.fingers.items()}
@@ -768,7 +867,7 @@ class Rig(Keyed):
         if soft:
             heads, tails = (np.array([self.plan[n][i] for n in names]) for i in (1, 2))
             whole = np.concatenate(points)
-            ribs = [(names.index(n), *ends) for n, *ends in self.plan.ribs]
+            ribs = [(names.index(n), *ends) for n, *ends in self.plan.ribs or self._flanks(whole, faces)]
             field = Field(whole, faces, *(np.array([*ends, *(rib[i] for rib in ribs)]) for i, ends in ((1, heads), (2, tails))),
                           apart=self._apart([*names, *(names[rib[0]] for rib in ribs)]))
             for extra, (bone, *_) in enumerate(ribs, len(names)):
@@ -864,6 +963,32 @@ class Rig(Keyed):
             for ob, loose in hair:
                 self._clear(ob, loose, covers, .03*small)
         return self
+
+    def _flanks(self, points, faces):
+        """Lines inside the sides of the body, up to the armpits. They keep the flanks of a wide body in place when an arm goes up."""
+        out, tree = [], None
+        for spec in self.limbs.values():
+            if "palm" not in spec:
+                continue
+            a, _, c = (self.plan[n][1] for n in spec["bones"])
+            trunk = [n for n in self._above(spec["bones"][0]) if n not in spec["bones"]][1:][::-1]
+            line = [self.plan[n][1] for n in trunk]+[self.plan[trunk[-1]][2]] if trunk else []
+            if len(line) < 3 or any(q.z <= p.z for p, q in zip(line, line[1:])):
+                continue
+            tree = tree or BVHTree.FromPolygons(points.tolist(), faces)
+            s, heights = 1 if a.x >= 0 else -1, [p.z for p in line]
+            side, last = [], 0.
+            for z in np.linspace(heights[0], a.z-.12*(c-a).length, 9):
+                middle = V((*(np.interp(z, heights, [p[i] for p in line]) for i in (0, 1)), z))
+                hit = tree.ray_cast(middle, V((s, 0, 0)))[0]
+                wide = abs(hit.x-middle.x) if hit else 0.
+                if not wide or last and wide > 1.3*last and wide > abs(a.x-middle.x):
+                    break                               # Here the arm begins.
+                side.append(middle+V((.75*s*wide, 0, 0)))
+                last = wide
+            for p, q in zip(side, side[1:]):
+                out.append((next(n for n in reversed(trunk) if self.plan[n][1].z <= (p.z+q.z)/2 or n == trunk[0]), p, q))
+        return out
 
     def weigh(self, ob, w):
         """Attach a mesh with known weights, one column for each bone of the plan."""
@@ -2216,14 +2341,16 @@ class Rig(Keyed):
         along = .5*t*t if t < 1 else n-1-.5*(n-t)**2 if t > n-1 else t-.5
         # The body sways over the standing foot. It gathers and settles that sway instead of starting or stopping dead.
         side, swing = sin(pi*t)*ease(2*t)*ease(2*(n-t)), cos(pi*t)*fade
-        out["at"] = on_path(along)+face @ V((-.040*size*side, 0, (.016*weight**2-.008-.6*(1-(1-min(.9, step/2)**2)**.5))*size*fade*bounce))
+        # Short legs far apart carry the whole body over each foot. A slim adult has 0 of this waddle, a round monster 1.
+        rock = fade*bounce*full*min(1., max(0., (max(abs(self.home(n).x) for n in legs)/size/.13-1)/2.2))
+        out["at"] = on_path(along)+face @ V((-(.040+.12*rock)*size*side, 0, (.016*weight**2-.008-.6*(1-(1-min(.9, step/2)**2)**.5))*size*fade*bounce))
         lean, twist, roll, tilt = (1.2+3*full)*fade, 6*swing, 2.6*side*fade*bounce, 2*side*fade*bounce
-        turn = {self.root: (0, roll, 0), "spine": (.44*lean, .56*tilt-.8*roll, .4*twist), "chest": (.56*lean, .44*tilt-.2*roll, .6*twist),
-                "head": (-.67*lean, -tilt, -.4*twist)}
+        turn = {self.root: (0, roll-10*rock*side, -5*rock*swing), "spine": (.44*lean, .56*tilt-.8*roll+2*rock*side, .4*twist), "chest": (.56*lean, .44*tilt-.2*roll, .6*twist),
+                "head": (-.67*lean, -tilt+4.5*rock*side, -.4*twist+2*rock*swing)}
         for name, spec in self.limbs.items():
             if not spec["planted"]:  # Arms swing against the leg on their side.
                 forward = (1 if self.home(name).x >= 0 else -1)*swing*full
-                turn[spec["bones"][0]] = (-15*forward+2*fade, 0, 0)
+                turn[spec["bones"][0]] = (-15*forward+2*fade, 6*rock*sin(pi*t-.5), 0)   # Arms hang on while the body rocks.
                 turn[spec["bones"][1]] = (-4*fade-13*max(0., forward), 0, 0)
         out["turn"] = {bone: angles for bone, angles in turn.items() if bone in self.joints}
         return out

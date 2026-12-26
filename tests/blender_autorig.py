@@ -349,9 +349,8 @@ def refuses():
     told("do not match", half)
     told("Use a", tight)
 
-    def post(scene):
-        return [rigs.fuse(scene, "Post", [tube((0, 0, 0), (0, 0, 1.6), .2), tube((-.5, 0, 1.6), (.5, 0, 1.6), .1)], .02)]
-    told("Use ", post)
+    for wide, detail in ((.2, .02), (.24, .022), (.2, .025), (.16, .025), (.24, .015)):
+        told("Use ", lambda scene: [rigs.fuse(scene, "Post", [tube((0, 0, 0), (0, 0, 1.6), wide), tube((-.5, 0, 1.6), (.5, 0, 1.6), .1)], detail)])
     normal = autorig.joints
     autorig.joints = lambda *some: np.max([])           # Whatever comes up empty inside ends the same way.
     try:

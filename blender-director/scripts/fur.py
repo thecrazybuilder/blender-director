@@ -124,7 +124,7 @@ def grow(who, length=.02, color=None, *, parts=None, dense=1., mess=.35, clumps=
     parts   the meshes to cover, or None for the biggest one of a character
     dense   1 is normal. Use more for a close-up and less for a crowd.
     mess, clumps, lie   0 to 1: how much hairs differ, how much their tips stick together, and how flat they lie on the skin
-    face, feet, ears, tail   length around the nose, on hands and feet, on ears and on a tail, against the rest"""
+    face, feet, ears, tail   length around the nose, on hands and feet, on ears and on a tail, against the rest. Fingers get less"""
     rig = who if hasattr(who, "parts") else None
     if parts is None:
         parts = [max((ob for ob in rig.parts if ob.type == "MESH"), key=lambda ob: float(np.prod(np.array(ob.dimensions)+1e-3)))] if rig else [who]
@@ -181,7 +181,7 @@ def _cover(ob, rig, length, color, dense, mess, clumps, lie, share, seed, name):
         kinds = {g.index: g.name for g in ob.vertex_groups}
         ends = {bone: share["feet"] for spec in rig.limbs.values() for bone in (spec["bones"][2], spec.get("toes")) if bone}
         ends.update({link: share["ears" if chain.startswith("ear") else "tail"] for chain, links in rig.plan.chains.items() if chain.startswith(("ear", "tail")) for link in links})
-        ends.update({link: share["feet"] for digits in rig.plan.fingers.values() for chain in digits for link in rig.plan.chains[chain]})
+        ends.update({link: .4*share["feet"] for digits in rig.plan.fingers.values() for chain in digits for link in rig.plan.chains[chain]})
         factor = np.array([sum(g.weight*ends.get(kinds[g.group], 1.) for g in v.groups)/max(1e-6, sum(g.weight for g in v.groups)) if v.groups else 1. for v in mesh.vertices])
         long *= rigs.relax(factor, edges, 6, .5)
     bald = np.zeros(len(at), bool)
