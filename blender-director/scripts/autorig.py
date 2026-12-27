@@ -613,7 +613,9 @@ def hang(plan, arm, skin, thick, size, most=24):
         # A sleeve may press against the shirt. Forearms and hands stay clear of the hips.
         spots = np.array([a+down*(b-a).length, *(elbow+bent*(c-b).length*t for t in (.33, .67, 1)), *(wrist+(tip-wrist)*t for t in (.35, .7))])
         gap = np.array([np.linalg.norm(skin-p, axis=1).min() for p in spots])/size
-        clear = (gap > np.array([.5, .65, .65, .75, .65, .6])*thick+.004).all()
+        level = [skin[(np.abs(skin[:, 1:]-p[1:]) < .025*size).all(1), 0]*s for p in spots]
+        beside = all(not len(x) or p[0]*s > x.max() for x, p in zip(level, spots))      # Deep inside wide hips is far from the skin too.
+        clear = beside and (gap > np.array([.5, .65, .65, .75, .65, .6])*thick+.004).all()
         if clear:
             break
     first = (b-a).normalized().rotation_difference(down).to_matrix()

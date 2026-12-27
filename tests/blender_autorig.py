@@ -238,6 +238,21 @@ def low_hands():
                 assert share > .6, f"{finger}{side} has only {share:.2f} of its own skin"
 
 
+def wide_hips():
+    """Arms of someone with narrow shoulders and wide hips hang beside the hips, not inside them."""
+    plan = rigs.Plan().bone("chest", None, (0, 0, 1.), (0, 0, 1.3))
+    turns = np.linspace(0, 2*pi, 10, endpoint=False)    # A simple model with few points, so a hand can be far from all of them.
+    skin = np.array([(w*cos(a), .75*w*sin(a), z) for z in np.arange(.5, 1.2, .11) for w in [.08+.11*np.exp(-((z-.83)/.13)**2)] for a in turns])
+    for s, side in rigs.SIDES:
+        plan.arm("arm"+side, "chest", (s*.11, 0, 1.25), (s*.32, .012, 1.25), (s*.53, 0, 1.25), (s*.60, 0, 1.25), human=True)
+        assert autorig.hang(plan, "arm"+side, skin, .024, 1.68)
+        upper, lower, hand = plan.limbs["arm"+side]["bones"]
+        at = Vector((s*.11, 0, 1.25))
+        for bone in (upper, lower):
+            at = at+plan.stance[bone] @ (plan[bone][2]-plan[bone][1])
+        assert s*at.x > .18, f"The hand hangs at {s*at.x:.3f}, inside hips of .190"
+
+
 def lifted_arms():
     """The sides of the body and the clothes on them stay when arms go up that hung close to them."""
     scene = fresh()
@@ -361,7 +376,7 @@ def refuses():
 
 if __name__ == "__main__":
     chosen = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
-    for test in (finds, moves, dressed, cloth, low_hands, lifted_arms, files, refuses):
+    for test in (finds, moves, dressed, cloth, low_hands, wide_hips, lifted_arms, files, refuses):
         if not chosen or test.__name__ in chosen:
             test()
             print("Passed", test.__name__, flush=True)

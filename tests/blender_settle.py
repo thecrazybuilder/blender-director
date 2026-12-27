@@ -69,6 +69,9 @@ def stand(mood, **more):
 calm, sad, joy = stand({}), stand({"sad": 1}), stand({"happy": 1})
 assert calm[0].z-sad[0].z > .05 and calm[1]-sad[1] > 15 and joy[0].z > sad[0].z+.05, (calm, sad, joy)
 assert abs(stand({"sad": 1}, body=0)[0].z-calm[0].z) < .02
+wave = bear.wave(.5)                                    # A mood leaves the arm that waves alone.
+glad = bear.feel(3., [(0, {"afraid": 1})], **wave)["turn"]
+assert abs(glad[bear.limbs["arm.R"]["bones"][1]][0]-wave["turn"][bear.limbs["arm.R"]["bones"][1]][0]) < 8, (glad, wave["turn"])
 assert bear.feel(3., [(0, {"afraid": 1})])["turn"][bear.limbs["arm.L"]["bones"][1]][0] < -40
 
 # A raised hand is beside the head and its ears.

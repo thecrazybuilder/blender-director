@@ -288,7 +288,7 @@ class Faced(rigs.Rig):
         bend = {"spine": (stance[0], 0), "chest": (stance[1]-1.6*stirred*breath, 0), "neck": (stance[2]+.8*stirred*breath, .4*stance[6]),
                 "head": (stance[3]+.5*stirred*breath, .6*stance[6])}
         for limb, spec in self.limbs.items() if not pose.get("move") else ():
-            if "palm" in spec:
+            if "palm" in spec and spec["bones"][2] not in turn:         # An arm that waves is posed down to the hand already.
                 s, shoulder = 1 if self.joints[spec["bones"][0]][1].x >= 0 else -1, self.joints[spec["bones"][0]][0]
                 bend[shoulder] = (0, -s*min(stance[4], 13))
                 if limb not in (pose.get("reach") or {}):
