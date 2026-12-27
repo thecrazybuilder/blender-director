@@ -584,7 +584,8 @@ class Human(Keyed):
         colors.setdefault('nail',''.join(f'{round(lerp(int(skin[i:i+2],16),c,.38)):02x}' for i,c in ((0,244),(2,200),(4,168))))
         for key,hexcode in colors.items():
             mat=bpy.data.materials.new(name+' | '+key)
-            mat.use_nodes=True
+            if not mat.node_tree:
+                mat.use_nodes=True
             bsdf=mat.node_tree.nodes.get('Principled BSDF')
             mat.diffuse_color=bsdf.inputs['Base Color'].default_value=color(hexcode.lstrip('#'))
             rough=.34 if key in ('gold','pupil','iris','glint') else .55 if key in ('skin','leather') else .72

@@ -127,7 +127,8 @@ def _mount(a,g):
     idx={}
     for m,c in DETAIL.items():
         mat=bpy.data.materials.new('Rowan | '+m)
-        mat.use_nodes=True
+        if not mat.node_tree:
+            mat.use_nodes=True
         node=mat.node_tree.nodes.get('Principled BSDF')
         node.inputs['Base Color'].default_value=mat.diffuse_color=actors.color(c)
         node.inputs['Roughness'].default_value=.36 if m in ('wire','brass') else .79

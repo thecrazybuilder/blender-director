@@ -18,7 +18,8 @@ def build(scene, hour=10, minute=10):
     def material(name, value, glow=0, metal=0, rough=.4, unlit=False):
         m=bpy.data.materials.new("Alpine • "+name)
         m.diffuse_color=color(value)
-        m.use_nodes=True
+        if not m.node_tree:
+            m.use_nodes=True
         nodes=m.node_tree.nodes
         links=m.node_tree.links
         n=nodes.get("Principled BSDF")

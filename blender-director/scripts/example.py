@@ -80,7 +80,8 @@ def build(scene, shot, film):
     palette=list(dict.fromkeys(colors))
     for c in palette:
         m=bpy.data.materials.new('Overlook • '+c)
-        m.use_nodes=True
+        if not m.node_tree:
+            m.use_nodes=True
         bs=m.node_tree.nodes.get('Principled BSDF')
         m.diffuse_color=bs.inputs['Base Color'].default_value=actors.color(c)
         bs.inputs['Roughness'].default_value=.84

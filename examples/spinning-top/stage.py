@@ -1,7 +1,8 @@
 import bpy,looks,math
 def material(name,color):
     m=bpy.data.materials.new(name)
-    m.use_nodes=True
+    if not m.node_tree:
+        m.use_nodes=True
     m.diffuse_color=(*color,1)
     m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value=(*color,1)
     return m
