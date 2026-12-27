@@ -138,7 +138,7 @@ class StudioCast(unittest.TestCase):
         self.known(BLEND)
         moss = studio_cast.add(self.film, "moss", picture=False)
         source = self.film/"CREDITS.txt"
-        original = source.read_bytes()+b"\nVoice cast by Lee\n"
+        original = source.read_bytes()+b"\r\nVoice cast by Lee\n"
         source.write_bytes(original)
         fern = self.add_second()
         self.assertIn("assets/cast/fern.json", fern["tell"])
@@ -148,6 +148,7 @@ class StudioCast(unittest.TestCase):
         out = self.film/"delivery"
         out.mkdir()
         delivered = studio_cast.export_credits(self.film, out)
+        self.assertTrue(delivered.read_bytes().startswith(original))
         self.assertEqual(delivered.read_text(encoding="utf-8").splitlines().count("Characters"), 1)
         for note in (moss, fern):
             self.assertEqual(delivered.read_text(encoding="utf-8").count(note["credit"]), 1)

@@ -202,7 +202,8 @@ def export_credits(film, out):
         data = original or _credit_text(lines)
         if original and missing:
             newline = b"\r\n" if b"\r\n" in original else b"\n"
-            data = original.rstrip(b"\r\n") + 2*newline + newline.join(line.encode("utf-8") for line in missing) + newline
+            gap = newline if original.endswith((b"\r", b"\n")) else 2*newline
+            data = original + gap + newline.join(line.encode("utf-8") for line in missing) + newline
     with target.open("xb") as file:
         file.write(data)
     return target
