@@ -65,7 +65,10 @@ def binds():
         assert all(any(g.group == head and g.weight > .5 for g in v.groups) for v in eyes[0].data.vertices)
         rig.pose(None)
         bpy.context.view_layer.update()
-        assert np.abs(points(body)-rest).max() < 1e-4, "The rest pose moved the model"
+        moved = np.abs(points(body)-rest).max(1)        # Arms that were modeled held out are lowered.
+        arms = {g.index for g in body.vertex_groups if g.name.startswith("arm")}
+        still = np.array([not any(g.group in arms for g in v.groups) for v in body.data.vertices])
+        assert moved[still].max() < 1e-4 and (still.all() or moved[~still].max() > .1), "The rest pose moved the model"
 
 
 def walks():
@@ -103,6 +106,102 @@ def walks():
                 assert max((home[n][0]-last[n][0]).length for n in home) < .01, (gait, end, "did not settle")
 
 
+def stops():
+    """A way with pauses: the feet stay down, nobody jumps between two parts, and people take fitting steps."""
+    rig = rigs.Rig("Shy", fresh(), rigs.person())
+    a, b, c = (0, 1, 0), (0, .2, 0), (1.2, -.6, 0)
+    way, before = [(0, a), (1.6, b), (2.4, b), (4.6, c)], None
+    for f in range(-3, 121):
+        tr = rig.pose(None, **rig.go(f/24, way))
+        now = [tr[n][0].copy() for n in (rig.root, "head", "leg.L foot", "leg.R foot")]
+        if before:
+            jumps = [(p-q).length for p, q in zip(now, before)]
+            assert max(jumps[:2]) < .07 and max(jumps) < .20, (f, jumps)
+            assert min(jumps[2:]) < .03, (f, "both feet fly", jumps)
+        before = now
+    assert not [m for m in rig.misses if m[2] > .01], rig.misses[:4]
+    home = rig.pose(None)[rig.root][0]
+    ends = (tr[rig.root][0]-Vector(c)).length-home.length, rig.go(1.7, way)["at"]
+    assert abs(ends[0]) < .02 and np.allclose(ends[1], b, atol=1e-5), ends
+    for wrong, words in (([(0, a), (.3, c)], "too fast"), ([(1, a), (0, b)], "in order")):
+        try:
+            rig.go(.1, wrong)
+        except ValueError as error:
+            assert words in str(error), error
+        else:
+            raise AssertionError(words)
+
+
+def waves():
+    """A big wave dips the body, tilts the head and swings the hand further. A calm one keeps the body still. The elbow never locks."""
+    rig = rigs.Rig("Glad", fresh(), rigs.person())
+    seen = {}
+    for big in (1, 2):
+        poses = [rig.pose(None, **rig.wave(k/72, big=big)) for k in range(73)]
+        hips, hand = ([tr[n][0] for tr in poses] for n in (rig.root, "arm.R hand"))
+        shoulder = [tr["arm.R upper"][0] for tr in poses]
+        long = sum((rig.joints[n][2]-rig.joints[n][1]).length for n in ("arm.R upper", "arm.R lower"))
+        assert max((p-q).length for p, q in zip(hand[16:56], shoulder[16:56])) < .96*long, big
+        assert max((p-q).length for p, q in zip(hand, hand[1:])) < .16, "The hand jumps"
+        assert (hips[0]-hips[-1]).length < .003
+        seen[big] = np.ptp([p.z for p in hips]), max(p.z for p in hand), np.ptp([p.x for p in hand[22:48]])
+    assert seen[1][0] < .01 and .03 < seen[2][0] < .12, seen
+    assert seen[2][1] > seen[1][1]+.03 and seen[2][2] > 1.2*seen[1][2], seen
+    assert not [m for m in rig.misses if m[2] > .01], rig.misses[:4]
+
+
+def stout():
+    """A round body with short, thick arms: hands beside the thighs stay hands, and a raised arm is not thrown behind the back."""
+    scene, plan = fresh(), rigs.Plan()
+    plan.bone("pelvis", None, (0, 0, .34), (0, 0, .42)).bone("spine", "pelvis", (0, 0, .42), (0, 0, .56)).bone("chest", "spine", (0, 0, .56), (0, 0, .72))
+    plan.bone("neck", "chest", (0, 0, .72), (0, 0, .78)).bone("head", "neck", (0, 0, .78), (0, 0, 1.2))
+    parts = [ball((0, .01, .50), (.27, .23, .29)), ball((0, 0, .97), (.29, .25, .235))]
+    for s, side in rigs.SIDES:
+        plan.leg("leg"+side, "pelvis", (s*.13, 0, .34), (s*.135, -.015, .19), (s*.135, 0, .05), (s*.14, -.10, .016))
+        plan.bone("shoulder"+side, "chest", (s*.05, 0, .70), (s*.23, 0, .69))
+        plan.arm("arm"+side, "shoulder"+side, (s*.23, 0, .69), (s*.36, .012, .56), (s*.47, 0, .43), (s*.545, -.005, .34), human=True)
+        parts += [tube((s*.13, 0, .38), (s*.135, 0, .05), .1), ball((s*.14, -.05, .05), (.085, .135, .055)), tube((s*.23, 0, .69), (s*.36, .012, .56), .07),
+                  tube((s*.36, .012, .56), (s*.47, 0, .43), .061), ball((s*.36, .012, .56), (.066,)*3), ball((s*.49, 0, .405), (.066, .045, .066)),
+                  tube((s*.50, 0, .39), (s*.545, 0, .325), .03)]
+    body = rigs.fuse(scene, "Stout", parts, detail=.014)
+    rig = rigs.Rig("Stout", scene, plan, [body])
+    legs = {g.index for g in body.vertex_groups if g.name.startswith(("leg", "pelvis"))}
+    tips = [v for v in body.data.vertices if abs(v.co.x) > .5 and v.co.z < .42]
+    assert len(tips) > 20 and max(sum(g.weight for g in v.groups if g.group in legs) for v in tips) < .02, "Fingertips follow the legs"
+    # It is modeled with its arms held out, and stands with them hanging.
+    stands = rig.pose(None)
+    down = (stands["arm.R hand"][0]-stands["arm.R upper"][0]).normalized()
+    assert down.z < -.93 and stands["arm.R hand"][0].x < -.27, down
+    # The side of the body stays where it is when the arm goes up.
+    flank = [v.index for v in body.data.vertices if -.29 < v.co.x < -.2 and .42 < v.co.z < .52 and abs(v.co.y) < .16]
+    seen = []
+    for f, pose in ((1, {}), (2, rig.wave(.45))):
+        rig.pose(f, **pose)
+        scene.frame_set(f)
+        even = body.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices
+        seen.append(np.array([even[i].co[:] for i in flank]))
+    moved = np.linalg.norm(seen[1]-seen[0], axis=1)
+    assert len(flank) > 30 and np.quantile(moved, .95) < .03, np.quantile(moved, [.5, .95, 1])
+    for i in range(12, 30):
+        tr = rig.pose(None, **rig.wave(i/40))
+        start, elbow, hand = (tr[n][0] for n in ("arm.R upper", "arm.R lower", "arm.R hand"))
+        assert hand.y < start.y-.03 and hand.z > start.z and elbow.z < start.z-.05 and elbow.y < start.y+.08, (i, start, elbow, hand)
+    # Short legs far apart waddle: the body leans over the foot that carries it. A slim adult keeps the hips nearly level.
+    slim = rigs.Rig("Slim", scene, rigs.person(1.7))
+    for who, least, most in ((rig, 5, 10), (slim, 0, 3)):
+        lean = []
+        for i in range(30, 70):
+            pose = who.walk((0, .9, 0), (0, -.9, 0), i/100)
+            tr = who.pose(None, **pose)
+            stand = min(pose["reach"], key=lambda n: pose["reach"][n].z)
+            tilt = np.degrees(np.arcsin((tr["pelvis"][1] @ Vector((0, 0, 1))).x))
+            lean.append(tilt*(1 if stand.endswith(".L") else -1) if who is rig else abs(tilt))
+        assert least <= max(lean) < most and (who is slim or min(lean) > -1.5), ("stout" if who is rig else "slim", min(lean), max(lean))
+    # A hand that is told to go into the belly still stays outside.
+    tr = rig.pose(None, reach={"arm.R": (-.05, -.10, .5)})
+    assert tr["arm.R hand"][0].y < -.2, tr["arm.R hand"][0]
+
+
 def guide():
     """The code in the rigging guide runs as written, and directions mean what it says."""
     text = (ROOT/"blender-director/references/rigging.md").read_text(encoding="utf-8")
@@ -113,7 +212,7 @@ def guide():
     scene.frame_end = 48
     stage["build"](scene, {"style": "clay"}, {})
     assert scene.camera and len([o for o in scene.objects if o.type == "ARMATURE"]) == 1
-    exec(blocks[1], creature)
+    exec(next(block for block in blocks if "rigs.Plan()" in block), creature)
     plan = creature["plan"]
     assert plan.chains["trunk"] == ["trunk1", "trunk2", "trunk3"]
     rig = rigs.Rig("Creature", fresh(), plan)
@@ -171,6 +270,6 @@ def catches():
 
 
 if __name__ == "__main__":
-    for test in (binds, walks, guide, catches):
+    for test in (binds, walks, stops, waves, stout, guide, catches):
         test()
         print("Passed", test.__name__, flush=True)

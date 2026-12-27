@@ -1,11 +1,11 @@
 """Shot planner, selective builds and restartable film assembly. Python 3.10+."""
 from pathlib import Path
-import argparse, ast, subprocess, json, os, sys, tempfile, shutil, re, hashlib, math, platform
+import argparse, ast, math, subprocess, json, os, sys, tempfile, shutil, re, hashlib, platform
 from functools import lru_cache
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
-import media
+import grade, media
 GENERATED = {'scenes','cache','progress','deliveries'}
 STYLES = ('cinematic','cel','clay','ink','neon','realistic','custom')
 def add_homebrew():
@@ -107,13 +107,28 @@ def _project_paths(row,keys):
     if 'assets' in row:
         row['assets']=[p.replace('\\','/') for p in row['assets']]
 
+def fades(shot,fps):
+    """FFmpeg filters for "fade": [seconds in from black, seconds out to black]."""
+    long,fade=shot['frames']/fps,shot.get('fade') or (0,0)
+    if not (isinstance(fade,(list,tuple)) and len(fade)==2 and all(type(t) in (int,float) and t>=0 for t in fade) and sum(fade)<=long):
+        raise ValueError(f"fade in {shot['id']} takes two numbers, the seconds to come in from black and to go out, no longer together than the shot")
+    return ','.join(f'fade=t={way}:st={at:.4f}:d={t:.4f}' for way,at,t in (('in',0,fade[0]),('out',long-fade[1],fade[1])) if t)
+
+def overlap(shot,fps):
+    """Frames that a shot shares with the one before it. "dissolve": seconds in which the picture and the sound change over."""
+    return round(shot.get('dissolve',0)*fps)
+
 def validate(f):
     shots=f['shots']
     _project_paths(f,('mix','score'))
     if not shots or type(f['fps'])!=int or not 1<=f['fps']<=120:raise ValueError('Specify integer fps, 1–120, and at least one shot')
     if any(type(f[k])!=int or f[k]%2 or f[k]<16 for k in ('width','height')):raise ValueError('Even pixel dimensions required')
+    if f.get('engine') not in (None,'eevee','cycles'):raise ValueError('Set engine in film.json to "eevee" or "cycles", or leave it out')
+    if f.get('grade'):grade.check(f['grade'])
     seen=set()
     for s in shots:
+        if s.get('grade'):grade.check(s['grade'])
+        fades(s,f['fps'])
         _project_paths(s,('script','blend','audio'))
         key=s['id']
         if not re.fullmatch('[a-zA-Z][a-zA-Z0-9_-]{0,63}',key) or key.lower() in seen:raise ValueError('Invalid or duplicate shot id '+key)
@@ -121,11 +136,20 @@ def validate(f):
         if type(s['frames'])!=int or s['frames']<1:raise ValueError('Invalid frame count for '+key)
         if s.get('style',f['style']) not in STYLES:raise ValueError('Unknown style in '+key)
         if type(s.get('start',1))!=int:raise ValueError('Invalid start frame')
+        if type(s.get('dissolve',0)) not in (int,float) or s.get('dissolve',0)<0:raise ValueError(f"dissolve in {key} is the time in seconds in which the shot before it turns into this one")
+    if overlap(shots[0],f['fps']):raise ValueError(f"{shots[0]['id']} is the first shot, so nothing can dissolve into it. Use fade to bring it in from black")
+    for s,after in zip(shots,shots[1:]+[{}]):
+        if overlap(s,f['fps'])+overlap(after,f['fps'])>s['frames']:raise ValueError(f"The dissolves at both ends of {s['id']} take longer than the shot")
     return f
+
+def length(f):
+    """Frames of the finished film. Dissolves overlap two shots, so it can be shorter than all shots together."""
+    return sum(s['frames']-overlap(s,f['fps']) for s in f['shots'])
 
 def timeline(f):
     offset=0
     for s in f['shots']:
+        offset-=overlap(s,f['fps'])
         yield {**s,'start':s.get('start',1),'style':s.get('style',f['style']),'offset':offset}
         offset+=s['frames']
 
@@ -145,7 +169,7 @@ def source(root,s):
 
 @lru_cache(maxsize=4096)
 def _code(path,size,mtime,ctime):
-    """Film-wide values that a Python file mentions, the modules it imports and every name it imports."""
+    """Film-wide values that a Python file mentions, the modules it imports and every name that could lead to another file."""
     text=path.read_text(encoding='utf-8',errors='replace')
     # Any bare or quoted mention counts. A method such as style.title() does not.
     uses=frozenset(re.findall(r'(?<![.\w])(offset|title)\b',text))
@@ -155,22 +179,25 @@ def _code(path,size,mtime,ctime):
     modules|={n.module.split('.')[0] for n in nodes if isinstance(n,ast.ImportFrom) and n.module and not n.level}
     names={part for n in nodes if isinstance(n,(ast.Import,ast.ImportFrom)) for a in n.names for part in a.name.split('.')}
     names|={part for n in nodes if isinstance(n,ast.ImportFrom) and n.module for part in n.module.split('.')}
+    texts=[n.value for n in nodes if isinstance(n,ast.Constant) and isinstance(n.value,str)]
+    names|={Path(t).stem for t in texts if t.endswith('.py')}
+    if re.search(r'\b(importlib|__import__)\b',text):names|={part for t in texts if len(t)<200 for part in re.findall(r'\w+',t)}
     return uses,frozenset(modules),frozenset(names)
 
 def _stage_code(root,f,s):
-    """This shot's stage and any helper it could import, declared or not. Skip unrelated shots' stages."""
+    """This shot's stage and every helper it leads to, declared or not. A file that nothing imports does not count."""
     files={root/s.get('script','stage.py'),*(root/x for x in f.get('assets',[])+s.get('assets',[]) if x.endswith('.py'))}
-    others={root/x.get('script','stage.py') for x in f['shots'] if not x.get('blend')}-files
+    others={}
     for folder,children,names in os.walk(root):
         children[:]=[c for c in children if not c.startswith('.') and c not in GENERATED|{'__pycache__','node_modules','venv'}]
-        files.update(p for n in names if n.endswith('.py') and (p:=Path(folder)/n) not in others)
+        others.update((Path(folder)/n,Path(folder).name if n=='__init__.py' else n[:-3]) for n in names if n.endswith('.py'))
     def read(p):
         st=p.stat()
         return _code(p,st.st_size,st.st_mtime_ns,st.st_ctime_ns)
     code={p:read(p) for p in files if p.is_file()}
-    while True:  # A stage can import another shot's stage.
+    while True:  # A helper can import another one.
         wanted=set().union(*(names for _,_,names in code.values()))
-        more={p for p in others-code.keys() if p.stem in wanted and p.is_file()}
+        more={p for p,name in others.items() if p not in code and name in wanted}
         if not more:return code
         code.update((p,read(p)) for p in more)
 
@@ -179,8 +206,8 @@ def stage_inputs(root,f,s):
     them, so moving a shot or renaming the film keeps finished work. A use missed here fails with a
     KeyError rather than leaving a stale scene."""
     uses=set() if s.get('blend') else set().union(*(u for u,_,_ in _stage_code(root,f,s).values()))
-    return ({k:v for k,v in s.items() if k!='offset' or 'offset' in uses},
-            {k:v for k,v in f.items() if k!='shots' and (k!='title' or 'title' in uses)})
+    return ({k:v for k,v in s.items() if k not in ('grade','fade','dissolve') and (k!='offset' or 'offset' in uses)},
+            {k:v for k,v in f.items() if k not in ('shots','grade') and (k!='title' or 'title' in uses)})
 
 def reserved(name):
     """Tool and Blender modules load before a film's own helpers of the same name."""
@@ -194,11 +221,12 @@ def check_helpers(root,f,s):
                                  f"To fix it, rename yours, for example to film_{name}.py.")
 
 def downloads(root,f,s):
-    """Saved Poly Haven assets that this shot mentions, so adding one leaves other finished shots alone."""
-    notes=sorted((root/'assets'/'polyhaven').glob('[!.]*/asset.json'))
+    """Saved Poly Haven assets, characters, people and movements that this shot mentions, so adding one leaves other finished shots alone."""
+    notes={('polyhaven/'+p.parent.name):p for p in sorted((root/'assets'/'polyhaven').glob('[!.]*/asset.json'))}
+    notes|={(kind+'/'+p.stem):p for kind in ('people','moves','cast') for p in sorted((root/'assets'/kind).glob('[!.]*.json'))}
     if not notes:return []
     text=json.dumps([s,f.get('continuity')])+''.join(p.read_text(encoding='utf-8',errors='replace') for p in _stage_code(root,f,s))
-    return [('polyhaven/'+n.parent.name,digest(n)) for n in notes if n.parent.name in text]
+    return [(key,digest(p)) for key,p in notes.items() if key.split('/')[1] in text]
 
 def recipe(root,f,s):
     # Absolute checkout paths and filesystem timestamps differ across fresh workers.
@@ -207,8 +235,10 @@ def recipe(root,f,s):
     if not s.get('blend'):
         stage=s.get('script','stage.py')
         deps.append(('stage/'+stage,digest(root/stage)))
+        known={root/x for x in (stage,*f.get('assets',[]),*s.get('assets',[]))}
+        deps.extend(('code/'+p.relative_to(root).as_posix(),digest(p)) for p in sorted(_stage_code(root,f,s)) if p not in known)
         modules=('stage_runner.py','actors.py','looks.py','motion.py','acting.py','sound.py',
-                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','rigs.py','autorig.py','hand.json')
+                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','land.py','plants.py','effects.py','strands.py','fur.py','anatomy.py','cartoon.py','rigs.py','kept.py','faces.py','settle.py','climb.py','toon.py','touch.py','fabric.py','autorig.py','hand.json','people.py','people_rig.py','people.json','moves.py','studio_cast.py','studio_cast_rig.py','studio_cast.json')
         deps.extend(('tool/'+x,digest(HERE/x)) for x in modules if (HERE/x).exists())
         deps.extend(downloads(root,f,s))
     shot,film=stage_inputs(root,f,s)
@@ -241,7 +271,7 @@ def build(root,f,shots,force=False):
         with tempfile.TemporaryDirectory(dir=root) as td:
             p=Path(td)/'jobs.json'
             save(p,dict(film=film,jobs=[dict(shot=shot,recipe=recipe(root,f,s))],root=str(root),builder=builder))
-            run(require_blender(),'-b','--factory-startup','--disable-autoexec','--python-exit-code',1,'-P',HERE/'stage_runner.py','--',p)
+            run(require_blender(),'-b','--quiet','--factory-startup','--disable-autoexec','--python-exit-code',1,'-P',HERE/'stage_runner.py','--',p)
 
 def cache(root,f,s,final,width):
     src=source(root,s)
@@ -282,7 +312,7 @@ def status(root,f,final,width):
         except (OSError,ValueError):state='stale'
         states.setdefault(state,[]).append(s['id'])
     total=sum(s['frames'] for s in f['shots'])
-    return dict(shots=len(f['shots']),frames=total,seconds=total/f['fps'],fps=f['fps'],styling=f['style'],styles=sorted({s['style'] for s in timeline(f)}),draft_width=None if final else width,
+    return dict(shots=len(f['shots']),frames=total,seconds=length(f)/f['fps'],fps=f['fps'],styling=f['style'],styles=sorted({s['style'] for s in timeline(f)}),draft_width=None if final else width,
         mode='final' if final else 'draft',counts={k:len(v) for k,v in states.items()},next={k:v[:12] for k,v in states.items()})
 
 def render(root,f,shots,final,width,purge):
@@ -306,15 +336,28 @@ def render(root,f,shots,final,width,purge):
         run(sys.executable,HERE/'preview.py',src,'--out',d,'--range',a,b,*flags)
         v=verify(d/'movie.mp4',s['frames'],f['fps'])
         if final and (v['width'],v['height'])!=(f['width'],f['height']):raise ValueError('Final render dimensions differ from film.json')
-        if d!=cache(root,f,s,final,width):raise ValueError('Shot changed during render. Retry.')
+        if d!=cache(root,f,s,final,width):raise ValueError(f"A script or asset that {s['id']} uses changed while it rendered. Run the command again. "
+            "List a file that only some shots use in the assets of those shots, not of the film, so that changing it leaves the others alone.")
         record={name:digest(d/name) for name in ('movie.mp4','mix.wav') if (d/name).is_file()}
         save(d/'verified.json',dict(record,renderer=renderer))
     print(f"Shot summary — {reused} already verified, {len(shots)-reused} rendered or resumed, {len(shots)} total.",flush=True)
 
+def _quoted(path):
+    return path.as_posix().replace("'","'\\''")
+
+def _crossfade(a,b):
+    """The end of one 24-bit sound turns into the start of the next with even loudness."""
+    out,count=bytearray(),len(a)//6
+    for i in range(0,len(a),3):
+        t=(i//6+.5)/count*math.pi/2
+        x,y=(int.from_bytes(s[i:i+3],'little',signed=True) for s in (a,b))
+        out+=max(-8388608,min(8388607,round(x*math.cos(t)+y*math.sin(t)))).to_bytes(3,'little',signed=True)
+    return bytes(out)
+
 def assemble(root,f,final,width,dest):
     import wave
     fps=f['fps']
-    frames=0
+    frames=length(f)
     dims=None
     with_audio=set()
     if dest.exists():raise FileExistsError(f'Choose a new export name. {dest} already exists.')
@@ -331,23 +374,43 @@ def assemble(root,f,final,width,dest):
         if info!=dims:raise ValueError(f"Incompatible dimensions or video timebase for {p}")
         if (p.parent/'mix.wav').is_file():with_audio.add(s['id'])
         paths.append((s,p))
-        frames+=s['frames']
     dest.parent.mkdir(exist_ok=True,parents=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as td:
         td=Path(td)
         listing=td/'concat.txt'
         audio=[]
+        looks={s['id']:','.join(filter(None,(grade.filters(grade.of(f,s)),fades(s,fps)))) for s,_ in paths}
+        shared=[overlap(s,fps) for s,_ in paths]+[0]
+        shortest=min(n for (s,_),into,after in zip(paths,shared,shared[1:]) for n in (into,s['frames']-into-after) if n)
+        encode=('-c:v','libx264','-pix_fmt','yuv420p','-fps_mode','cfr','-crf',15 if final else 18,'-preset','medium' if final else 'veryfast','-movflags','+faststart')
+        whole=None  # The shot before this one, colored and uncut.
         with listing.open('w') as out:
-            for s,p in paths:
+            for i,(s,p) in enumerate(paths):
                 if '\n' in str(p) or '\r' in str(p):raise ValueError('Cannot use newline in media path')
                 # Keep the streams homogeneous when some clips have dialogue and others are silent.
-                if len(with_audio)!=len(paths) and s['id'] in with_audio:
+                if looks[s['id']]:  # The same encoder settings as preview.py, so that all parts join without another pass.
+                    colored=td/(s['id']+'.graded.mp4')
+                    run(*media.command('-i',p,'-map','0:v:0','-an','-vf',looks[s['id']]+',format=yuv420p',*encode,colored))
+                    p=colored
+                into,after=shared[i:i+2]
+                if into:                            # The end of the last shot turns into the start of this one.
+                    joint=td/(s['id']+'.dissolve.mp4')
+                    even=f'setpts=PTS-STARTPTS,fps={fps},format=yuv420p,settb=1/{fps*1000}'
+                    run(*media.command('-i',whole,'-i',p,'-filter_complex',f"[0:v]trim=start_frame={paths[i-1][0]['frames']-into},{even}[a];[1:v]trim=end_frame={into},{even}[b];"
+                                       f'[a][b]xfade=transition=fade:duration={into/fps:.6f}:offset=0,trim=end_frame={into}[v]','-map','[v]','-an','-r',fps,*encode,joint))
+                    out.write(f"file '{_quoted(joint)}'\nduration {into/fps:.9f}\n")
+                whole=p
+                if into or after:
+                    if s['frames']==into+after:continue
+                    middle=td/(s['id']+'.middle.mp4')
+                    run(*media.command('-i',p,'-map','0:v:0','-an','-vf',f"trim=start_frame={into}:end_frame={s['frames']-after},setpts=PTS-STARTPTS",'-r',fps,*encode,middle))
+                    p=middle
+                elif (len(with_audio)!=len(paths) or any(looks.values()) or any(shared)) and s['id'] in with_audio:
                     pure=td/(s['id']+'.video.mp4')
                     run(*media.command('-i',p,'-map','0:v:0','-an','-c:v','copy',pure))
                     p=pure
                 # Local, generated cache paths only. Force exact shot length, ignoring audio padding.
-                escaped=p.as_posix().replace("'","'\\''")
-                out.write(f"file '{escaped}'\nduration {s['frames']/fps:.9f}\n")
+                out.write(f"file '{_quoted(p)}'\nduration {(s['frames']-into-after)/fps:.9f}\n")
         if f.get('mix'):audio.append(root/f['mix'])
         elif any((p.parent/'mix.wav').is_file() for s,p in paths):
             # One PCM timeline avoids introducing an AAC delay at every cut.
@@ -355,13 +418,21 @@ def assemble(root,f,final,width,dest):
             if frames/fps*48000*6>=2**32-128:raise ValueError('Use an external mix for PCM sources over 4 GB')
             with wave.open(str(path),'wb') as w:
                 w.setparams((2,3,48000,0,'NONE',''))
-                for s,p in paths:
+                tail=b''
+                for (s,p),into,after in zip(paths,shared,shared[1:]):
                     n=round((s['offset']+s['frames'])*48000/fps)-round(s['offset']*48000/fps)
                     wav=p.parent/'mix.wav'
                     if wav.exists():
                         data=subprocess.check_output(media.command('-i',wav,'-ar','48000','-ac','2','-f','s24le','-'))
                         if abs(len(data)//6-n)>2:raise ValueError(f'Audio duration mismatch in {wav}')
-                        w.writeframesraw(data[:n*6].ljust(n*6,b'\0'))
+                        data=data[:n*6].ljust(n*6,b'\0')
+                    if into or after:
+                        data=data if wav.exists() else bytes(n*6)
+                        data=_crossfade(tail,data[:len(tail)])+data[len(tail):]
+                        cut=n-round((s['offset']+s['frames'])*48000/fps)+round((s['offset']+s['frames']-after)*48000/fps)
+                        data,tail=data[:cut*6],data[cut*6:]
+                        w.writeframesraw(data)
+                    elif wav.exists():w.writeframesraw(data)
                     else:
                         while n>0:
                             size=min(n,48000)
@@ -371,7 +442,8 @@ def assemble(root,f,final,width,dest):
         if f.get('score'):audio.append(root/f['score'])
         args=[*media.command(),'-f','concat','-safe','0','-i',listing]
         for p in audio:args+=['-i',p]
-        args+=['-map','0:v:0','-c:v','copy','-video_track_timescale',fps*1000]
+        # One or two frames are too short to be joined without another pass. Their packets would come out of order.
+        args+=['-map','0:v:0',*(encode+('-r',fps) if shortest<3 else ('-c:v','copy')),'-video_track_timescale',fps*1000]
         if audio:
             count=round(frames*48000/fps)
             chain=''.join(f'[{i}:a:0]aresample=48000,asetpts=N/SR/TB,apad,atrim=end_sample={count}[a{i}];' for i in range(1,len(audio)+1))
@@ -403,8 +475,8 @@ def main():
             p.add_argument('--title',default='Untitled')
             p.add_argument('--example',action='store_true',help='5-second human demonstration')
         if op in ('build','render'):
-            p.add_argument('--ids')
-            p.add_argument('--sequence')
+            p.add_argument('--ids',help='shots, separated by commas, such as s010,s020')
+            p.add_argument('--sequence',help='all shots of one sequence')
         if op in ('run','build'):p.add_argument('--force',action='store_true')
         if op in ('run','render'):p.add_argument('--purge-frames',action='store_true')
         if op in ('run','assemble'):p.add_argument('--output',type=Path,required=True)

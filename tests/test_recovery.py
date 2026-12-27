@@ -55,6 +55,23 @@ class Recovery(unittest.TestCase):
         settings = dict(self.cfg, reused_frames=6-len(todo))
         (temp / "settings.json").write_text(json.dumps(settings))
 
+    @unittest.skipIf(os.name == "nt", "Windows cannot tell")
+    def test_a_render_ends_with_the_program_that_wanted_it(self):
+        scripts = str(Path(preview.__file__).parent)
+        inner = f"import sys, os, time; sys.path.insert(0, {scripts!r}); import preview\nparent = os.getppid(); print('up', flush=True)\n" \
+                "for _ in range(200):\n    if preview.deserted(parent): break\n    time.sleep(.05)\nelse: raise SystemExit('still here')\nprint('left', flush=True)\n"
+        outer = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {inner!r}])"
+        job = subprocess.Popen(["sleep", "60"])
+        for wanted in ("starter", "job"):
+            env = dict(os.environ, BLENDER_DIRECTOR_JOB=str(job.pid) if wanted == "job" else "")
+            with subprocess.Popen([sys.executable, "-c", outer], stdout=subprocess.PIPE, text=True, env=env) as middle:
+                self.assertEqual(middle.stdout.readline(), "up\n")
+                self.assertFalse(preview.deserted(os.getppid()))
+                gone = middle if wanted == "starter" else job
+                gone.kill()
+                gone.wait()
+                self.assertEqual(middle.stdout.readline(), "left\n", wanted)
+
     @unittest.skipUnless(os.getenv(media.SHARED), "requires FFmpeg")
     def test_repair_first_last_truncated_changed_and_encode(self):
         def first_pass_loses_frames(temp):

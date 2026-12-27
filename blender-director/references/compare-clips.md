@@ -1,5 +1,7 @@
 # Compare the motion in two clips
 
+This plays one movement side by side. To compare a whole draft with a clip shot by shot, use [the clip study](study.md#after-each-draft).
+
 Use a reference you have permission to include in a private comparison. Keep the comparison in the local work folder. Use a saved draft at its intended playback speed. Choose one observable event in both clips, such as a foot planting, an animal leaving the ground, a wheel hitting a bump or a wave breaking. Match the viewing angle and scale where possible.
 
 For example, a courier puts down a box at 2.5 seconds in the reference and at 4 seconds in the draft. Compare the approach, contact, transfer of weight and release. Here `D` points to the skill's scripts directory.

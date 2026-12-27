@@ -4,7 +4,7 @@ Call Human().pose(...) or demo(bpy.context.scene) from a Blender script.
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
-from math import sin, cos, pi, sqrt, exp, atan2, acos
+from math import sin, cos, pi, sqrt, exp, atan2
 import json
 from pathlib import Path
 import random

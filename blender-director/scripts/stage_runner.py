@@ -7,6 +7,7 @@ from director import load, save, digest
 cfg=load(Path(sys.argv[sys.argv.index('--')+1]))
 root=Path(cfg['root'])
 sys.path.append(str(root))
+os.environ['BLENDER_DIRECTOR_KEPT']=str(root/'cache'/'kept')     # Characters are calculated once per film. See kept.py.
 for job in cfg['jobs']:
     shot=job['shot']
     film=json.loads(json.dumps(cfg['film']))
@@ -31,6 +32,13 @@ for job in cfg['jobs']:
     os.chdir(root)
     stage=runpy.run_path(str(root/shot.get('script','stage.py')))
     stage['build'](scene,shot,film)
+    if film.get('engine'):
+        import looks
+        # Quality that the stage has chosen for this renderer stays. Blender's own default would take minutes per frame.
+        if not (film['engine']=='cycles'==r.engine.lower() and scene.cycles.samples!=4096):looks.engine(scene,film['engine'])
+    elif any(ob.type=='CURVES' for ob in scene.objects):
+        import looks
+        if looks.engine_for_hair(scene):print('Rendering',shot['id'],'with Cycles, because Eevee is slow for hair without a graphics card.')
     if bpy.context.scene!=scene or not scene.camera:raise ValueError('Stage must leave the current scene active and set a camera.')
     if (scene.frame_start,scene.frame_end,r.fps,r.fps_base)!=(shot['start'],shot['start']+shot['frames']-1,film['fps'],1):raise ValueError('Stage changed shot timebase.')
     scene.frame_set(scene.frame_start)

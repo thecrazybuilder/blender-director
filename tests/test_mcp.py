@@ -14,7 +14,7 @@ import studio
 
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
-PRODUCTION = {"add_asset", "create_film", "read_project_file", "write_project_file", "start_render", "stop_render"}
+PRODUCTION = {"add_asset", "add_character", "create_film", "read_project_file", "write_project_file", "try_frames", "grade_like_clip", "start_render", "stop_render"}
 
 
 class Server(unittest.TestCase):
@@ -100,9 +100,14 @@ class Server(unittest.TestCase):
 
     def test_guides_are_readable_without_file_access(self):
         self.assertIn("write_project_file", self.call("read_guide")["text"])
-        for topic in ("direction", "production", "looks", "actors", "rigging", "example"):
+        for topic in ("direction", "production", "looks", "studio-cast", "actors", "rigging", "example"):
             self.assertGreater(len(self.call("read_guide", topic=topic)["text"]), 500)
         self.assertIn("topic", self.call("read_guide", topic="../../README"))
+
+    def test_finished_characters_can_be_found(self):
+        found = self.call("find_characters", query="girl explorer")
+        self.assertEqual(found["characters"][0]["id"], "ellie")
+        self.assertIn("elder-sprite", self.call("add_character", film="x", id="nobody"))
 
     def test_plan_and_write_a_film(self):
         made = self.call("create_film", folder="Café/one", seconds=2, shot_seconds=1, title="Café — nuit",

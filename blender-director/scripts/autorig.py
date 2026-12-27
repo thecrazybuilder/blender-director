@@ -7,6 +7,7 @@
 """
 from math import atan2, cos, degrees, radians, sin
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -14,6 +15,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
+import faces
 import rigs
 
 V = Vector
@@ -463,7 +465,9 @@ def person(name, scene, model, height=None):
     """A human-shaped model with a skeleton, standing at the center of the scene and facing -Y.
 
     model   a file, or the meshes of one character that are already in the scene
-    height  meters, or None to keep the size it has"""
+    height  meters, or None to keep the size it has
+
+    A head without a face can get one with add_face(). See faces.Creature."""
     if scene != bpy.context.scene:
         raise ValueError("Make the supplied scene active first.")
     objects = _read(scene, model) if isinstance(model, (str, Path)) else list(model)
@@ -471,13 +475,21 @@ def person(name, scene, model, height=None):
     bpy.context.view_layer.update()
     _upright(parts)
     _lit(parts)
-    points, faces = [], []
+    points, polys = [], []
     for ob in parts:
         at, f, _ = rigs._world_mesh(ob)
         start = sum(map(len, points))
-        faces += [tuple(start+i for i in face) for face in f]
+        polys += [tuple(start+i for i in face) for face in f]
         points.append(at)
-    body, spine, sides = joints(np.concatenate(points), rigs.triangles(faces))
+    try:
+        body, spine, sides = joints(np.concatenate(points), rigs.triangles(polys))
+    except (ValueError, IndexError) as error:
+        if not re.search("zero-size|empty|out of bounds|argmax|argmin", str(error)):
+            raise
+        raise ValueError("The body, arms and legs of this model cannot be told apart. Use one standing person facing forward, with the arms "
+                         "held away from the sides and no props") from error
+    if any(not side["ankle"][2] < side["knee"][2] < side["hip"][2] or side["ankle"][2] > .25 for side in sides):
+        raise ValueError("This model has no two legs that reach the ground. Use one standing person facing forward, without a base or props.")
     size = height or body.size
     if not .02 < size < 100:
         raise ValueError(f"This model is {size:.3g} m tall. Pass height= in meters.")
@@ -489,7 +501,7 @@ def person(name, scene, model, height=None):
         if full.determinant() < 0:
             ob.data.flip_normals()
         ob.matrix_world = Matrix.Identity(4)
-    return rigs.Rig(name, scene, _plan(body, spine, sides, size), parts)
+    return faces.Creature(name, scene, _plan(body, spine, sides, size), parts)
 
 
 def _plan(body, spine, sides, size):
@@ -511,7 +523,9 @@ def _plan(body, spine, sides, size):
         plan.limbs["leg"+end]["home"] = V((s*min(abs(ankle.x), 1.1*abs(hip.x)+.008*size), ankle.y, 0))
         shoulder, elbow, wrist, fingers = (point(k) for k in ("shoulder", "elbow", "wrist", "fingers"))
         ribs = [V(q*[s, 1, 1])*size for q in side["ribs"]]
-        plan.ribs += [("chest" if a.z > at["chest"].z else "spine", a, b) for a, b in zip(ribs, ribs[1:])]
+        for a, b in zip(ribs, ribs[1:]):                # The belt belongs to the hips.
+            z = (a.z+b.z)/2
+            plan.ribs.append(("chest" if z > at["chest"].z else "spine" if z > at["waist"].z else "pelvis", a, b))
         if side["digits"]:  # The hand bone ends at the knuckles.
             fingers = V(np.mean([digit["root"] for digit in side["digits"][1:]], axis=0)*[s, 1, 1])*size
         plan.bone("shoulder"+end, "chest", V((.22*shoulder.x, shoulder.y, shoulder.z)), shoulder)
@@ -526,9 +540,8 @@ NAMES = {3: ("thumb", "index", "pinky"), 4: ("thumb", "index", "middle", "pinky"
 
 
 def _digits(plan, side, arm, size):
-    """Add bones to the fingers and let them curl a little, like a hand at rest."""
-    s, end = side["s"], arm[-2:]
-    lines = []
+    """Find the joints of the fingers along their middle lines."""
+    s, lines = side["s"], []
     for k, digit in enumerate(side["digits"]):
         line = digit["line"][:digit["end"]][::-1]
         if k == 0:  # The thumb's first joint is deep in the palm.
@@ -536,19 +549,19 @@ def _digits(plan, side, arm, size):
         line = np.vstack((line, digit["tip"]))*[s, 1, 1]*size
         far = np.concatenate(([0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))))
         lines.append([V([np.interp(t*far[-1], far, line[:, i]) for i in range(3)]) for t in (0, .38, .71, 1)])
+    add_fingers(plan, arm, lines)
+
+
+def add_fingers(plan, arm, lines):
+    """Add bones to the fingers, thumb first, and let them curl a little, like a hand at rest."""
+    s, end = 1 if plan[f"{arm} hand"][1].x >= 0 else -1, arm[-2:] if arm[-2:] in (".L", ".R") else "."+arm
     _, wrist, tip = plan[f"{arm} hand"]
     along = (sum((q[0] for q in lines[1:]), V())/len(lines[1:])-wrist).normalized()
     across = lines[1][0]-lines[-1][0]                   # From the little finger to the index finger.
     palm = along.cross(across).normalized()*s
     plan.limbs[arm]["palm"] = palm
-    # Turn the palms toward the thighs. The forearm takes part of the twist, like a real one.
-    lower = plan.limbs[arm]["bones"][1]
-    turned = plan.stance[f"{arm} hand"]
-    down = (turned @ along).normalized()
-    flat = [(v-down*v.dot(down)).normalized() for v in (turned @ palm, V((-s, .35, 0)))]
-    twist = max(-75., min(75., degrees(atan2(flat[0].cross(flat[1]).dot(down), flat[0].dot(flat[1])))))
-    plan.stance[f"{arm} hand"] = Matrix.Rotation(radians(twist), 3, down) @ turned
-    plan.stance[lower] = Matrix.Rotation(radians(.45*twist), 3, down) @ plan.stance[lower]
+    if f"{arm} hand" in plan.stance:
+        face_thigh(plan, arm)
     count = len(lines)
     for k, (name, points) in enumerate(zip(NAMES[count], lines)):
         plan.chain(name+end, f"{arm} hand", points)
@@ -568,26 +581,46 @@ def _digits(plan, side, arm, size):
         plan.fingers.setdefault(arm, {})[name+end] = dict(axis=axis, bends=[(has, add, full) for (has, add), full in zip(bends, fist)])
 
 
+def face_thigh(plan, arm):
+    """Turn the palm of a hanging arm toward the thigh. The forearm takes part of the twist, like a real one."""
+    _, lower, hand = plan.limbs[arm]["bones"]
+    s, turned = 1 if plan[hand][1].x >= 0 else -1, plan.stance[hand]
+    down = (turned @ (plan[hand][2]-plan[hand][1])).normalized()
+    flat = [(v-down*v.dot(down)).normalized() for v in (turned @ plan.limbs[arm]["palm"], V((-s, .35, 0)))]
+    twist = max(-75., min(75., degrees(atan2(flat[0].cross(flat[1]).dot(down), flat[0].dot(flat[1])))))
+    plan.stance[hand] = Matrix.Rotation(radians(twist), 3, down) @ turned
+    plan.stance[lower] = Matrix.Rotation(radians(.45*twist), 3, down) @ plan.stance[lower]
+
+
 def _hang(plan, body, side, arm, size):
-    """Let the arm hang down beside the body, as close as its shape allows."""
-    s, upper, lower, hand = side["s"], *plan.limbs[arm]["bones"]
+    s, skin = side["s"], body.at[side["trunk"]]*size
+    hang(plan, arm, skin[(skin[:, 0]*s > 0) & (skin[:, 2] > .3*size) & (skin[:, 2] < (side["pit"]-.03)*size)], side["r"], size)
+
+
+def hang(plan, arm, skin, thick, size, most=24):
+    """Let the arm hang down beside the body, as close as the skin of the trunk allows. Thick is the arm's radius for a height of 1.
+    Most is the widest angle to try. Returns whether the arm is clear of the body."""
+    s, upper, lower, hand = 1 if arm.endswith(".L") else -1, *plan.limbs[arm]["bones"]
     (_, a, b), (_, _, c), (_, _, d) = (plan[n] for n in (upper, lower, hand))
     def swing(out, back):
         return V((s*sin(radians(out)), sin(radians(back)), -cos(radians(out)))).normalized()
-    skin = body.at[side["trunk"]]*size
-    skin = skin[(skin[:, 0]*s > 0) & (skin[:, 2] > .3*size) & (skin[:, 2] < (side["pit"]-.03)*size)]
-    for out in range(6, 26, 2):
-        down, bent = swing(out, 3), swing(out-4, -13)
+    # Where the elbow has to stay out, the forearm still comes back toward the thigh.
+    for out, inward in ((out, inward) for out in range(6, most+2, 2) for inward in (12, 8, 4)):
+        down, bent = swing(out, 3), swing(out-inward, -13)
         elbow = a+down*(b-a).length
         wrist = elbow+bent*(c-b).length
         tip = wrist+bent*(d-c).length
         # A sleeve may press against the shirt. Forearms and hands stay clear of the hips.
         spots = np.array([a+down*(b-a).length, *(elbow+bent*(c-b).length*t for t in (.33, .67, 1)), *(wrist+(tip-wrist)*t for t in (.35, .7))])
         gap = np.array([np.linalg.norm(skin-p, axis=1).min() for p in spots])/size
-        if (gap > np.array([.5, .65, .65, .75, .65, .6])*side["r"]+.004).all():
+        level = [skin[(np.abs(skin[:, 1:]-p[1:]) < .025*size).all(1), 0]*s for p in spots]
+        beside = all(not len(x) or p[0]*s > x.max() for x, p in zip(level, spots))      # Deep inside wide hips is far from the skin too.
+        clear = beside and (gap > np.array([.5, .65, .65, .75, .65, .6])*thick+.004).all()
+        if clear:
             break
     first = (b-a).normalized().rotation_difference(down).to_matrix()
     second = (first @ (c-b)).normalized().rotation_difference(bent).to_matrix() @ first
     ahead = (second @ (d-c)).normalized()               # Most of a bent wrist straightens too.
     third = ahead.rotation_difference(ahead.lerp(bent, .75).normalized()).to_matrix() @ second
     plan.stance.update({upper: first, lower: second, hand: third})
+    return clear

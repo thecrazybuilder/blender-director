@@ -2,6 +2,7 @@
 import json
 import sys
 import tempfile
+from math import radians
 from pathlib import Path
 
 import bpy
@@ -155,7 +156,75 @@ def clay():
     assert not [m for m in bpy.data.materials if m != red], list(bpy.data.materials)
 
 
+def camera_moves():
+    """A point chosen in the picture is seen there, and a measured camera move plays back as measured."""
+    sc = fresh(49)
+    camera = looks.camera(sc, target=(0, 0, 1), azimuth=30, elevation=12, lens=40)
+    sc.render.resolution_x, sc.render.resolution_y = 1280, 540
+    for x, y in ((.5, .5), (.1, .8), (.93, .22)):
+        point = looks.picture_point(camera, x, y, distance=7)
+        seen = world_to_camera_view(sc, camera, point)
+        assert abs(seen.x-x) < 1e-4 and abs(seen.y-y) < 1e-4, (x, y, seen)
+        assert abs((point-camera.matrix_world.translation).length-7) < 1e-4
+    ground = looks.picture_point(camera, .3, .1, floor=0)
+    assert abs(ground.z) < 1e-5 and abs(world_to_camera_view(sc, camera, ground).x-.3) < 1e-4
+    for wrong in (dict(), dict(distance=3, floor=0)):
+        try:
+            looks.picture_point(camera, .5, .5, **wrong)
+        except ValueError:
+            continue
+        raise AssertionError("Give one of distance and floor")
+    target, rows = Vector((0, 0, 1)), [(3, 0, 0, 0), (3.5, .05, .02, .05), (4.2, .16, .02, .16), (5, .2, -.05, .3)]
+    for turn in (0, 1):
+        looks.travel(camera, 1, rows, target, turn=turn)
+        start = None
+        for seconds, right, up, closer in rows:
+            sc.frame_set(1+round((seconds-3)*24))
+            bpy.context.view_layer.update()
+            seen = world_to_camera_view(sc, camera, target)
+            start = start or seen.copy()
+            # The picture travels left when the camera goes right. Widths measure both directions.
+            size = start.z/seen.z
+            moved = start.x-seen.x, (start.y-seen.y)*540/1280
+            assert abs(moved[0]-right) < .012 and abs(moved[1]-up) < .012, (turn, seconds, moved, right, up)
+            assert abs(size-2.718281828**closer) < .05, (turn, size, closer)
+
+
+def placed_in_the_picture():
+    """What is put at a place in the picture is there, as large as asked, and falls along the path it was given."""
+    sc = fresh(48)
+    sc.render.resolution_x, sc.render.resolution_y = 1280, 540
+    face = Vector((.4, -2, 1.6))
+    cam = looks.camera(sc, target=face, azimuth=25, elevation=5, lens=65, height=.5, at=(.7, .62), roll=6, fstop=2)
+    bpy.context.view_layer.update()
+    seen = world_to_camera_view(sc, cam, face)
+    assert abs(seen.x-.7) < 1e-4 and abs(seen.y-.62) < 1e-4, seen
+    up = cam.matrix_world.to_3x3().normalized().col[1]*.23
+    assert abs((world_to_camera_view(sc, cam, face+up)-seen).y-.23/.5) < 1e-3, "A head as tall as .23 m fills 46% of .5 m"
+    assert abs(cam.data.dof.focus_distance-seen.z) < 1e-4 and cam.data.dof.use_dof and abs(up.normalized().z) < .995
+    ball = bpy.data.objects.new("Ball", None)
+    sc.collection.objects.link(ball)
+    for f in (1, 48):
+        ball.location = f*.05, 0, 1
+        ball.keyframe_insert("location", frame=f)
+    looks.track(cam, ball, 1, 48, smooth=0, height=[(1, 3), (48, 1)], at=[(1, .3, .5), (48, .6, .7)])
+    rock = bpy.data.objects.new("Rock", None)
+    sc.collection.objects.link(rock)
+    path = [(10, .8, 1.3, 4), (16, .7, .4, 3.6), (22, .5, -.4, 3)]
+    looks.fly(cam, rock, path, spin=(120, 0, 0))
+    for f, x, y in ((1, .3, .5), (48, .6, .7)):
+        sc.frame_set(f)
+        seen = world_to_camera_view(sc, cam, ball.matrix_world.translation)
+        assert abs(seen.x-x) < 1e-3 and abs(seen.y-y) < 1e-3 and rock.hide_render, (f, seen)
+    for f, x, y, away in path:
+        sc.frame_set(f)
+        seen = world_to_camera_view(sc, cam, rock.matrix_world.translation)
+        assert abs(seen.x-x) < 1e-3 and abs(seen.y-y) < 1e-3 and not rock.hide_render, (f, seen)
+        assert abs((rock.location-cam.location).length-away) < 1e-3 and abs(rock.rotation_euler.x-radians(120*(f-10)/24)) < 1e-3
+
 clay()
+camera_moves()
+placed_in_the_picture()
 with tempfile.TemporaryDirectory() as folder:
     mechanical(Path(folder) / "machine.blend")
     person(Path(folder) / "actor.blend")

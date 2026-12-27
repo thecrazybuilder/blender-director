@@ -1,11 +1,12 @@
 """Build bodies with known joints, hide the answer and prove that autorig finds them again."""
-from math import cos, radians, sin
+from math import cos, pi, radians, sin
 import os
 from pathlib import Path
 import sys
 import tempfile
 
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -179,6 +180,111 @@ def dressed():
     assert len(before) == len(hair.data.vertices)
 
 
+def cloth():
+    """A lifted leg leaves the other thigh alone, and the middle of a skirt hangs from the hips."""
+    scene = fresh()
+    mesh, _ = body(scene, 0)
+    bpy.ops.object.select_all(action="DESELECT")
+    for ob in (*(tube((s*.0345, 0, .80), (s*.0345, 0, .60), .034) for s in (1, -1)), mesh):
+        cut = ob.modifiers.new("Cut", "REMESH") if ob != mesh else None
+        if cut:                                                                  # Trouser legs that press together.
+            cut.mode, cut.voxel_size = "VOXEL", .008
+            bpy.context.view_layer.objects.active = ob
+            bpy.ops.object.modifier_apply(modifier=cut.name)
+        ob.select_set(True)
+        bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.join()
+    rings, around = 24, 48
+    spots = [((.185+.05*i/rings)*sin(2*pi*k/around), (.16+.05*i/rings)*cos(2*pi*k/around), 1.02-.50*i/rings)
+             for i in range(rings+1) for k in range(around)]
+    quads = [(i*around+k, i*around+(k+1) % around, (i+1)*around+(k+1) % around, (i+1)*around+k) for i in range(rings) for k in range(around)]
+    data = bpy.data.meshes.new("Skirt")
+    data.from_pydata(spots, [], quads)
+    skirt = bpy.data.objects.new("Skirt", data)
+    scene.collection.objects.link(skirt)
+    rig = autorig.person("Hero", scene, [mesh, skirt])
+    legs, skirt = (next(ob for ob in rig.parts if ("Skirt" in ob.name) == wears) for wears in (False, True))
+
+    def shapes(**pose):
+        rig.pose(None, **pose)
+        bpy.context.view_layer.update()
+        graph = bpy.context.evaluated_depsgraph_get()
+        return [[ob.matrix_world @ v.co for v in ob.evaluated_get(graph).data.vertices] for ob in (legs, skirt)]
+    rest, up = shapes(), shapes(reach={"leg.L": (.12, -.40, .40)})
+    other = [(p-q).length for p, q in zip(rest[0], up[0]) if p.x < -.006 and .35 < p.z < .80 and abs(p.x) < .25]
+    lifted = [(p-q).length for p, q in zip(rest[0], up[0]) if .02 < p.x < .16 and .45 < p.z < .60]
+    assert len(other) > 300 and max(other) < .05 and min(lifted) > .1, (max(other), min(lifted))
+    hem = {k: (rest[1][rings*around+k]-up[1][rings*around+k]).length for k in range(around)}
+    middle, side = max(hem[0], hem[around//2]), max(hem[k] for k in range(around//8, 3*around//8))
+    assert middle < .10 and side > 2*middle, (middle, side)
+
+
+def low_hands():
+    """Hands that hang lower than the crotch keep their fingers. They are no coat tails."""
+    scene = fresh()
+    mesh, _ = body(scene, 72)
+    rig = autorig.person("Hero", scene, [mesh])
+    crotch = rig.plan["leg.L thigh"][1].z
+    assert rig.plan["middle2.L"][1].z < .85*crotch, "the test needs lower hands"
+    ob = rig.parts[0]
+    names = [g.name for g in ob.vertex_groups]
+    at = [ob.matrix_world @ v.co for v in ob.data.vertices]
+    for side in (".L", ".R"):
+        for finger in ("thumb", "index", "middle", "ring", "pinky"):
+            _, a, b = rig.plan[f"{finger}2{side}"]
+            near = sorted(range(len(at)), key=lambda i: (at[i]-(a+b)/2).length)[:12]
+            for i in near:
+                share = sum(g.weight for g in ob.data.vertices[i].groups if names[g.group][:-3] == finger and names[g.group].endswith(side))
+                assert share > .6, f"{finger}{side} has only {share:.2f} of its own skin"
+
+
+def wide_hips():
+    """Arms of someone with narrow shoulders and wide hips hang beside the hips, not inside them."""
+    plan = rigs.Plan().bone("chest", None, (0, 0, 1.), (0, 0, 1.3))
+    turns = np.linspace(0, 2*pi, 10, endpoint=False)    # A simple model with few points, so a hand can be far from all of them.
+    skin = np.array([(w*cos(a), .75*w*sin(a), z) for z in np.arange(.5, 1.2, .11) for w in [.08+.11*np.exp(-((z-.83)/.13)**2)] for a in turns])
+    for s, side in rigs.SIDES:
+        plan.arm("arm"+side, "chest", (s*.11, 0, 1.25), (s*.32, .012, 1.25), (s*.53, 0, 1.25), (s*.60, 0, 1.25), human=True)
+        assert autorig.hang(plan, "arm"+side, skin, .024, 1.68)
+        upper, lower, hand = plan.limbs["arm"+side]["bones"]
+        at = Vector((s*.11, 0, 1.25))
+        for bone in (upper, lower):
+            at = at+plan.stance[bone] @ (plan[bone][2]-plan[bone][1])
+        assert s*at.x > .18, f"The hand hangs at {s*at.x:.3f}, inside hips of .190"
+
+
+def lifted_arms():
+    """The sides of the body and the clothes on them stay when arms go up that hung close to them."""
+    scene = fresh()
+    mesh, _ = body(scene, 76)
+    vest = rigs.fuse(scene, "Vest", [tube((0, 0, 1.02), (0, 0, 1.24), .142)], .008)
+    make = autorig._plan
+
+    def bare(*known):                                   # Without the hints about the flanks, which come from a coarser look.
+        plan = make(*known)
+        plan.ribs.clear()
+        return plan
+    autorig._plan = bare
+    try:
+        rig = autorig.person("Hero", scene, [mesh, vest])
+    finally:
+        autorig._plan = make
+    low, pit = rig.plan["spine"][1].z, rig.plan["arm.L upper"][1].z-.20
+    side = [abs(at.x) < .15 and low < at.z < pit for ob in rig.parts for at in (ob.matrix_world @ v.co for v in ob.data.vertices)]
+    assert sum(side) > 300, sum(side)
+
+    def seen():
+        bpy.context.view_layer.update()
+        graph = bpy.context.evaluated_depsgraph_get()
+        return [ob.matrix_world @ v.co for ob in rig.parts for v in ob.evaluated_get(graph).data.vertices]
+    rig.pose(None)
+    before = seen()
+    for way, turn in (("front", (-90, 0, 0)), ("side", (0, -110, 0))):
+        rig.pose(None, turn={"arm.L upper": turn, "arm.R upper": (turn[0], -turn[1], 0)})
+        moved = max((a-b).length for a, b, own in zip(before, seen(), side) if own)
+        assert moved < .02, f"arms to the {way} drag the body by {100*moved:.0f} cm"
+
+
 def files():
     """The example in the guide, with a file that has an old skeleton, a prop, long hair and glowing materials."""
     scene = fresh()
@@ -258,10 +364,19 @@ def refuses():
     told("do not match", half)
     told("Use a", tight)
 
+    for wide, detail in ((.2, .02), (.24, .022), (.2, .025), (.16, .025), (.24, .015)):
+        told("Use ", lambda scene: [rigs.fuse(scene, "Post", [tube((0, 0, 0), (0, 0, 1.6), wide), tube((-.5, 0, 1.6), (.5, 0, 1.6), .1)], detail)])
+    normal = autorig.joints
+    autorig.joints = lambda *some: np.max([])           # Whatever comes up empty inside ends the same way.
+    try:
+        told("cannot be told apart", lambda scene: [body(scene, 0, .02)[0]])
+    finally:
+        autorig.joints = normal
+
 
 if __name__ == "__main__":
     chosen = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else []
-    for test in (finds, moves, dressed, files, refuses):
+    for test in (finds, moves, dressed, cloth, low_hands, wide_hips, lifted_arms, files, refuses):
         if not chosen or test.__name__ in chosen:
             test()
             print("Passed", test.__name__, flush=True)

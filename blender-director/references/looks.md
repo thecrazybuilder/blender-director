@@ -55,9 +55,9 @@ python3 "$D/polyhaven.py" add work/film painted_wooden_chair_02
 - `polyhaven.sky(id)` lights the set with a photographed place. It also shows behind the set, so use 4k when the camera sees it. `sky_turn` rotates it and `sky_strength` dims it. For a dark room use about .1 and light it with your own lamps, or build walls that block the sky.
 - `looks.mist(scene, density, target, size)` fills a box with uneven haze. Start at .02. Beams need a strong spotlight and more haze, and too much haze flattens the picture.
 - `looks.lens(scene, distortion, fringe, glow, vignette, noise)` adjusts the camera flaws. Keep them subtle.
-- `looks.handheld(camera, first, last, amount, seed, offset)` adds an operator's small movements after all camera keys are set. Leave it out for a tripod or a smooth crane.
+- `looks.handheld(camera, first, last, amount, seed, offset)` adds an operator's small movements after all camera keys are set. Leave it out for a tripod or a smooth crane. `hits=[(frame, strength)]` jolts the camera on an impact.
 
-Use 1k for most objects and 2k for surfaces close to the camera. Assets are CC0, free for any use. They are saved with their details in the film and packed into `project.zip`. Real-world size makes mistakes obvious, so check each object against a 1.7 m person. The built-in actor is stylized and looks out of place in a realistic set. Prefer objects, places, machines and animals, or a detailed character file from the user.
+For rock, cliffs, caves, land, trees and distance use [natural places](places.md). Use 1k for most objects and 2k for surfaces close to the camera. Assets are CC0, free for any use. They are saved with their details in the film and packed into `project.zip`. Real-world size makes mistakes obvious, so check each object against a 1.7 m person. For people use [realistic people](people.md) or a detailed character file from the user. The built-in actor is stylized and looks out of place in a realistic set.
 
 ## Compose around the action
 
@@ -81,8 +81,33 @@ For a moving subject call `scene.frame_set(f)` at the start, extremes and end. E
 
 `light_angle` rotates the preset lights around the target in degrees about world Z. `light_stops` changes individual powers relative to the preset. A stop of +1 doubles power and −1 halves it. Set key, fill and rim independently, with edge also available for neon. Check whether the dominant light draws attention to the right detail across the entire shot. Adjust the light, background brightness or camera as needed.
 
+## Light the subject
+
+The most common flaw of a dark scene is that the person drowns in it, or that everything is equally bright. Keep the set darker than the subject and draw a bright edge around it:
+
+```python
+looks.subject_light(scene, mira, side=-50, key=.5, rim=1)      # For an object, add target=(x, y, z).
+```
+
+These lights fall only on the subject and what belongs to it, so the set stays quiet. They stay with the face of a person who walks or runs. Pass a list to light several people. `side` is where the key comes from, negative for the left of the picture. The rim comes from behind on the other side. Outdoors leave out side and colors, and they follow the sun of [`land.air`](places.md#air-and-light). Indoors match both colors to the lights in the story, for example an orange `color` beside a fire. Add shallow focus on the face with `compose(..., focus=, fstop=)` for a close shot.
+
+## Grade
+
+The last step of a professional film is color. Add a `grade` to a shot in film.json, or to the film for all shots. It is applied when the movie is put together, so it costs seconds and no new render.
+
+```json
+"grade": {"brightness": 0.05, "contrast": 0.2, "warmth": 0.1, "saturation": 0.9}
+```
+
+Zero changes nothing, except for `saturation`, where 1 does. Small values such as .1 are visible. `curves` takes exact points for red, green and blue. [Matching a clip](study.md#after-each-draft) writes them for you. Bring shots of one scene close to each other first, then give the whole film one mood. Check skin last. `trial.py` shows the graded picture.
+
+`"fade": [0.5, 1.2]` in a shot brings it in from black in half a second and lets it go out to black in 1.2 seconds. `"dissolve": 0.8` in a shot lets the shot before it turn into this one within 0.8 seconds, picture and sound. Both shots overlap during that time, so give each enough frames, and the film gets that much shorter. Neither needs a new render.
+
 ## Framing
 
-- `camera(scene, target=(0,0,1), scale=1, azimuth=15, elevation=8, lens=50, height=2.5)` creates and activates a camera. Azimuth 0° views from −Y. Positive angles orbit toward +X. Elevation is measured above the target. Set `height` to the visible vertical span at the target in scale units. At scale 1, try 2.5 for full body, 1.3 for a medium and 0.8 for a face with shoulders. Keep room for props and near feet. Use 35–50 mm for action or 60–85 mm for faces.
+- `camera(scene, target=(0,0,1), scale=1, azimuth=15, elevation=8, lens=50, height=2.5, at=(.5,.5), roll=0, fstop=None)` creates and activates a camera. The target appears at the place `at` in the picture, from (0, 0) at the bottom left to (1, 1) at the top right. `height` is how many meters fit into the picture from bottom to top there. For example, `target=mira.where("eyes", f), at=(.62,.6), height=.38, fstop=2` puts a face right of the middle, 60% as tall as the picture, with a soft background. Never guess camera positions. Azimuth 0° views from −Y. Positive angles orbit toward +X. Elevation is measured above the target. Set `height` to the visible vertical span at the target in scale units. At scale 1, try 2.5 for full body, 1.3 for a medium and 0.8 for a face with shoulders. Keep room for props and near feet. Use 35–50 mm for action or 60–85 mm for faces.
 - `shot(camera, frame, ...)` accepts the same framing options. Specify changed defaults on every key. For a dolly, vary height at fixed lens. A lens change at fixed height moves the camera to preserve subject size. Add intermediate keys for arcs. Use separate cameras bound to timeline markers for hard cuts.
-- `track(camera, subject, first, last, offset=(0,0,0), smooth=4, bone=None, **framing)` bakes a follow move after animation. Use an object origin or name an armature pose bone. Add a world-space offset for headroom or lead room. The smoothing radius is in frames. Use zero for exact tracking. For example, `looks.track(cam, rig, 1, 96, bone='head', offset=(0,0,.08), smooth=6, lens=70, height=.95)`. Check that the camera does not mirror every bob and that the first and last frames have enough lead-in.
+- `travel(camera, first, path, target, turn=0)` repeats a measured camera move. Use the `path` that [study.py](study.md) gives for a shot, or rows of `(seconds, right, up, closer)`. The target is what the picture was measured on, usually the subject. The camera slides, or pans and tilts with `turn=1`.
+- `picture_point(camera, x, y, distance=5)` or `picture_point(camera, x, y, floor=0)` returns the world point seen at a place in the picture, from (0, 0) at the bottom left to (1, 1) at the top right. Use it to put things exactly where a reference or a sketch shows them.
+- `fly(camera, object, path, spin=(0,0,0))` moves an object along places in the picture. Path is rows of `(frame, x, y, meters from the camera)`, for example `looks.fly(cam, rock, [(10,.8,1.3,4), (16,.7,.4,3.6), (22,.5,-.4,3)], spin=(120,40,0))` for a rock that falls past the lens. Animate the camera first.
+- `track(camera, subject, first, last, offset=(0,0,0), smooth=4, bone=None, **framing)` bakes a follow move after animation. Give a person as they are to follow the eyes, or name another part with `bone`, as in [`where`](people.md#pose-and-animate). For other things use the object. Add a world-space offset for headroom or lead room. The smoothing radius is in frames. Use zero for exact tracking. For example, `looks.track(cam, mira, 1, 96, smooth=6, lens=70, height=.95)`. Any setting can change on the way when given as rows, such as `height=[(1,2.4),(60,.8)]` or `at=[(1,.3,.5),(60,.6,.55)]`. Check that the camera does not mirror every bob and that the first and last frames have enough lead-in.

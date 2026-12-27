@@ -56,8 +56,7 @@ def films(root, limit=50):
         row = dict(film=path.relative_to(root).as_posix())
         try:
             plan = director.validate(director.load(path/"film.json"))
-            frames = sum(s["frames"] for s in plan["shots"])
-            row.update(title=plan.get("title"), shots=len(plan["shots"]), seconds=round(frames/plan["fps"], 3))
+            row.update(title=plan.get("title"), shots=len(plan["shots"]), seconds=round(director.length(plan)/plan["fps"], 3))
         except (OSError, ValueError, KeyError, TypeError) as error:
             row["problem"] = f"Invalid film.json: {error}"
         rows.append(row)
@@ -104,7 +103,7 @@ def write(film, name, content, replace=False):
         except KeyError as error:
             raise ValueError(f"film.json needs the field {error}") from None
         frames = sum(s["frames"] for s in plan["shots"])
-        answer.update(shots=len(plan["shots"]), frames=frames, seconds=round(frames/plan["fps"], 3))
+        answer.update(shots=len(plan["shots"]), frames=frames, seconds=round(director.length(plan)/plan["fps"], 3))
     elif path.suffix == ".py":
         compile(content, name, "exec")  # Report syntax errors now. Nothing runs until start_render.
         plan = director.load(film/"film.json")
@@ -134,7 +133,7 @@ def _running(film):
             return True
 
 
-def start(film, *, final=False, width=640, max_shots=None):
+def start(film, *, final=False, width=640, max_shots=None, shots=()):
     if _running(film):
         raise ValueError("A render is already running for this film. Use render_status or stop_render.")
     plan = director.validate(director.load(film/"film.json"))
@@ -148,6 +147,9 @@ def start(film, *, final=False, width=640, max_shots=None):
     command = [sys.executable, str(HERE/"job.py"), str(film), *(["--final"] if final else ["--width", str(width)])]
     if max_shots:
         command += ["--max-shots", str(max_shots)]
+    if shots:
+        director.select(plan, ",".join(shots))
+        command += ["--ids", ",".join(shots)]
     options = (dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt"
                else dict(start_new_session=True))
     with (progress/"render.log").open("wb") as log:

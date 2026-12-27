@@ -62,6 +62,8 @@ def check():
         call("write_project_file", film="cat", name="film.json", replace=True, content=json.dumps(dict(
             plan, title="Cat", shots=[dict(id="s010", frames=2, action="A cat walks")])))
         call("write_project_file", film="cat", name="stage.py", content=stage)
+        answer, picture = call("try_frames", film="cat", width=160, each=1), None
+        assert answer[:2] == b"\xff\xd8", "try_frames should show a picture"
         call("start_render", film="cat", width=64)
         shot, = finish("exported", "cat")["latest_shots"]
         assert call("check_rig", path=shot["scene"])[:2] == b"\xff\xd8"

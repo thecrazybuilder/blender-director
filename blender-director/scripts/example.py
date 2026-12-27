@@ -1,7 +1,6 @@
 """Editable five-second acting test at a mountain overlook."""
 from math import sin,cos,pi
 import bpy, actors, looks, random, acting, lids
-from mathutils import Vector
 
 def build(scene, shot, film):
     rng=random.Random(62)
