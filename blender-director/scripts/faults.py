@@ -90,6 +90,7 @@ class Someone:
         self.scale = real.matrix_world.median_scale
         self.moved = lambda bone: real.matrix_world @ real.pose.bones[bone].matrix @ rig.data.bones[bone].matrix_local.inverted()
         bones, head = rig.data.bones, self.moved("head")
+        self.size_of_body = self.scale*max(max(b.head_local.z, b.tail_local.z) for b in bones)/1.75        # 1 for an adult.
         eyes = [n for n in bones.keys() if n in ("eye.L", "eye.R")]
         if len(eyes) == 2:
             a, b = (bones[n].head_local for n in eyes)
@@ -133,8 +134,8 @@ class Someone:
                 continue
             for end in (b.head_local, b.tail_local):
                 p = self.moved(b.name) @ V((end.x, end.y, 0))
-                up = .35*self.scale
-                ob, far = self.eye.cast(p+V((0, 0, up)), V((0, 0, -1)), self.own | self.eye.plants, 3*self.scale)
+                up = .35*self.size_of_body
+                ob, far = self.eye.cast(p+V((0, 0, up)), V((0, 0, -1)), self.own | self.eye.plants, 3*self.size_of_body)
                 if ob:
                     gaps.append((up*-1+far, ob.name))
         return min(gaps, default=None)
@@ -260,7 +261,7 @@ def scan(scene, frames, steps=9):
 
     def say(frame, what, do):
         found.append((frame, what, do))
-    track = {rig.name: [] for rig, _ in people}
+    track, sizes = {rig.name: [] for rig, _ in people}, {}
     for frame in sorted({*frames, *apart}):
         scene.frame_set(frame)
         bpy.context.view_layer.update()
@@ -268,6 +269,7 @@ def scan(scene, frames, steps=9):
         crowd = [Someone(eye, rig, own) for rig, own in people]
         if frame in apart:
             for one in crowd:
+                sizes[one.rig.name] = one.size_of_body
                 track[one.rig.name].append((one.bones(), one.feet(), one.seen and one.tall > .03,
                                         one.looks and min(degrees(w.angle(eye.place-one.middle)) for w in one.looks), one.tall, one.stands()))
         if frame not in frames:
@@ -305,7 +307,7 @@ def scan(scene, frames, steps=9):
         seen = [row for row in rows if row[2]]
         if len(seen) < .4*len(rows):
             continue
-        scale, name = rig.matrix_world.median_scale, rig.name.split(" •")[0]
+        scale, name = sizes[rig.name], rig.name.split(" •")[0]      # Two centimeters are nothing for a giant and a lot for a mouse.
         far = max(sum((a-b)**2 for a, b in zip(p, q))**.5 for row in rows for p, q in zip(row[0], rows[0][0]))
         if (last-first)/fps > 1.2 and far < .004*scale:
             say(first, f"{name} does not move at all", "Use alive() on every frame, or a recorded movement. Even someone asleep breathes")
@@ -317,10 +319,10 @@ def scan(scene, frames, steps=9):
         gaps = [row[1] for row in rows if row[1]]
         air = [g for g, _ in gaps if .02*scale < g < .25*scale]
         if gaps and len(air) > .7*len(rows):
-            say(first, f"{name} floats {min(air)*100:.0f} cm above {gaps[0][1]}", "Lower the person to the ground, for example with land.height")
+            say(first, f"{name} floats {min(air)*100:.2g} cm above {gaps[0][1]}", "Lower the person to the ground, for example with land.height")
         deep = [g for g, _ in gaps if g < -.035*scale]
         if gaps and len(deep) > .5*len(rows):
-            say(first, f"The feet of {name} are {-max(deep)*100:.0f} cm below the surface of {gaps[0][1]}", "Lift the person to the ground, for example with land.height")
+            say(first, f"The feet of {name} are {-max(deep)*100:.2g} cm below the surface of {gaps[0][1]}", "Lift the person to the ground, for example with land.height")
         if sum(row[3] != [] and row[3] < 4 and row[4] > .12 for row in track[rig.name]) > .6*len(track[rig.name]):
             say(first, f"{name} stares into the lens", "Give look= a point in the story, beside the camera")
     scene.frame_set(was)

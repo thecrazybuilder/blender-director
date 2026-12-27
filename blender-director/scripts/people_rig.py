@@ -28,6 +28,9 @@ import toon  # noqa: E402
 
 BODY = 13380                                            # The first points are the body. Helpers for clothes and joints follow.
 DIGITS = ("thumb", "index", "middle", "ring", "pinky")
+# Cartoon people show a feeling with the whole face, as creatures do.
+DRAWN = {mood: {k: v for k, v in face.items() if "pupil" not in k} for mood, face in faces.STRONG.items()}
+DRAWN["surprised"]["eyebrows-inner-up"] = 1.              # Without it raised brows slant like angry ones.
 # Which of the artists' bones each of ours takes over.
 BONES = [(r"root|pelvis.*|spine05|special03", "pelvis"), (r"spine0[34]", "spine"), (r"spine0[12]|breast.*", "chest"), (r"neck.*", "neck"),
          (r"(?:clavicle|shoulder01)(\..)", r"shoulder\1"), (r"upperarm..(\..)", r"arm\1 upper"), (r"lowerarm..(\..)", r"arm\1 lower"),
@@ -245,6 +248,7 @@ class Person(faces.Faced):
             self.shape, self.plain = self._stylize(home, body, faces, groups, weights), body
             body = self.shape(body)
             self.acting, self.lively = self.acting+.6*self.toon, self.lively+.4*self.toon
+            self.moods = DRAWN
         fits = [(p, _Fit(home/"parts"/p["id"])) for p in details["parts"] if p["kind"] != "skin"]
         fits += [(dict(id=key, kind={"eyeballs": "eyes"}.get(key, key)), _Fit(home/"parts"/key)) for key in people.ALWAYS]
         placed = [fit.place(body) for _, fit in fits]
@@ -331,8 +335,8 @@ class Person(faces.Faced):
                     if hangs is not None:
                         skirts.append((ob, hangs))
             self.weigh(ob, w)
-            if self.toon and part["kind"] == "eyes":
-                toon.paint(ob.data.materials[0], "eyes", self.toon)
+            if self.toon and part["kind"] in ("eyes", "teeth"):
+                toon.paint(ob.data.materials[0], part["kind"], self.toon)
             moving.append((ob, fit.carry))
             if part["kind"] in ("hair", "beard", "brows", "lashes"):
                 ob["soft"] = True                       # Hands may go through it.
@@ -362,11 +366,11 @@ class Person(faces.Faced):
             if first is not None:                       # Finer cloth wraps around a thigh better.
                 ob.modifiers.move(len(ob.modifiers)-1, first)
         if cloth:
-            tops = [at for ob, part, fit, at in soft if part["kind"] == "top"]
+            shape = {kind: next(((at, [list(p.vertices) for p in ob.data.polygons]) for ob, part, fit, at in soft if part["kind"] == kind), None) for kind in ("top", "bottom")}
+            layered = fabric.under(self, world, skin, self.shares, size, shape["bottom"]) if all(shape.values()) else self.under
             for ob, part, fit, at in soft:
-                fabric.wear(self, ob, self.under, size, part["kind"] == "bottom", np.linalg.norm(at-fit.carry(world), axis=1),
-                            next((kind for word, kind in FABRICS.items() if word in part["id"]), "cotton"),
-                            np.vstack(tops) if tops and part["kind"] == "bottom" else None)
+                fabric.wear(self, ob, layered if part["kind"] == "top" else self.under, size, part["kind"] == "bottom", np.linalg.norm(at-fit.carry(world), axis=1),
+                            next((kind for word, kind in FABRICS.items() if word in part["id"]), "cotton"), shape["top"] if part["kind"] == "bottom" else None)
 
     def _stylize(self, home, body, faces, groups, weights):
         shares = {}
@@ -375,7 +379,7 @@ class Person(faces.Faced):
             np.add.at(shares.setdefault(_ours(bone), np.zeros(len(body))), rows[:, 0].astype(int), rows[:, 1])
         ball = _Fit(home/"parts"/"eyeballs").place(body)
         return toon.Shape(body, lambda key: body[groups_points(faces, groups, "joint-"+key)].mean(0), lambda bone: np.clip(shares.get(bone, np.zeros(len(body))), 0, 1),
-                          self.details["cartoon"], float(np.ptp(ball[ball[:, 0] > 0][:, 1])/2),
+                          self.details["cartoon"], ball[ball[:, 0] > 0],
                           *({a for g, own in groups.items() if g.endswith(ends) for k in own for a, _ in faces[k]} for ends in (("teeth", "tongue"), ("l-eye", "r-eye"))))
 
     def _strands(self, grown, head, used, color):
@@ -407,8 +411,8 @@ class Person(faces.Faced):
             place, turn = tr["head"]
             self.swings[frame] = turn, place+turn @ V((0, 0, .10*self.details["height"]/1.7))
 
-    def finish(self, follow=1.):
-        super().finish(follow)
+    def finish(self, follow=1., hold=1):
+        super().finish(follow, hold)
         if self.strands and self.swings:
             frames = sorted(self.swings)
             runs = np.split(frames, np.flatnonzero(np.diff(frames) > 1)+1)
@@ -420,6 +424,8 @@ class Person(faces.Faced):
         for fc in self._curves() if soft else ():               # Cloth settles while the person already moves on at the same speed.
             if fc.data_path == f'pose.bones["{self.root}"].location':
                 fc.extrapolation = "LINEAR"
+        if hold > 1:                                            # The hair, too.
+            self._keep_poses(hold)
         return self
 
     def _loose(self, hair, weights, color, size, grain, seed=4):

@@ -1,6 +1,6 @@
 # Recorded movement
 
-`moves` gives people real human movement: about 2,400 recordings of walks, runs, fights, sports, dances, falls, gestures and moods. A recorded run has the weight, timing and small irregularities that posed keys lack. Use it for full-body action on realistic and semi-realistic people. Pose by hand, or exaggerate a recording, when the style is cartoon or clay.
+`moves` gives people real human movement: about 2,400 recordings of walks, runs, fights, sports, dances, falls, gestures and moods. A recorded run has the weight, timing and small irregularities that posed keys lack. Use it for full-body action such as a fall, a throw, a stumble, a run or getting up, on people of every style. Hand-posed falls look weightless. For a cartoon or clay character play it with `force` 1.5 to 1.8 and `speed` 1.15, and add a held pose before and after the fast part. Pose by hand what nobody could record, such as a stretch, a long hang in the air or an animal.
 
 ## Find and save a movement
 
@@ -39,7 +39,7 @@ def build(scene, shot, film):
 
 - `perform(t, script, at, yaw)` plays recordings one after another. Each begins where the last one is at that moment and continues in its direction. `yaw` is the direction of travel, or where the person faces when they stay in place. 0 is toward -Y. A part of the script can change it, with `'yaw': 30` for a turn from the last direction or `'heading': 90` for a new one in the world.
 - `act(ID, t, at, yaw, start, speed, loop, mirror)` plays one recording. `start` skips seconds at the beginning, `mirror` swaps left and right, and `loop` repeats the part that repeats best. A recording that does not loop holds its last pose, so begin the next one before it ends.
-- `force` plays a recording bigger, the way animators push a pose: a lean that grows with speed, longer steps, higher feet, more twist, arm swing and bounce, while feet stay planted. Recorded people move carefully in a studio and look timid on screen, so use 1.2 to 1.4 for action and 1.6 for something close to a cartoon. Keep 1 for quiet acting.
+- `force` plays a recording bigger, the way animators push a pose: a lean that grows with speed, longer steps, higher feet, more twist, arm swing and bounce, while feet stay planted. Recorded people move carefully in a studio and look timid on screen, so use 1.2 to 1.4 for action and 1.5 to 1.8 for a cartoon. Keep 1 for quiet acting.
 - `blend(a, b, w)` mixes any two poses, for example a hand-posed `pose()` dictionary with a recording. Move `w` from 0 to 1 over .2 to .5 seconds.
 - Everything else adds to the recording. `turn={'head': (0, 0, 20)}` turns a bone further, `reach={'arm.R': (x, y, z)}` puts a hand on a prop, and `face`, `look`, `grip` and `alive` work as usual.
 - Keep `speed` between .85 and 1.2. Look for a faster recording rather than speeding up a slow one.

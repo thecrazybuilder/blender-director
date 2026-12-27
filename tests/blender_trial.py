@@ -54,6 +54,11 @@ with tempfile.TemporaryDirectory() as folder:
     print("box at", places)
     assert None not in places and places[0]+.1 < places[1] < places[2]-.1, places
     assert "faults" not in answer, answer
+    # Many frames come in rows of four.
+    many = trial.trial(root, ids="a", at=[1, 4, 8, 12, 16, 20, 23, 24], width=160)
+    probe = subprocess.check_output([*media.command(), "-i", many["sheet"], "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"])
+    assert len(probe) < 4*170*2*140, len(probe)
+    assert None not in red_at(many["sheet"], 4), "Every place in the first row is filled"
     (root/"stage.py").write_text(STAGE.replace("(.8, .05, .03, 1)", "(1, 1, 1, 1)").replace("height=3)", "height=3)\n    scene.camera.data.clip_end = 1"))
     fault, = trial.trial(root, ids="b", at=[1, 12], width=240)["faults"]
     assert fault["shot"] == "b" and fault["frames"] == [1, 12] and "flat" in fault["fault"], fault

@@ -75,11 +75,13 @@ tool('find_people_parts','Search hair, beards, clothes, skins, eyebrows and body
 tool('find_moves','Search about 2,400 recordings of real people moving: walks, runs, fights, sports, dances, falls, sitting, climbing, gestures, moods. Returns the length, the distance and the speed of each. Use plain words such as "run", "sit down on chair" or "scared look around".',
     {'query':{'type':'string','maxLength':120},'seconds':{'type':'number','description':'Only recordings that last at least this long','minimum':0},
      'limit':{'type':'integer','minimum':1,'maximum':40,'default':12}},['query'])
+cut_args={'add_cuts':{'type':'array','items':{'type':'integer','minimum':2},'maxItems':100,'description':'Correct the cuts after looking at the pictures: frames where a missed shot begins'},
+    'drop_cuts':{'type':'array','items':{'type':'integer','minimum':2},'maxItems':100,'description':'Frames where a found shot does not really begin'}}
 tool('study_clip','Take a local clip apart before you recreate it or borrow its style. Finds every cut, fade and dissolve, measures light, colors, camera moves, motion and sound for each shot, and returns pictures of all shots. Saves a plan.json with the same timing that works as film.json.',
-    {'path':path_arg,'start':{'type':'number','description':'Seconds into the clip','default':0},'seconds':{'type':'number','description':'Length to study. Everything by default, up to 300'}},['path'])
+    {'path':path_arg,'start':{'type':'number','description':'Seconds into the clip','default':0},'seconds':{'type':'number','description':'Length to study. Everything by default, up to 300'},**cut_args},['path'])
 tool('compare_with_clip','Compare a rendered draft with the clip it should resemble. Returns a likeness from 0 to 100 for each shot, what differs, what to fix first, and pictures with the clip (R) above the draft (D).',
     {'path':{**path_arg,'description':'The clip. '+path_arg['description']},'draft':{**path_arg,'description':'The draft. '+path_arg['description']},
-     'start':{'type':'number','description':'Seconds into the clip','default':0},'seconds':{'type':'number'}},['path','draft'])
+     'start':{'type':'number','description':'Seconds into the clip','default':0},'seconds':{'type':'number'},**cut_args},['path','draft'])
 if PRODUCE:
     tool('add_move','Save a recorded movement from find_moves in a film. Returns the line of stage code that plays it and a picture of its poses with their times in seconds, so you can choose the part you need. Any person from make_person, autorig or rigs can perform it. Read the moves guide.',
         {'film':film_arg,'id':{'type':'string','pattern':'^[0-9]{2,3}_[0-9]{2}$','description':'From find_moves, such as 16_35'}},['film','id'],external=True,readOnlyHint=False,idempotentHint=True)
@@ -192,7 +194,7 @@ def call(name,a):
         return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},*([jpeg(Path(answer['picture']).read_bytes())] if 'picture' in answer else [])]
     elif name in ('study_clip','compare_with_clip'):
         clip=file(a,MOVIES)
-        part=dict(start=a['start'],seconds=a.get('seconds'))
+        part=dict(start=a['start'],seconds=a.get('seconds'),add=a.get('add_cuts',()),drop=a.get('drop_cuts',()))
         if name=='study_clip':answer=study.clip(clip,clip.with_name(clip.stem+'-study'),**part)
         else:
             draft=file(a,MOVIES,'draft')

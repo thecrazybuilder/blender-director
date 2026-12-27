@@ -7,7 +7,7 @@ from math import sin
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector as V
-from mathutils.kdtree import KDTree
+from mathutils.bvhtree import BVHTree
 
 WIND = 600                      # Strength of a wind field for a push of one meter per second squared.
 LEAD = 14                       # Frames before the first one, in which cloth settles into folds.
@@ -62,6 +62,15 @@ def _hold(tree, mesh, out):
     """Let cloth go only so far from there: freely at first, and never further than the amount in Give, or into the skin."""
     worn, give = _read(tree, "Worn", "FLOAT_VECTOR"), _read(tree, "Give", "FLOAT")
     away = _math(tree, "SUBTRACT", tree.nodes.new("GeometryNodeInputPosition").outputs[0], worn, True)
+    ways = _read(tree, "Out", "FLOAT_VECTOR")
+    raised, along = tree.nodes.new("ShaderNodeVectorMath"), tree.nodes.new("GeometryNodeBlurAttribute")
+    raised.operation, along.data_type = "SCALE", "FLOAT_VECTOR"
+    tree.links.new(ways, raised.inputs[0])
+    tree.links.new(_math(tree, "DOT_PRODUCT", away, ways, True), raised.inputs["Scale"])
+    tree.links.new(_math(tree, "SUBTRACT", away, raised.outputs[0], True), next(i for i in along.inputs if i.enabled and i.name == "Value"))
+    along.inputs["Iterations"].default_value = 12               # Evenly along the skin, or cloth folds over itself. A skirt may do as it likes.
+    tree.links.new(_read(tree, "Flat", "FLOAT"), along.inputs["Weight"])
+    away = _math(tree, "ADD", raised.outputs[0], next(o for o in along.outputs if o.enabled), True)
     far = _math(tree, "MAXIMUM", _math(tree, "LENGTH", away, vector=True), 1e-6)
     most = _math(tree, "MAXIMUM", give, 1e-5)
     share = _math(tree, "DIVIDE", _math(tree, "MULTIPLY", most, _math(tree, "TANH", _math(tree, "DIVIDE", far, most))), far)
@@ -69,7 +78,7 @@ def _hold(tree, mesh, out):
     scale.operation = "SCALE"
     tree.links.new(away, scale.inputs[0])
     tree.links.new(share, scale.inputs["Scale"])
-    ways, moved = _read(tree, "Out", "FLOAT_VECTOR"), scale.outputs[0]
+    moved = scale.outputs[0]
     sunk = _math(tree, "ADD", _math(tree, "DOT_PRODUCT", moved, ways, True), _read(tree, "Room", "FLOAT"))
     lift = tree.nodes.new("ShaderNodeVectorMath")
     lift.operation = "SCALE"
@@ -78,6 +87,38 @@ def _hold(tree, mesh, out):
     place = tree.nodes.new("GeometryNodeSetPosition")
     tree.links.new(mesh, place.inputs["Geometry"])
     tree.links.new(_math(tree, "ADD", worn, _math(tree, "ADD", moved, lift.outputs[0], True), True), place.inputs["Position"])
+    tree.links.new(place.outputs[0], out)
+
+
+def _tuck(tree, mesh, out):
+    """The band of a hem or cuff, with its turned-in edge, moves with the cloth above it. By themselves its layers would be pushed through each other."""
+    def node(kind, **settings):
+        one = tree.nodes.new(kind)
+        for name, value in settings.items():
+            setattr(one, name, value)
+        return one
+    socket = lambda some, name: next(s for s in some if s.enabled and s.name == name)
+    worn, inside = _read(tree, "Worn", "FLOAT_VECTOR"), node("FunctionNodeCompare", data_type="FLOAT", operation="GREATER_THAN")
+    tree.links.new(_read(tree, "Lining", "FLOAT"), socket(inside.inputs, "A"))
+    socket(inside.inputs, "B").default_value = .5
+    moved = _math(tree, "SUBTRACT", node("GeometryNodeInputPosition").outputs[0], worn, True)
+    keep, flat, front = node("GeometryNodeStoreNamedAttribute", data_type="FLOAT_VECTOR", domain="POINT"), node("GeometryNodeSetPosition"), node("GeometryNodeDeleteGeometry", domain="POINT")
+    keep.inputs["Name"].default_value = "Moved"
+    tree.links.new(mesh, keep.inputs["Geometry"])
+    tree.links.new(moved, socket(keep.inputs, "Value"))
+    tree.links.new(keep.outputs[0], flat.inputs["Geometry"])
+    tree.links.new(worn, flat.inputs["Position"])
+    tree.links.new(flat.outputs[0], front.inputs["Geometry"])
+    tree.links.new(inside.outputs[0], front.inputs["Selection"])
+    near, take, place = node("GeometryNodeSampleNearest", domain="POINT"), node("GeometryNodeSampleIndex", data_type="FLOAT_VECTOR", domain="POINT"), node("GeometryNodeSetPosition")
+    for some in (near, take):
+        tree.links.new(front.outputs[0], some.inputs["Geometry"])
+    tree.links.new(worn, near.inputs["Sample Position"])
+    tree.links.new(near.outputs[0], take.inputs["Index"])
+    tree.links.new(_read(tree, "Moved", "FLOAT_VECTOR"), socket(take.inputs, "Value"))
+    tree.links.new(mesh, place.inputs["Geometry"])
+    tree.links.new(inside.outputs[0], place.inputs["Selection"])
+    tree.links.new(_math(tree, "ADD", worn, socket(take.outputs, "Value"), True), place.inputs["Position"])
     tree.links.new(place.outputs[0], out)
 
 
@@ -227,7 +268,7 @@ def blow(obs, wind, scene=None):
 def _hang(points, faces, weights, names, size, bottom, over=None):
     """How tightly each point is held, 0 to 1, how far it may go, in meters, and where it hangs in the air, 0 to 1.
 
-    over is what hangs over it, such as a shirt over trousers."""
+    over is what hangs over it, as points and faces, such as a shirt over trousers."""
     own = lambda *parts: weights[:, [i for i, n in enumerate(names) if any(p in n for p in parts)]].sum(1)
     arms, legs, top = own("arm."), own("leg."), own("neck", "shoulder")
     up = np.zeros_like(points)
@@ -261,12 +302,10 @@ def _hang(points, faces, weights, names, size, bottom, over=None):
     free = np.clip(legs*3, 0, 1)*skirt                                          # A skirt hangs in the air below the hip.
     give = give+20*size*free**2
     if over is not None:                                        # Trousers stay flat below a shirt, or they would push through it.
-        tree = KDTree(len(over))
-        for i, p in enumerate(over):
-            tree.insert(p, i)
-        tree.balance()
-        near = np.array([tree.find(p)[2] for p in points])
-        hidden = np.clip(2-near/(.02*size), 0, 1)
+        tree, out = BVHTree.FromPolygons(over[0].tolist(), over[1]), _ways(points, faces)
+        near = np.array([tree.find_nearest(p)[3] for p in points])
+        below = np.array([tree.ray_cast(V(p), V(n), .08*size)[0] is not None for p, n in zip(points, out)])
+        hidden = np.maximum(np.clip(2-near/(.02*size), 0, 1), below)
         held, give = np.maximum(held, .6*hidden), give*(1-hidden)+.0015*size*hidden
     return held, give, free
 
@@ -285,7 +324,11 @@ def wear(rig, ob, inner, size, bottom, room, kind="cotton", over=None):
     pins = ob.vertex_groups.new(name="Held")
     for i, amount in enumerate(held.tolist()):
         pins.add([i], amount, "REPLACE")
-    for name, values in (("Give", give), ("Room", np.clip(room-.002*size, 0, .01*size)+.2*size*free)):
+    body = BVHTree.FromPolygons([v.co for v in inner.data.vertices], [p.vertices for p in inner.data.polygons])
+    lining = np.array([n.dot(body.find_nearest(p)[1]) < -.2 for p, n in zip(map(V, points), map(V, _ways(points, faces)))])
+    if lining.any():                                            # With the band around it, which is one piece with it.
+        lining = np.array([np.linalg.norm(points[lining]-p, axis=1).min() < .008*size for p in points])
+    for name, values in (("Flat", 1-free), ("Lining", lining*(free < .1)), ("Give", give), ("Room", np.clip(room-.002*size, 0, .01*size)+.2*size*free)):
         mesh.attributes.new(name, "FLOAT", "POINT").data.foreach_set("value", values.astype(np.float32))
     loose = float(np.clip(np.median(room)/(.012*size), 0, 1))
     edges = np.array([e.vertices[:] for e in mesh.edges])
@@ -298,27 +341,59 @@ def wear(rig, ob, inner, size, bottom, room, kind="cotton", over=None):
             ob.modifiers.new(name, "NODES").node_group = _nodes("Cloth "+name, build)
         else:
             m = _cloth(ob, kind, pins.name, group, .0018*size)
-            m.settings.pin_stiffness = 10
+            m.settings.pin_stiffness, m.settings.quality = 10, 12
+            m.settings.air_damping *= .35                       # At a walk a skirt swings with the legs. It does not stream behind like a flag.
             m.settings.shrink_min = -.02-.05*loose              # A little more cloth than the body needs makes the folds.
     _outside(ob, inner, .0022*size)
+    if lining.any():
+        ob.modifiers.new("Lining", "NODES").node_group = _nodes("Cloth Lining", _tuck)
     end = ob.modifiers.new("Soft", "SUBSURF")
     end.levels, end.render_levels = 0, 1
 
 
-def under(rig, world, faces, shares, size):
-    """The body below the clothes, for cloth to rest on. Nobody sees it. Hands are left out, because a skirt would hang on them."""
+def _ways(points, faces):
+    """The way out of a surface at each of its points."""
+    out = np.zeros_like(points)
+    for f in faces:
+        out[f] += np.cross(points[f[2]]-points[f[0]], points[f[-1]]-points[f[1]])
+    return out/np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+
+
+def _thick(points, faces, out, garment, size):
+    """How far a garment lies outside of each point of the body. Around its edge that runs out gently."""
+    tree, thick = BVHTree.FromPolygons(garment[0].tolist(), garment[1]), np.zeros(len(points))
+    for i, (p, n) in enumerate(zip(points, out)):
+        n, gone = V(n), 0.
+        for _ in range(4):                                      # Pass the lining, which faces inward.
+            hit = tree.ray_cast(V(p)+n*(gone-.01*size), n, .06*size-gone)
+            if hit[0] is None:
+                break
+            gone += hit[3]+1e-5
+            if hit[1].dot(n) > 0:
+                thick[i] = max(0, gone-.01*size)+.0016*size
+                break
+    pairs = np.array(sorted({tuple(sorted((f[i], f[i-1]))) for f in faces for i in range(len(f))}))
+    a, b = np.vstack([pairs, pairs[:, ::-1]]).T
+    slope = .3*np.linalg.norm(points[a]-points[b], axis=1)
+    for _ in range(20):
+        np.maximum.at(thick, a, thick[b]-slope)
+    return thick
+
+
+def under(rig, world, faces, shares, size, wearing=None):
+    """The body below the clothes, for cloth to rest on. Nobody sees it. Hands are left out, because a skirt would hang on them.
+
+    wearing is a garment as points and faces that lies below the cloth, such as the trousers below a shirt."""
     names = list(rig.joints)
     hands = shares[:, [i for i, n in enumerate(names) if any("hand" in above for above in rig._above(n))]].sum(1)
     faces = [f for f in faces if hands[f].mean() < .5]
-    out = np.zeros_like(world)
-    for f in faces:
-        out[f] += np.cross(world[f[2]]-world[f[0]], world[f[-1]]-world[f[1]])
-    out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
-    ob = rig._mesh("Under the clothes", world-out*.002*size, [], [[(a, 0) for a in f] for f in faces], None)
+    out = _ways(world, faces)
+    thick = _thick(world, faces, out, wearing, size) if wearing else np.zeros(len(world))
+    ob = rig._mesh("Under the clothes", world+out*(thick-.002*size)[:, None], [], [[(a, 0) for a in f] for f in faces], None)
     rig.weigh(ob, shares)
-    ob.hide_render = True
+    ob.hide_render, ob["soft"] = True, bool(wearing)              # Hands and seats feel the body and the real clothes, not this one.
     ob.modifiers.new("Collision", "COLLISION")
-    ob.collision.thickness_outer, ob.collision.thickness_inner, ob.collision.cloth_friction = .002*size, .03*size, 8
+    ob.collision.thickness_outer, ob.collision.thickness_inner, ob.collision.cloth_friction = .002*size, .03*size, 1
     ob.collision.use_culling = ob.collision.use_normal = True
     return ob
 

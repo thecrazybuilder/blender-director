@@ -725,9 +725,9 @@ class Keyed:
                 if key == "eyes":
                     b.keyframe_insert("scale", frame=frame, group=key)
 
-    def _curves(self):
-        """All animation curves of the skeleton."""
-        ad = self.rig.animation_data
+    def _curves(self, ad=None):
+        """All animation curves of the skeleton, or of other animation data."""
+        ad = ad or self.rig.animation_data
         for layer in ad.action.layers if ad and ad.action else ():
             for strip in layer.strips:
                 bag = strip.channelbag(ad.action_slot)
@@ -779,7 +779,7 @@ class Rig(Keyed):
         for leg in legs if len(legs) == 2 else ():
             plan.sole(leg)
         self.scene, self.plan, self.root, self.misses, self.pushed, self.ways, self.carried = scene, plan, roots[0], [], {}, {}, []
-        self.held_things = {}
+        self.held_things, self.handled = {}, []
         self.held, self.recorded = {}, set()
         self.limbs = {n: dict(spec) for n, spec in plan.limbs.items()}
         self.curl = {}
@@ -843,14 +843,30 @@ class Rig(Keyed):
         if plan.stance:
             self._stand()
 
+    def _gather(self, arm):
+        """Hands are modeled with the fingers spread. At rest they lie side by side and the thumb lies closer: degrees around the palm for each."""
+        chains, palm = {c: self.plan.chains[c] for c in self.plan.fingers[arm]}, self.modeled[1][arm][1]
+        if len(chains) < 4 or palm is None:
+            return {}
+        wrist, palm = self.plan[self.limbs[arm]["bones"][2]][1], palm.normalized()
+        flat = lambda v: (v-palm*v.dot(palm)).normalized()
+        ways = {c: flat(self.plan[links[-1]][2]-self.plan[links[0]][1]) for c, links in chains.items()}
+        thumb = min(chains, key=lambda c: (self.plan[chains[c][0]][1]-wrist).length)
+        ahead = flat(sum((way for c, way in ways.items() if c != thumb), V()))
+        off = {c: degrees(atan2(ahead.cross(way).dot(palm), ahead.dot(way))) for c, way in ways.items()}
+        return {chains[c][0]: -(.40 if c == thumb else .72)*angle for c, angle in off.items() if abs(angle) < 80}
+
     def _stand(self):
         """Pose from the standing pose from here on, so angles mean the same for every model."""
         turned, joints, curl = {}, {}, {}
         aims, ways = self.modeled
-        for digits in self.plan.fingers.values():
+        near = {arm: self._gather(arm) for arm in self.plan.fingers}
+        for arm, digits in self.plan.fingers.items():
             for chain, digit in digits.items():
                 for bone, (_, add, _) in zip(self.plan.chains[chain], digit["bends"]):
                     curl[bone] = Matrix.Rotation(radians(add), 3, digit["axis"])
+                    if bone in near[arm]:
+                        curl[bone] = Matrix.Rotation(radians(near[arm][bone]), 3, ways[arm][1]) @ curl[bone]
         for name, (parent, a, b) in self.plan.items():
             above = turned.get(parent, Matrix.Identity(3))
             turned[name] = self.plan.stance.get(name) or above @ curl.get(name, Matrix.Identity(3))
@@ -865,6 +881,7 @@ class Rig(Keyed):
         self.curl = {arm: {bone: (turned[self.plan[self.plan.chains[chain][0]][0]] @ digit["axis"], has+add, full)
                            for chain, digit in digits.items() for bone, (has, add, full) in zip(self.plan.chains[chain], digit["bends"])}
                      for arm, digits in self.plan.fingers.items()}
+        self.fan = {arm: {bone: (self.limbs[arm]["palm"], -angle) for bone, angle in roots.items()} for arm, roots in near.items()}
 
     def add(self, name, parent, start, end):
         """Add a bone to the finished skeleton, in the pose of the plan."""
@@ -1047,6 +1064,31 @@ class Rig(Keyed):
                 side.append(middle+V((.75*s*wide, 0, 0)))
                 last = wide
             for p, q in zip(side, side[1:]):
+                out.append((next(n for n in reversed(trunk) if self.plan[n][1].z <= (p.z+q.z)/2 or n == trunk[0]), p, q))
+        return out+self._paunch(points, faces)
+
+    def _paunch(self, points, faces):
+        """Lines inside a big belly that hangs over the legs. Without them the thighs would take it along at every step."""
+        legs = [spec["bones"] for spec in self.limbs.values() if spec["planted"] and "palm" not in spec]
+        if len(legs) != 2 or "head" not in self.plan:
+            return []
+        hips, long = [self.plan[b[0]][1] for b in legs], min(self.leg_length(n) for n, spec in self.limbs.items() if spec["planted"])
+        middle, apart = (hips[0]+hips[1])/2, abs(hips[0].x-hips[1].x)
+        trunk = [n for n in self._above(legs[0][0]) if n != legs[0][0]][:1]
+        trunk += [n for n in ("spine", "chest") if n in self.plan]
+        tree, out = BVHTree.FromPolygons(points.tolist(), faces), []
+        ahead = tree.ray_cast(V((0, middle.y, middle.z)), V((0, -1, 0)))[3] or 0.
+        if ahead < .45*long:                            # A slim body.
+            return []
+        floor = tree.ray_cast(V((0, middle.y-.5*ahead, middle.z)), V((0, 0, -1)))[3] or 0.
+        low, top = middle.z-max(0., floor-.35*ahead), self.plan[trunk[-1]][1].z
+        for x in (-.6*apart, 0, .6*apart):
+            line = []
+            for z in np.linspace(low, top, 6):
+                far = tree.ray_cast(V((x, middle.y, z)), V((0, -1, 0)))[3]
+                if far:
+                    line.append(V((x, middle.y-max(.3*far, far-.30*ahead), z)))
+            for p, q in zip(line, line[1:]):
                 out.append((next(n for n in reversed(trunk) if self.plan[n][1].z <= (p.z+q.z)/2 or n == trunk[0]), p, q))
         return out
 
@@ -1387,6 +1429,8 @@ class Rig(Keyed):
         for arm, amount in grip.items():
             for bone, (axis, has, full) in self.curl[arm].items():
                 closed[bone] = Matrix.Rotation(radians((full-has)*min(1, amount) if amount > 0 else has*max(-1, amount)), 3, axis)
+            for bone, (axis, apart) in self.fan[arm].items() if amount < 0 else ():      # A flat hand spreads its fingers.
+                closed[bone] = Matrix.Rotation(radians(apart*min(1, -amount)), 3, axis) @ closed[bone]
         busy = []
         for arm in self.held_things:                    # Fingers around a thing stay as they are.
             much, around = touch.held(self, arm, frame)
@@ -1704,9 +1748,12 @@ class Rig(Keyed):
         index = np.clip(np.arange(len(rows))[:, None]+steps, 0, len(rows)-1)
         return np.tensordot(rows[index], weight/weight.sum(), axes=(1, 0))
 
-    def finish(self, follow=1.):
+    def finish(self, follow=1., hold=1):
         """Call it once after posing every frame. Arms that had to leave the body do so without a jolt. Tails, ears, free arms, the spine
-        and the head lag behind, swing past the end of a move and come to rest. follow makes that stronger or, with 0, turns it off."""
+        and the head lag behind, swing past the end of a move and come to rest. follow makes that stronger or, with 0, turns it off.
+        hold=2 keeps every pose for two frames, as many cartoons do. That looks crisp and made by hand, and nothing of the character smears."""
+        if hold not in range(1, 9):
+            raise ValueError("hold is a whole number of frames: 1 for smooth movement, 2 for a cartoon, 3 for puppets")
         frames = sorted(self.pushed)
         runs = np.split(frames, np.flatnonzero(np.diff(frames) > 1)+1) if frames else []
         for run in (part.tolist() for part in runs):
@@ -1737,8 +1784,26 @@ class Rig(Keyed):
             settle.follow(self, follow)
         for given in self.carried:
             touch.carry(self, *given)
+        self.handled += [given[0] for given in self.carried]
         self.carried = []
-        return super().finish()
+        super().finish()
+        if hold > 1:
+            self._keep_poses(hold)
+        return self
+
+    def _keep_poses(self, hold):
+        """The step falls between two frames, so that a picture never shows two poses."""
+        moved = [self.rig, *self.rig.children_recursive, *self.handled]
+        data = [getattr(ob, "animation_data", None) for ob in moved]
+        data += [keys.animation_data for ob in moved if (keys := getattr(ob.data, "shape_keys", None))]
+        data += [slot.material.node_tree.animation_data for ob in moved for slot in ob.material_slots if slot.material and slot.material.node_tree]
+        for ad in {id(ad.action): ad for ad in data if ad and ad.action}.values():
+            for fc in self._curves(ad):
+                for old in [m for m in fc.modifiers if m.type == "STEPPED"]:
+                    fc.modifiers.remove(old)
+                step = fc.modifiers.new("STEPPED")
+                step.frame_step, step.frame_offset = hold, self.scene.frame_start-.5
+        self.scene.frame_set(self.scene.frame_start)
 
     def pose_only(self, plain):
         """A quick look at a pose for planning. It keys nothing, and hands may pass through the body."""
@@ -2205,11 +2270,12 @@ class Rig(Keyed):
             return {**pose, "turn": {**(pose.get("turn") or {}), "chest": add["chest"]} if "chest" in self.joints else pose.get("turn"), "grip": grip}
         yaw, at = pose.get("yaw", 0.), V(pose.get("at", (0, 0, 0)))
         reach = {**self._stay(at, yaw), **(pose.get("reach") or {})}
-        at += Matrix.Rotation(radians(yaw), 3, "Z") @ V((-.013*size*side, 0, -.006*size-.0015*size*breath))   # With soft knees.
+        at += Matrix.Rotation(radians(yaw), 3, "Z") @ V((-.013*size*side, 0, -.002*size-.0015*size*breath))
         return {**pose, "at": at, "turn": turn, "grip": grip, "reach": reach}
 
-    def wave(self, u, at=(0, 0, 0), yaw=0., arm="arm.R", times=3):
-        """Settings for pose() that raise a human hand, wave it and lower it, with u from 0 to 1. Allow about 3 seconds."""
+    def wave(self, u, at=(0, 0, 0), yaw=0., arm="arm.R", times=3, big=None):
+        """Settings for pose() that raise a human hand, wave it and lower it, with u from 0 to 1. Allow about 3 seconds.
+        big is 1 for a calm adult and 2 when the whole body takes part. Made-up characters wave big by themselves."""
         spec = self.limbs.get(arm, {})
         if "palm" not in spec:
             raise ValueError(f"No human arm called {arm}. Use: {', '.join(n for n, spec in self.limbs.items() if 'palm' in spec) or 'rigs.person()'}")
@@ -2220,7 +2286,8 @@ class Rig(Keyed):
         u = min(1., max(0., (u-late)/(1-late)))
         up = ease(u/.20)*(1-ease((u-.78)/.22))
         run = min(1., max(0., (u-.16)/.62))
-        busy, beat = ease((u-.14)/.10)*(1-ease((u-.70)/.14))*(1-.4*run), 2*pi*times*(1+.14*self._vary("beat"))*(run+.05*sin(2*pi*run))+1.4*self._vary("phase")
+        more = max(0., min(1.5, (self.lively if big is None else big)-1))         # The first swing is shy, the next ones are big.
+        busy, beat = ease((u-.14)/.10)*(1-ease((u-.70)/.14))*(1-.4*run+more*(.75*sin(pi*min(1., 1.1*run))-.25)), 2*pi*times*(1+.14*self._vary("beat"))*(run+.05*sin(2*pi*run))+1.4*self._vary("phase")
         # The body prepares the lift, gives with it and follows the hand.
         lean, sway = ease(u/.14)*(1-ease((u-.72)/.28)), sin(beat-.9)*busy
         size = min((self.leg_length(n) for n, limb in self.limbs.items() if limb["planted"]), default=1.)
@@ -2230,7 +2297,8 @@ class Rig(Keyed):
         if s*high.x < past:
             high.x = s*min(past, abs(a.x)+.74*long)
             high.z = max(high.z, a.z+.30*long)
-        point = c.lerp(high, up)+V((s*(.10+.02*self._vary("wide"))*long*sin(beat)*busy, -.16*long*sin(pi*up), 0))
+        high.z += .22*more*long
+        point = c.lerp(high, up)+V((s*(.10+.05*more+.02*self._vary("wide"))*long*sin(beat)*busy, -.16*long*sin(pi*up), 0))
         point.x -= s*.018*size*lean
         shoulder, other = self.joints[spec["bones"][0]][0], [n for n, limb in self.limbs.items() if "palm" in limb and n != arm]
         turn = {self.root: (0, 1.6*s*lean, 0), "spine": (0, -(2.4*lean+.5*sway)*s, -1.5*s*lean), "chest": (-1.0*lean, -(1.6*lean+.8*sway)*s, -2.5*s*lean),
@@ -2238,11 +2306,18 @@ class Rig(Keyed):
         for n in other:
             turn[self.limbs[n]["bones"][0]] = (-2.5*lean+.8*sway, 1.5*s*lean, 0)
             turn[self.limbs[n]["bones"][1]] = (-4*lean, 0, 0)
-        out = dict(at=at+face @ V((-s*.018*size*lean, 0, -.003*size*lean)), yaw=yaw, reach=self._stay(at, yaw), grip={arm: -.6*up} if arm in self.curl else {},
+        dip = more*(.05*sin(pi*min(1., u/.16))**2+.022*busy*(1-cos(2*beat))/2)      # Into the knees before the arm goes up, and with every swing.
+        for bone, tilt in ((self.root, 1.8), ("spine", -1.4), ("chest", -1.6), ("neck", .6), ("head", 2.4)) if more else ():
+            nod, side, twist = turn.get(bone, (0, 0, 0))
+            turn[bone] = nod+(3*more*sin(pi*min(1., u/.16))**2 if bone in ("chest", "head") else 0), side+more*tilt*s*sway, twist
+        for n in other if more else ():                 # The free hand comes up to the belly a little.
+            first, second, _ = self.limbs[n]["bones"]
+            turn[first], turn[second] = tuple(x+y for x, y in zip(turn[first], (6*more*lean, 0, 0))), (turn[second][0]-16*more*lean-3*more*sway, 0, 0)
+        out = dict(at=at+face @ V((-s*(.018*lean+.012*more*sway)*size, 0, -(.003*lean+dip)*size)), yaw=yaw, reach=self._stay(at, yaw), grip={arm: -.6*up} if arm in self.curl else {},
                    turn={bone: angles for bone, angles in turn.items() if bone in self.joints})
         # Solve the arm once and hand it over as joint angles, so the raised hand moves with the body.
         tr = self.pose(None, **{**out, "reach": {**out["reach"], arm: at+face @ point}}, palm={arm: face @ V((-.2*s, -1, 0)).normalized()*up},
-                       foot={arm: (13*sin(beat-.7)*busy, -24*s*up, 0)})
+                       foot={arm: ((13+9*more)*sin(beat-.7-.2*more)*busy, -24*s*up, 0)})
         out["shrug"] = False
         for bone in (shoulder, *spec["bones"]):
             out["turn"][bone] = tuple(degrees(x) for x in (tr[self.joints[bone][0]][1].transposed() @ tr[bone][1]).to_euler("XYZ"))
@@ -2275,13 +2350,42 @@ class Rig(Keyed):
         """How far a relaxed step goes. Short legs with big feet reach out, or they would patter on the spot."""
         size, toes = min(self.leg_length(n) for n in legs), [self.limbs[n].get("toes") for n in legs]
         foot = max(((self.joints[t][2]-self.joints[self.limbs[n]["bones"][2]][1]).xy.length for n, t in zip(legs, toes) if t), default=0)
-        return max(.50*size, min(size, 1.35*foot))
+        return max(.66*size, min(size, 1.35*foot))
 
     def walk_time(self, start, end, stride=None):
         """How many seconds a relaxed walk() between two points takes. Shorter legs step a little faster."""
         legs = [n for n, spec in self.limbs.items() if spec["planted"]]
         steps = max(2, ceil((V(end)-V(start)).length/(stride or self._step(legs))-1e-6)+1)
         return steps*.58*(min(self.leg_length(n) for n in legs)/.85)**.28
+
+    def go(self, t, stops, **how):
+        """Pose settings at second t for a way with several stops, [(second, place), ...]. The same place twice is a pause.
+        Much time for a short way gives small, careful steps, and little time long, quick ones, so the times tell how someone feels:
+        rig.go(t, [(0, a), (1.5, b), (2.2, b), (4.5, c)]). how goes to walk(). Before the first stop and after the last one the character stands."""
+        stops = [(float(when), V(place)) for when, place in stops]
+        if not stops or any(b[0] <= a[0] for a, b in zip(stops, stops[1:])):
+            raise ValueError("Give stops in order, each with a later second: [(0, a), (1.5, b), (2.2, b), (4.5, c)]")
+        legs = [n for n, spec in self.limbs.items() if spec["planted"]]
+        long, yaws = min(self.leg_length(n) for n in legs), []
+        for (_, a), (_, b) in zip(stops, stops[1:]):    # During a pause someone looks where they were going.
+            yaws.append(degrees(atan2(b.x-a.x, a.y-b.y)) if (b-a).xy.length > 1e-4 else None)
+        known = [y for y in yaws if y is not None] or [0.]
+        for i, y in enumerate(yaws):
+            yaws[i] = y if y is not None else yaws[i-1] if i else known[0]
+        i = max(0, sum(when <= t for when, _ in stops)-1)
+        if t < stops[0][0] or i >= len(stops)-1:
+            return dict(at=tuple(stops[i][1]), yaw=(yaws or known)[min(i, len(yaws)-1) if yaws else 0])
+        (first, a), (last, b) = stops[i], stops[i+1]
+        far, before = (b-a).length, yaws[i-1] if i else yaws[i]
+        if far > 1e-4:
+            steps = max(2, round((last-first)/(.58*(long/.85)**.28)), ceil(far/(.95*long))+1)
+            if (last-first)/steps < .2:
+                raise ValueError(f"{far:.1f} m in {last-first:.1f} seconds is too fast for a walk. Allow about {self.walk_time(a, b):.1f} seconds.")
+            pose = self.walk(a, b, (t-first)/(last-first), **{"stride": far/(steps-1), **how})
+        else:
+            pose = dict(at=tuple(a))
+        pose["yaw"] = before+((yaws[i]-before+180) % 360-180)*ease((t-first)/.45)
+        return pose
 
     def walk(self, start, end, u, gait="walk", stride=None, lift=None, bounce=1.):
         """Pose settings for walking from start to end, with u from 0 to 1. Feet stay planted between steps.
@@ -2502,7 +2606,16 @@ class Rig(Keyed):
         # Short legs far apart carry the whole body over each foot. A slim adult has 0 of this waddle, a round monster 1.
         rock = fade*bounce*full*min(1., max(0., (max(abs(self.home(n).x) for n in legs)/size/.13-1)/2.2))
         more = max(0., min(1.2, self.lively-1))*fade*full       # Made-up characters bounce and swing more than people.
-        out["at"] = on_path(along)+face @ V((-(.040+.12*rock)*size*side, 0, (.016*weight**2-.008-.10*more*(1-weight)-.6*(1-(1-min(.9, step/2)**2)**.5))*size*fade*bounce))
+        # The hips ride on the standing leg, which is nearly straight when its heel lands and when the body passes over it, as real ones are.
+        # Hips that stay too low make a person sneak on bent knees. Legs that stand bent, as those of many animals, keep that.
+        joints = [[self.joints[b][1] for b in self.limbs[n]["bones"]] for n in legs]
+        usual = min((c-a).length/((b-a).length+(c-b).length) for a, b, c in joints)
+        reach = lambda far, long: max(.05, long*long-far*far)**.5
+        low, high = reach(min(.9, step/2), min(.998, usual+.01)), min(.9955, usual)
+        hips = low+(high-low)*weight**2-.035*more*cos(2*pi*(phase-.15))           # Lively ones dip after the landing and rise before the next.
+        far = reach(hypot(step*(phase-.5), (.040+.12*rock)*side), .998)+step*step/6*(1-weight)
+        hips = .5*(hips+far-hypot(hips-far, .006))                                # The lower of the two, without a jolt where they cross.
+        out["at"] = on_path(along)+face @ V((-(.040+.12*rock)*size*side, 0, (hips-usual)*size*fade*bounce))
         lean, twist, roll, tilt = (1.2+3*full)*fade, 6*swing, 2.6*side*fade*bounce, 2*side*fade*bounce
         turn = {self.root: (0, roll-10*rock*side, -5*rock*swing), "spine": (.44*lean, .56*tilt-.8*roll+2*rock*side, .4*twist), "chest": (.56*lean, .44*tilt-.2*roll, .6*twist),
                 "head": (-.67*lean, -tilt+4.5*rock*side, -.4*twist+2*rock*swing)}

@@ -130,9 +130,9 @@ def _nodes():
     return tree
 
 
-def _plush():
-    """Short fur shines little and is lit like the skin it covers, so it looks even and soft from every side."""
-    mat = bpy.data.materials.new("Short fur")
+def _plush(long=False):
+    """Soft fur shines little and is lit like the skin it covers, so it looks even and soft from every side. In long fur single locks show more."""
+    mat = bpy.data.materials.new("Long soft fur" if long else "Short fur")
     nodes, link = mat.node_tree.nodes, mat.node_tree.links.new
     base, out = nodes["Principled BSDF"], next(n for n in nodes if n.type == "OUTPUT_MATERIAL")
     tone, way, turn, own, mix, thin, both = (nodes.new(k) for k in ("ShaderNodeAttribute", "ShaderNodeAttribute", "ShaderNodeVectorTransform", "ShaderNodeNewGeometry",
@@ -141,7 +141,7 @@ def _plush():
     turn.vector_type, turn.convert_from, turn.convert_to = "NORMAL", "OBJECT", "WORLD"
     link(way.outputs["Vector"], turn.inputs[0])
     mix.data_type = "VECTOR"
-    mix.inputs[0].default_value = .22
+    mix.inputs[0].default_value = .45 if long else .22
     link(turn.outputs[0], mix.inputs[4])
     link(own.outputs["Normal"], mix.inputs[5])
     link(mix.outputs[1], base.inputs["Normal"])
@@ -149,14 +149,14 @@ def _plush():
     link(tone.outputs["Color"], thin.inputs["Color"])
     base.inputs["Roughness"].default_value, base.inputs["Specular IOR Level"].default_value = .6, .15
     base.inputs["Sheen Weight"].default_value, base.inputs["Sheen Roughness"].default_value = .35, .4
-    both.inputs[0].default_value = .12
+    both.inputs[0].default_value = .22 if long else .12
     link(base.outputs[0], both.inputs[1])
     link(thin.outputs[0], both.inputs[2])
     link(both.outputs[0], out.inputs["Surface"])
     return mat
 
 
-def grow(who, length=.02, color=None, *, parts=None, dense=1., mess=.35, clumps=.4, lie=.6, face=.3, feet=.5, ears=.5, tail=1.2, plush=False, seed=4, name="Fur"):
+def grow(who, length=.02, color=None, *, parts=None, dense=1., mess=.35, clumps=.4, lie=.6, face=.3, feet=.5, ears=.5, tail=1.2, crown=1., plush=False, seed=4, name="Fur"):
     """Cover a character or a mesh with fur in the colors of its skin. Returns the fur object, one for each covered part.
 
     who     what rigs.Rig, faces.Creature or autorig.person returned, or a mesh object such as a rug
@@ -165,14 +165,15 @@ def grow(who, length=.02, color=None, *, parts=None, dense=1., mess=.35, clumps=
     parts   the meshes to cover, or None for the biggest one of a character
     dense   1 is normal. Use more for a close-up and less for a crowd.
     mess, clumps, lie   0 to 1: how much hairs differ, how much their tips stick together, and how flat they lie on the skin
-    plush   True for the short, even, velvety coat of most cartoon animals. False shines like real hair, for long fur
-    face, feet, ears, tail   length around the nose, on hands and feet, on ears and on a tail, against the rest. Fingers get less"""
+    plush   True for the short, even, velvety coat of most cartoon animals, "long" for a shaggy one that is just as soft. False shines like real hair
+    face, feet, ears, tail   length around the nose, on hands and feet, on ears and on a tail, against the rest. Fingers get less
+    crown   length on top and at the back of the head, for a mop of hair"""
     rig = who if hasattr(who, "parts") else None
     if parts is None:
         parts = [max((ob for ob in rig.parts if ob.type == "MESH"), key=lambda ob: float(np.prod(np.array(ob.dimensions)+1e-3)))] if rig else [who]
     if not 0 < length < 5:
         raise ValueError("length is in meters")
-    return [made for k, ob in enumerate(parts) if (made := _cover(ob, rig, length, color, dense, mess, clumps, lie, dict(face=face, feet=feet, ears=ears, tail=tail), plush, seed+k, name))]
+    return [made for k, ob in enumerate(parts) if (made := _cover(ob, rig, length, color, dense, mess, clumps, lie, dict(face=face, feet=feet, ears=ears, tail=tail, crown=crown), plush, seed+k, name))]
 
 
 def _cover(ob, rig, length, color, dense, mess, clumps, lie, share, plush, seed, name):
@@ -228,6 +229,11 @@ def _cover(ob, rig, length, color, dense, mess, clumps, lie, share, plush, seed,
         long *= rigs.relax(factor, edges, 6, .5)
         if share["tail"] > 3:                           # A bushy tail is a brush: its hairs stand off and stick together in tufts.
             brush = np.clip((long-1.5)/2, 0, 1)
+        if share["crown"] != 1:
+            low, high = world[own].min(0), world[own].max(0)
+            top = ease(((world[:, 2]-low[2])/(high[2]-low[2])-.45)/.4)*ease((world[:, 1]-low[1])/(high[1]-low[1])/.45)*np.clip(2*weight-1, 0, 1)
+            long *= 1+(share["crown"]-1)*rigs.relax(top*(factor > .9), edges, 4, .5)
+            brush = np.maximum(brush, .7*top*(share["crown"] > 1))
     bald = np.zeros(len(at), bool)
     for e in getattr(rig, "eyes", ()):
         d = np.linalg.norm((world-np.array(e["middle"]))/[1, 1, e["tall"]], axis=1)/e["size"]
@@ -245,7 +251,7 @@ def _cover(ob, rig, length, color, dense, mess, clumps, lie, share, plush, seed,
     # Thin hairs in large numbers. The file keeps one of each group, and Blender adds its neighbors when it draws.
     total, copies = area.sum(), 7
     count = int(np.clip(dense*2.2*total/(length*length)*10, 6000, 60000*max(1., dense)))
-    thick = np.clip(1.5*total/(count*copies*length*.8), length*.004, length*(.09 if plush else .05))
+    thick = np.clip(1.5*total/(count*copies*length*.8), length*.004, length*(.09 if plush is True else .05))
     # Short hair needs more of it than long hair.
     chance = area/np.maximum(long[tris].mean(1), .3)
     tri = pick.choice(len(tris), count, p=chance/chance.sum())
@@ -298,13 +304,13 @@ def _cover(ob, rig, length, color, dense, mess, clumps, lie, share, plush, seed,
     save("radius", "FLOAT", "POINT", (thick/scale*np.clip(reach/length, .35, 1)[:, None]*(1-.85*t**1.5)[None]).ravel())
     save("surface_uv_coordinate", "FLOAT2", "CURVE", (uv[corners[tri]]*bary[:, :, None]).sum(1), "vector")
     tone = np.tile(np.asarray(color, float), (count, 1)) if color is not None else _colors(ob, corners[tri], bary, slots[tri])
-    tone = (1. if plush else .62)*np.maximum(tone, .003)*np.exp((.12 if plush else .22)*pick.normal(size=count)*(.4+mess))[:, None]
+    tone = (1. if plush else .62)*np.maximum(tone, .003)*np.exp((.12 if plush is True else .22)*pick.normal(size=count)*(.4+mess))[:, None]
     shade = np.ones((count, steps, 4))
-    shade[:, :, :3] = np.clip(tone[:, None]*(.80+.32*t if plush else .55+.65*t)[None, :, None], 0, .95)
+    shade[:, :, :3] = np.clip(tone[:, None]*(.80+.32*t if plush is True else .58+.60*t)[None, :, None], 0, .95)
     save("Shade", "FLOAT_COLOR", "POINT", shade, "color")
     made = bpy.data.objects.new(f"{ob.name} • {name.lower()}", data)
     (ob.users_collection or [bpy.context.scene.collection])[0].objects.link(made)
-    data.materials.append(_plush() if plush else strands.material(tone.mean(0)))
+    data.materials.append(_plush(plush == "long") if plush else strands.material(tone.mean(0)))
     made.parent = ob
     data.surface, data.surface_uv_map = ob, name
     made["soft"] = True

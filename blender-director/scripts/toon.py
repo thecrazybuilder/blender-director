@@ -18,9 +18,14 @@ class Shape:
     """How the points of one body move. Everything is in the artists' space: decimeters, Y up, Z to the front."""
 
     def __init__(self, body, joint, share, amount, eye, inner, balls):
-        """joint(name) is the middle of a joint and share(name) how much each point belongs to a bone. eye is the radius of an eyeball,
+        """joint(name) is the middle of a joint and share(name) how much each point belongs to a bone. eye holds the points of the left eyeball,
         inner the points of the teeth and the tongue, balls those of the eyes."""
-        self.much, self.eye = amount, eye
+        self.much, self.eye = amount, float(np.ptp(eye[:, 1])/2)
+        self.ball = np.array([(eye[:, 0].min()+eye[:, 0].max())/2, (eye[:, 1].min()+eye[:, 1].max())/2, eye[:, 2].min()+self.eye])
+        off = eye-self.ball                             # How far it reaches in each direction, with the clear bulge in front of the iris. Eyes turn.
+        far, turned = np.linalg.norm(off, axis=1)/self.eye, np.degrees(np.arctan2(np.hypot(off[:, 0], off[:, 1]), off[:, 2]))
+        self.steps = np.arange(0, 181, 5.)
+        self.reach = np.array([far[np.abs(turned-t) < 13].max(initial=1.) for t in self.steps])
         spots = ("neck", "head", "head-2", "l-eye", "r-eye", "mouth", "l-shoulder", "r-shoulder", "l-elbow", "r-elbow", "l-hand", "r-hand", "l-upper-leg", "r-upper-leg",
                  "l-knee", "r-knee", "l-ankle", "r-ankle")
         self.at = {k: np.array(joint(k)) for k in spots}
@@ -37,6 +42,12 @@ class Shape:
         self.inner[list(inner)] = 1
         self.balls = np.zeros(len(body), bool)
         self.balls[list(balls)] = True
+        self.outer = np.zeros(len(body), bool)          # Lids and cheeks, but not the lining behind them that lies inside the eye.
+        for s in (1, -1):
+            off = body-self.ball*[s, 1, 1]
+            deep, turned = np.linalg.norm(off, axis=1), np.degrees(np.arctan2(np.hypot(off[:, 0], off[:, 1]), off[:, 2]))
+            self.outer |= (s*body[:, 0] > 0) & (deep > self.eye*np.interp(turned, self.steps, self.reach)) & (deep < 3*self.eye) & (self.head > .5)
+        self.outer &= ~self.balls & (self.inner == 0)
 
     def __call__(self, points):
         """Where these points of the body go. Give all of them, in the usual order."""
@@ -51,21 +62,28 @@ class Shape:
         r, gap = self.eye, .5*(at["l-eye"][0]-at["r-eye"][0])
         free = 1-(1-_ease((p[:, 1]-self.mouth[1]-.04)/.42))*(1-_ease((np.abs(p[:, 0])-.26)/.42))     # The lips keep their line.
         for k, s in (("l-eye", 1), ("r-eye", -1)):
-            eye, side = at[k]+[0, 0, .06], self.head*_ease(s*p[:, 0]/(.6*gap))
+            eye, side = self.ball*[s, 1, 1], self.head*_ease(s*p[:, 0]/(.6*gap))
             off = p-eye
             flat, deep = np.hypot(off[:, 0], off[:, 1]), np.linalg.norm(off, axis=1)
             wide = (1-_ease((flat-1.1*r)/(4.6*r)))*side*_ease((p[:, 2]-at["head"][2]+.2)/.4)*free
-            near, ball = (1-_ease((deep-1.25*r)/(1.3*r)))*side, self.balls[:, None]
-            skin = off[:, :2]*(1+np.array((.42, .74))*a*wide[:, None])
+            near, ball = (1-_ease((deep-1.25*r)/(2.2*r)))*side, self.balls[:, None]
+            skin = off[:, :2]*(1+np.array((.42, .56))*a*wide[:, None])
             long = deep*(1+.42*a*near)                      # Lids that open further still lie on the ball.
             z = off[:, 2]+(np.sqrt(np.maximum(long**2-(skin**2).sum(1), (.3*long)**2))-off[:, 2])*near*(off[:, 2] > 0)-.02*a*wide*(1-near)
-            p = np.where(ball*(s*p[:, :1] > 0), eye+off*(1+.42*a), np.column_stack([eye[:2]+skin, eye[2]+z]))
+            p = np.where(ball*(s*p[:, :1] > 0), eye+off*(1+.36*a), np.column_stack([eye[:2]+skin, eye[2]+z]))
             p[:, 0] += s*.15*a*gap*np.where(self.balls & (s*p[:, 0] > 0), 1, wide)
+            # No lid cuts into the eye.
+            middle = eye+[s*.15*a*gap, 0, 0]
+            off = p-middle
+            deep, turned = np.maximum(np.linalg.norm(off, axis=1), 1e-9), np.degrees(np.arctan2(np.hypot(off[:, 0], off[:, 1]), off[:, 2]))
+            least = r*(1+.42*a)*(np.interp(turned, self.steps, self.reach)+.05)
+            inside = self.outer & (side > .5) & (turned < 100) & (deep < least)
+            p[inside] = (middle+off*(least/deep)[:, None])[inside]
         p = around(p, self.nose+[0, .12, -.22], 1-np.array((.16, .12, .26))*a, .10, .55, free*self.head)
         p[:, 0] *= 1+.10*a*self.head*(1-_ease((np.hypot(p[:, 1]-self.mouth[1], .8*p[:, 0])-.25)/.45))
         inside = self.inner*a
         p[:, 2] -= .05*inside
-        p[:, 1] += (self.mouth[1]-p[:, 1])*.14*inside
+        p[:, 1] += ((self.mouth[1]-p[:, 1])*.14-.055)*inside           # A smile shows the upper teeth.
         up, down = _ease((p[:, 1]-at["l-eye"][1]+.1)/.7), _ease((at["l-eye"][1]-.35-p[:, 1])/.65)
         p[:, 0] *= 1+self.head*a*(.10*up-.12*down)
         p[:, 2] = np.where(self.head > 0, p[:, 2]+self.head*a*.10*up*(p[:, 2]-at["head"][2]), p[:, 2])
@@ -119,4 +137,9 @@ def paint(mat, kind, amount):
         shader.inputs["Subsurface Weight"].default_value, shader.inputs["Roughness"].default_value = .15+.12*amount, .46
     if kind == "eyes":
         faces.glint(mat)
+    if kind == "teeth" and shader.inputs["Base Color"].links:       # They lie in the shade of the lips, where real ones look gray.
+        white, first = tree.nodes.new("ShaderNodeHueSaturation"), shader.inputs["Base Color"].links[0].from_socket
+        white.inputs["Saturation"].default_value, white.inputs["Value"].default_value = 1-.35*amount, 1+.9*amount
+        tree.links.new(first, white.inputs["Color"])
+        tree.links.new(white.outputs[0], shader.inputs["Base Color"])
     return mat

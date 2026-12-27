@@ -98,6 +98,15 @@ except ValueError as error:
     assert "already" in str(error)
 else:
     raise AssertionError("Fur twice")
+# A shaggy, soft coat with a mop of hair on the head.
+shaggy = beast()
+if isinstance(shaggy, tuple):
+    shaggy = shaggy[0]
+mop, = fur.grow(shaggy, length=.03, plush="long", crown=2.)
+lines = hairs(mop)
+size, root = np.linalg.norm(np.diff(lines, axis=1), axis=2).sum(1), lines[:, 0]
+print("mop", size.max(), np.quantile(size, .5))
+assert size.max() > 1.6*.03 and mop.data.materials[0].name.startswith("Long soft fur")
 # A plain object, here a scaled rug with one color for all.
 rug = ball((2, 0, 0), (.5, .5, .1), paint("Rug", (.1, .1, .1)))
 bpy.context.view_layer.update()

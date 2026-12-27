@@ -180,6 +180,20 @@ for f in (20, 23, 26, 30):
     where.append(ob.matrix_world.translation.copy())
 assert (where[0]-where[1]).length < 1e-5 and (where[2]-where[3]).length < 1e-5 and abs((where[2]-where[1]).length-.3) < .02, where
 fails(lambda: who.hold(ob, "leg.R"), "No human arm called leg.R")
+# On twos: two frames show the same pose, also of the face and of what is in the hand, and the next two another one.
+who.finish(hold=2)
+
+
+def shown(frame):
+    skin = surface(who, frame)
+    return skin, np.array(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world)
+
+
+first = scene.frame_start
+for a, b, still in ((22, 23, True), (24, 25, True), (23, 24, False)):
+    for one, other in zip(shown(first+a), shown(first+b)):
+        assert bool(np.abs(one-other).max() < 1e-6) == still, (a, b, np.abs(one-other).max())
+fails(lambda: who.finish(hold=0), "whole number of frames")
 
 fails(lambda: cartoon.character(scene, "X", "unicorn"), "kind is one of")
 fails(lambda: cartoon.character(scene, "X", "cat", wings=2), "No setting called wings")

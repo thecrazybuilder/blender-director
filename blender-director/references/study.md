@@ -10,7 +10,7 @@ With MCP use `study_clip`. `D` is this skill's scripts folder.
 python3 "$D/study.py" clip reference.mp4 --out work/study --start 12 --seconds 30
 ```
 
-1. Look at every `shots-N.jpg`. Each row is one shot from its first to its last frame. Write one line per shot: who does what, the size of the subject in the picture, the camera height, the light direction and what the viewer should feel.
+1. Look at every `shots-N.jpg`. Each row is one shot from its first to its last frame. Quick montages can fool the cut finder. If a row shows two shots or two rows show one, run it again with `--add 121,300` for frames where a shot begins or `--drop 90` for one that is none, and give the same to `compare`. Sheets of dark clips are brightened. Write one line per shot: who does what, the size of the subject in the picture, the camera height, the light direction and what the viewer should feel.
 2. Copy `plan.json` to `film.json`. It holds every shot with the exact number of frames, so the edit matches from the start, with its [fades and dissolves](looks.md#grade). Fill in the style and the actions.
 3. Read `study.json` for each shot:
    - `begins`: start, cut, dissolve, black or from black, with `fade_in_seconds`, `fade_out_seconds` and `dissolve_seconds`.

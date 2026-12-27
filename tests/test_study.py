@@ -54,6 +54,21 @@ class StudyTest(unittest.TestCase):
         path = film(self.home/"a.mp4", (still(1), "", 30), (still(2), dark, 24), (still(3), dark, 24), (still(4), "", 30))
         self.assertEqual(self.starts(path), [(1, "start"), (31, "cut"), (55, "cut"), (79, "cut")])
 
+    def test_corrected_cuts_and_bright_sheets(self):
+        dark = "eq=brightness=-0.42:contrast=0.25"
+        path = film(self.home/"a.mp4", (still(1), dark, 30), (still(2), dark, 24))
+        found = study.clip(path, self.home/"out", add=[11, 42], drop=[32])
+        self.assertEqual([(r["first"], r["last"]) for r in found["shots"]], [(1, 10), (11, 41), (42, 54)])
+        self.assertEqual([s["frames"] for s in json.loads((self.home/"out"/"plan.json").read_text())["shots"]], [10, 31, 13])
+        self.assertIn("brighter than it is", found["note"])
+        own, sheet = (subprocess.check_output([*media.command(), "-i", str(p), "-frames:v", "1", "-vf", f"{crop}scale=1:1,format=gray", "-f", "rawvideo", "pipe:1"])[0]
+                      for p, crop in ((path, ""), (found["sheets"][0], "crop=300:170:4:4,")))
+        self.assertGreater(sheet, 1.4*own)
+        with self.assertRaisesRegex(ValueError, "No shot begins near frame 20. They begin at 1, 31"):
+            study.clip(path, self.home/"out", drop=[20])
+        with self.assertRaisesRegex(ValueError, "has 54 frames"):
+            study.compare(path, path, self.home/"out", add=[55])
+
     def test_black_pause_and_fades(self):
         path = film(self.home/"b.mp4", (still(1), "fade=t=out:st=1:d=0.8:c=black", 48), ("color=black:s=640x360", "", 20),
                     (still(2), "fade=t=in:st=0:d=1", 60))

@@ -302,6 +302,15 @@ def cartoon():
         spots = spots[spots[:, 1] < np.percentile(spots[:, 1], 30)][::9]
         free = sum(front.ray_cast(V(p)+V((0, -.0005, 0)), V((0, -1, 0)))[0] is None for p in spots)
         assert free < .03*len(spots), (k, free, len(spots))
+    # Eyes stay behind the lids: what the camera sees of them lies between the lids, not below or above.
+    balls = next(ob for ob in bpy.data.objects if ob.name.startswith("Eyeballs"))
+    for k in (1, 3):
+        bpy.context.scene.frame_set(k)
+        skin, polys = seen(who.body)
+        front, spots, middle = BVHTree.FromPolygons(skin.tolist(), polys), seen(balls)[0], who.where("eyes", k)[2]
+        shown = np.array([p for p in spots[::3] if front.ray_cast(V(p)+V((0, -.0003, 0)), V((0, -1, 0)))[0] is None])
+        high = np.ptp(spots[:, 2])
+        assert len(shown) > 20 and np.abs(shown[:, 2]-middle).max() < .47*high, (k, len(shown), np.abs(shown[:, 2]-middle).max()/high)
     slider = who.body.data.shape_keys.key_blocks["mouth-corner-puller"]
     smile = []
     for k in (1, 2, 3):

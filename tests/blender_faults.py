@@ -86,6 +86,12 @@ def bodies():
     assert "Ada floats 9 cm above Floor" in told(scene) or "Ada floats 8 cm above Floor" in told(scene), told(scene)
     scene, _ = scene_with(height=-.10)
     assert "below the surface of Floor" in told(scene), told(scene)
+    scene, someone = scene_with(height=.012)
+    assert "floats" not in told(scene), told(scene)     # Thick soles are fine for an adult. For somebody 30 cm tall the same gap is a flaw.
+    scene, someone = scene_with(height=.012)
+    someone.rig.scale = (.17,)*3
+    looks.camera(scene, target=(0, 0, .25), azimuth=18, elevation=2, lens=50, height=.4)
+    assert "Ada floats 1" in told(scene), told(scene)
     scene, _ = scene_with(still=True)
     assert "does not move at all" in told(scene), told(scene)
     # A hold in the middle of a shot, between two parts that move.

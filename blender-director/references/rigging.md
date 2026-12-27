@@ -157,7 +157,7 @@ beast.pose(f, **beast.feel(t, [(0, {"happy": .5}, ball_at), (1.2, {"afraid": .8}
 
 ## Fur
 
-`fur.grow(cat, length=.012)` covers a character in fur that takes its colors from the skin, lies in the direction real fur does, stays short on the face, the feet and the ears, and follows every movement. It also works on a plain mesh such as a rug or a hat. `length` is in meters: 1/8 of the head for a cat, 1/5 for a bear, half the head for a yak. `lie` 0 stands up like a chick's down, 1 lies flat like a horse's. `plush=True` gives the short, even, velvety coat of most cartoon animals, for lengths up to about 1/60 of the height. `mess` and `clumps` make it wild or wet, `color` dyes it and `dense` below 1 saves time in a crowd. Give the model its pattern with differently colored parts before `fuse`.
+`fur.grow(cat, length=.012)` covers a character in fur that takes its colors from the skin, lies in the direction real fur does, stays short on the face, the feet and the ears, and follows every movement. It also works on a plain mesh such as a rug or a hat. `length` is in meters: 1/8 of the head for a cat, 1/5 for a bear, half the head for a yak. `lie` 0 stands up like a chick's down, 1 lies flat like a horse's. `plush=True` gives the short, even, velvety coat of most cartoon animals, for lengths up to about 1/60 of the height, and `plush="long"` a shaggy coat that is just as soft. Without it long fur shines like real hair, which looks wet on a toy or a monster. `crown=1.7` grows a mop on the head. `mess` and `clumps` make it wild or wet, `color` dyes it and `dense` below 1 saves time in a crowd. Give the model its pattern with differently colored parts before `fuse`.
 
 ## Attach things
 
@@ -198,7 +198,7 @@ Model a person or a creature with human arms (`plan.arm(..., human=True)`) with 
 - `rig.alive(seconds, **pose)` adds breathing, small shifts of weight and glances to any settings. A character that holds still looks like a statue, so use it on every frame of a person's shot, also while they stand, walk or wave. Each character gets its own rhythm from its name. The feet stay where they are unless you give them a point with `reach`.
 - `rig.hands(seconds, moves, **pose)` makes a person's hands do something. See [below](#hands-that-act). Use it instead of `reach` for everything a hand touches.
 - `rig.misses` lists limbs that could not reach as (frame, limb, meters).
-- `rig.finish()` ends the bake. Pose every frame, in order. It also adds follow-through: tails, ears, free arms, the back and the head lag behind a move, swing a little past its end and come to rest, more in a run than in a stroll. Feet stay planted, hands stay on what they touch and recorded people keep their recording. Do not animate that lag by hand. `finish(follow=.5)` makes it weaker, `follow=0` turns it off for machines and puppets.
+- `rig.finish()` ends the bake. Pose every frame, in order. It also adds follow-through: tails, ears, free arms, the back and the head lag behind a move, swing a little past its end and come to rest, more in a run than in a stroll. Feet stay planted, hands stay on what they touch and recorded people keep their recording. Do not animate that lag by hand. `finish(follow=.5)` makes it weaker, `follow=0` turns it off for machines and puppets. `finish(hold=2)` keeps every pose for two frames, the crisp look of many cartoon films, and 3 looks like puppets moved by hand. Use the same for all characters of a film. The camera stays smooth.
 
 ### Hang, cling and climb
 

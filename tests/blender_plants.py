@@ -47,6 +47,11 @@ def grass_covers_the_ground():
     assert near.sum()/8 > 2*far.sum()/44, "Grass should be thickest near the camera"
     count = len(standing(scene, flowers, 1)[0])
     assert 700 < count < 3600, f"{count} flowers"
+    piece = next(i.object.original for i in bpy.context.evaluated_depsgraph_get().object_instances if i.is_instance and i.parent and i.parent.original == flowers)
+    points = np.array([v.co for v in piece.data.vertices])
+    stalk = points[sorted({i for f in piece.data.polygons if f.material_index == 0 for i in f.vertices})]
+    top = stalk[stalk[:, 2] > .9*stalk[:, 2].max()]
+    assert np.ptp(top[:, 0]) > .001 and np.ptp(top[:, 1]) > .001, "The stem should reach the flower from every side"
 
 
 def wind_moves_it():

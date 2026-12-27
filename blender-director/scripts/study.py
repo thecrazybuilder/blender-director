@@ -258,8 +258,24 @@ def _look(clip, first, last):
                 highlights=round(levels[-len(levels)//20]/2.55), warmth=round(warm), colorfulness=round(rich), colors=_colors(clip, frames))
 
 
-def _shots(clip):
+def _corrected(clip, starts, add, drop):
+    """The found starts of shots after someone looked at the sheets. Frames count from 1, as the labels do."""
+    starts = dict(starts)
+    for f in drop:
+        near = min((k for k in starts if k), key=lambda k: abs(k-f+1), default=None)
+        if near is None or abs(near-f+1) > 3:
+            raise ValueError(f"No shot begins near frame {f}. They begin at {', '.join(str(k+1) for k in starts)}")
+        del starts[near]
+    for f in add:
+        if not 1 < f <= clip.count:
+            raise ValueError(f"Frame {f} is outside of the part, which has {clip.count} frames")
+        starts.setdefault(f-1, "cut")
+    return dict(sorted(starts.items()))
+
+
+def _shots(clip, add=(), drop=()):
     starts, step = _cuts(clip)
+    starts = _corrected(clip, starts, add, drop)
     marks = [*starts, clip.count]
     rows = []
     for (first, begins), end in zip(starts.items(), marks[1:]):
@@ -300,10 +316,11 @@ def _samples(row, most=4):
     return [first+min(length-1, int(length*(k+.5)/count)) for k in range(count)]
 
 
-def clip(path, out, start=0., seconds=None):
-    """Study a clip. Saves study.json, a plan.json that works as film.json, and contact sheets with one row for each shot."""
+def clip(path, out, start=0., seconds=None, add=(), drop=()):
+    """Study a clip. Saves study.json, a plan.json that works as film.json, and contact sheets with one row for each shot.
+    add and drop correct the cuts: frames where a shot begins that was missed, and where none begins, as the labels on the sheets count."""
     source, out = Clip(path, start, seconds), Path(out)
-    rows = _shots(source)
+    rows = _shots(source, add, drop)
     out.mkdir(parents=True, exist_ok=True)
     pictures, sheets = [], []
     for row in rows:
@@ -318,6 +335,8 @@ def clip(path, out, start=0., seconds=None):
     result = dict(clip=str(source.path), start=start, seconds=round(source.count/source.fps, 3), frames=source.count, fps=round(source.fps, 3),
                   picture=f"{wide}x{high}", shots=rows, sound_hits=_hits(source),
                   loudness_each_second=[round(max(source.sound[i:i+10])) for i in range(0, len(source.sound), 10)], sheets=[str(s) for s in sheets], plan=str(out/"plan.json"))
+    if _lift(source):
+        result["note"] = "The clip is dark, so the sheets are brighter than it is. Take light and color from the numbers."
     shots = [dict(id=f"s{r['shot']:04d}", sequence="seq001", frames=max(1, round(r["last"]*fps/source.fps)-round((r["first"]-1)*fps/source.fps)),
                   action="Black" if r["begins"] == "black" else "") for r in rows]
     for before, shot, r in zip([None, *shots], shots, rows):
@@ -336,15 +355,26 @@ def clip(path, out, start=0., seconds=None):
     return result
 
 
+def _lift(clip):
+    """A table that brightens pictures of a dark clip, so that figures can be told from the background."""
+    light = median(clip.mean)/255
+    if light > .16:
+        return None
+    power = max(.5, log10(.26)/log10(max(.02, light)))
+    return bytes(round(255*(v/255)**power) for v in range(256))
+
+
 def _sheet(cells, columns, width, names=None):
-    """A contact sheet of (clip, frame) pairs. Frames count from 1 inside the studied part."""
+    """A contact sheet of (clip, frame) pairs. Frames count from 1 inside the studied part. Night scenes are brightened, a draft like its clip."""
+    first = next(c[0] for c in cells if c)
+    lift = _lift(first)
     shape = next(c for c in cells if c)[0].aspect
     high = max(2, 2*round(width/(2*shape)))
     pictures = {}
     for source in {id(c[0]): c[0] for c in cells if c}.values():
         wanted = sorted({c[1]-1+source.first for c in cells if c and c[0] is source})
         for f, data in review.tiles(source.path, wanted, source.fps, width, high).items():
-            pictures[id(source), f-source.first+1] = data
+            pictures[id(source), f-source.first+1] = data.translate(lift) if lift else data
     return review.compose([pictures[id(c[0]), c[1]] if c else None for c in cells],
                           [f"{names[id(c[0])] if names else 'F'}{c[1]}" if c else "" for c in cells], width, high, columns)
 
@@ -358,10 +388,10 @@ def _coarse(clip, f):
     return [(c-usual)/max(spread, 25) for c in cells]
 
 
-def compare(path, draft, out, start=0., seconds=None):
-    """Compare a draft with a clip, shot by shot. Saves compare.json and sheets with the clip (R) above the draft (D)."""
+def compare(path, draft, out, start=0., seconds=None, add=(), drop=()):
+    """Compare a draft with a clip, shot by shot. Saves compare.json and sheets with the clip (R) above the draft (D). Correct cuts as in clip()."""
     source, other, out = Clip(path, start, seconds), Clip(draft), Path(out)
-    rows, theirs = _shots(source), _shots(other)
+    rows, theirs = _shots(source, add, drop), _shots(other)
     pace = other.fps/source.fps
     marks = [r["first"]-1 for r in theirs]
     results, cells = [], []
@@ -428,6 +458,9 @@ def main():
         part.add_argument("--out", type=Path, required=True)
         part.add_argument("--start", type=float, default=0., help="seconds into the clip")
         part.add_argument("--seconds", type=float, help="length to study")
+        frames = lambda text: [int(f) for f in text.split(",")]
+        part.add_argument("--add", type=frames, default=(), metavar="FRAMES", help="shots also begin at these frames, for example 121,300")
+        part.add_argument("--drop", type=frames, default=(), metavar="FRAMES", help="no shot begins at these frames")
     args = vars(cli.parse_args())
     action = {"clip": clip, "compare": compare}[args.pop("action")]
     try:

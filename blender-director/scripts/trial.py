@@ -102,7 +102,9 @@ def trial(root, ids=None, at=None, each=3, width=480, final=False, beside=None, 
     out = Path(out or root/"progress"/"trial.jpg")
     out.unlink(missing_ok=True)                  # After a failure an old picture would look like the new one.
     director.build(root, f, shots)
-    flaws, height, cells, labels, found, total, columns = [], None, [], [], [], 0, max(len(frames) for _, frames in rows)
+    longest = max(len(frames) for _, frames in rows)
+    columns = longest if longest < 5 else 3 if longest in (5, 6, 9) else 4      # A long row of small pictures shows nothing.
+    flaws, height, cells, labels, found, total = [], None, [], [], [], 0
     with tempfile.TemporaryDirectory(dir=root) as temp:
         for s, frames in rows:
             here = Path(temp)/s["id"]
@@ -121,16 +123,19 @@ def trial(root, ids=None, at=None, each=3, width=480, final=False, beside=None, 
             colors = grade.filters(grade.of(f, s))
             strip = [subprocess.check_output([*media.command(), "-i", str(here/f"{k:03d}.png"), *(["-vf", colors] if colors else []), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
                      for k in range(len(frames))]
-            blank = columns-len(frames)
+            shown = None
             if beside:
                 movie, _, fps, aspect, _ = review.probe(beside)
                 own = 2*round(wide/aspect/2)
                 moments = [round((start+(s["offset"]+frame-s["start"])/f["fps"])*fps) for frame in frames]
                 shown = review.tiles(movie, moments, fps, wide, own)
-                cells += [_fit(shown[m], wide, own, high) for m in moments]+[None]*blank
-                labels += [f"R{frame}" for frame in frames]+["0"]*blank
-            cells += strip+[None]*blank
-            labels += [f"D{frame}" for frame in frames]+["0"]*blank
+                shown = [_fit(shown[m], wide, own, high) for m in moments]
+            for k in range(0, len(frames), columns):
+                part = frames[k:k+columns]
+                blank = columns-len(part)
+                for sign, pictures in (("R", shown), ("D", strip)) if beside else (("D", strip),):
+                    cells += pictures[k:k+columns]+[None]*blank
+                    labels += [f"{sign}{frame}" for frame in part]+["0"]*blank
             row = dict(shot=s["id"], frames=frames, engine=result["engine"].split("_")[-1].lower(), seconds_per_frame=round(result["seconds"], 1))
             if "cycles" in result:
                 row["seconds_per_frame_in_cycles"] = round(result["cycles"], 1)

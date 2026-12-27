@@ -672,7 +672,7 @@ class Creature(Faced):
 
     def _mouth(self, given):
         """Cut a slit into the skin, put a mouth behind it and make the shapes it can take."""
-        o = _Slot("mouth", given, at=..., wide=..., curve=.14, inside=(.13, .015, .018), tongue=(.50, .12, .12), teeth=None, fangs=False, buck=False,
+        o = _Slot("mouth", given, at=..., wide=..., curve=.14, inside=(.28, .045, .05), tongue=(.80, .30, .30), teeth=None, fangs=False, buck=False,
                   lips=None, drop=.6)
         height = o["at"] if isinstance(o["at"], (int, float)) else o["at"][-1]
         h, curve = o["wide"]/2, o["curve"]

@@ -92,14 +92,14 @@ def _join(parts):
     return np.concatenate(points), faces, np.concatenate(up), np.concatenate(own), index
 
 
-def _blade(root, way, tall, wide, lean, own, cut=5, material=0):
-    """A blade of grass that bends over more and more toward its tip."""
+def _blade(root, way, tall, wide, lean, own, cut=5, material=0, tip=.06):
+    """A blade of grass that bends over more and more toward its tip. tip is how wide that is, against the foot."""
     u = np.linspace(0, 1, cut)
     a = lean*u**1.4
     line = np.stack([np.cumsum(np.sin(a))/cut, np.cumsum(np.cos(a))/cut], 1)
     line = (line-line[0])*tall
     side = np.array([-way[1], way[0], 0])*wide/2
-    thin = (1-u**2.2)[:, None]*.94+.06
+    thin = (1-u**2.2)[:, None]*(1-tip)+tip
     middle = np.array([*root, 0])+np.stack([line[:, 0]*way[0], line[:, 0]*way[1], line[:, 1]], 1)
     points = np.concatenate([middle-side*thin, middle+side*thin])
     return points, [(i, i+cut, i+cut+1, i+1) for i in range(cut-1)], np.tile(u, 2), np.full(2*cut, own), material
@@ -118,9 +118,12 @@ def _clump(name, chance, tall, wide, blades, radius, material):
 def _flower(name, chance, tall, size, stem, petals, heart):
     """One flower on a thin stalk."""
     lean, a = chance.uniform(.1, .5), chance.uniform(0, 2*pi)
-    stalk = _blade((0, 0), (cos(a), sin(a)), tall, .004, lean, .4, 6)
+    stalk, cross = (_blade((0, 0), (cos(a), sin(a)), tall, .003+.010*tall, lean, .4, 6, tip=.7) for _ in range(2))
+    middle = (cross[0][:6]+cross[0][6:12])/2            # A second blade across the first, or the flower hovers when seen from the side.
+    out, half = np.array([cos(a), sin(a), 0]), np.linalg.norm(cross[0][:6]-cross[0][6:12], axis=1)[:, None]/2
+    cross = (np.concatenate([middle-half*out, middle+half*out]), *cross[1:])
     top = stalk[0][5]/2+stalk[0][11]/2
-    parts, count = [stalk], int(chance.integers(5, 9))
+    parts, count = [stalk, cross], int(chance.integers(5, 9))
     nod = V((cos(a)*lean, sin(a)*lean, 1)).to_track_quat("Z", "Y").to_matrix()
     for k in range(count):
         b = 2*pi*k/count

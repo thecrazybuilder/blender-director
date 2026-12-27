@@ -140,7 +140,8 @@ def character(scene, name, kind="rabbit", height=1., *, legs=None, coat=None, pa
     if fur:
         fluffy = fur == "fluffy"
         bushy = o["tail"] and max(o["tail"][1]) > .05
-        who.fur = hair.grow(who, size, mess=.4 if fluffy else .15, clumps=.35 if fluffy else .05, lie=.55 if fluffy else .72, plush=not fluffy, face=.45, feet=.5, ears=.45, tail=4.6 if bushy else 1.)
+        who.fur = hair.grow(who, size, mess=.4 if fluffy else .15, clumps=.35 if fluffy else .05, lie=.42 if fluffy else .72, plush="long" if fluffy else True, face=.45,
+                           feet=.5, ears=.45, tail=4.6 if bushy else 1., crown=1.7 if fluffy else 1.)
     return who
 
 
