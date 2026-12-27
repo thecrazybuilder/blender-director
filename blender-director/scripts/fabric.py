@@ -439,8 +439,9 @@ def _found(scene):
     return [(ob, m) for ob in scene.objects if ob.get("fabric") for m in ob.modifiers if m.type == "CLOTH"]
 
 
-def settle(scene, first=None, last=None):
-    """Work out all cloth for frames of a scene that are about to be drawn. Without frames, for the whole scene. Returns how many it took."""
+def settle(scene, first=None, last=None, check=None):
+    """Work out all cloth for frames of a scene that are about to be drawn. Without frames, for the whole scene. Returns how many it took.
+    Check is called before every frame and can stop the work."""
     found = _found(scene)
     if not found:
         return 0
@@ -468,6 +469,8 @@ def settle(scene, first=None, last=None):
             _show(m, True)
             m.point_cache.frame_start, m.point_cache.frame_end = first-LEAD, last+1
         for frame in range(first-LEAD, last+2):
+            if check:
+                check()
             scene.frame_set(frame)
         each(some, bpy.ops.ptcache.bake_from_cache)             # Otherwise the next small change to the scene throws it away.
     for ob, _ in found:

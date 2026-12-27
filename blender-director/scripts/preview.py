@@ -266,6 +266,10 @@ def render(args, temp):
     r.image_settings.compression = 15
     checksums = read_log(cache)
     reused, parent, soft, ready = 0, os.getppid(), any(ob.get("fabric") for ob in s.objects), 0
+
+    def wanted():
+        if deserted(parent):
+            raise SystemExit("Stopped, because the program that asked for this render has ended. Finished frames are kept.")
     with (cache / "frames.log").open("a", buffering=1) as log:
         log.write("\n")
         for frame in range(first, last + 1):
@@ -274,11 +278,10 @@ def render(args, temp):
             if actual and actual == checksums.get(frame):
                 reused += 1
                 continue
-            if deserted(parent):
-                raise SystemExit("Stopped, because the program that asked for this render has ended. Finished frames are kept.")
+            wanted()
             if soft and not ready:                      # Always from the start of the shot, so that folds match when a render is resumed.
                 print("Working out the cloth", flush=True)
-                ready = fabric.settle(s, s.frame_start, last)
+                ready = fabric.settle(s, s.frame_start, last, wanted)
             s.frame_set(frame)
             tmp = frame_path(temp, frame)
             r.filepath = str(tmp)

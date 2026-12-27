@@ -112,6 +112,14 @@ def clothes_fold():
         for f in (30, 20, 30):
             sc.frame_set(f)
         assert np.allclose(seen(ob)[0], moved[30], atol=1e-5)
+        def leave():
+            raise SystemExit("Nobody waits")
+        try:
+            fabric.settle(sc, 20, 32, leave)                    # Work that nobody waits for ends before its first step, and can start again.
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("It went on")
         fabric.settle(sc, 20, 32)
         sc.frame_set(30)
         apart = np.abs(seen(ob)[0]-moved[30]).max()
