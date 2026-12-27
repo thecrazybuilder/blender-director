@@ -45,6 +45,14 @@ class GradeTest(unittest.TestCase):
         grade.check({"curves": curves})
         self.assertLessEqual(max(abs(a-b) for a, b in curves["blue"][1:-1]), .001)
 
+    def test_matching_highlights_never_pushes_curve_past_white(self):
+        # Percentiles from a bright gray ramp matched to a white frame.
+        ramp = [.7765, .8, .8431, .8784, .9216, .949, .9647, .965, .97]
+        for strength in (.8, 1.):
+            curves = grade.fit([[1.]*9]*3, [ramp]*3, strength)
+            grade.check({"curves": curves})
+            self.assertEqual(curves["red"][-2:], [[.9647, 1.], [1., 1.]])
+
     def test_a_shot_fades_in_and_out(self):
         movie(self.root/"a.mp4", "color=c=white")
         shot = dict(id="a", frames=12, fade=[.5, .25])

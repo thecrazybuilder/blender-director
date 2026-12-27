@@ -101,7 +101,8 @@ def fit(theirs, ours, strength=.8, most=.16):
             if a-points[-1][0] < .012 or a > .97:
                 continue
             x, y = points[-1]
-            points.append([round(a, 4), round(min(y+3*(a-x), max(y+.25*(a-x), b)), 4)])
+            # Near white the minimum slope can carry the next point past the endpoint.
+            points.append([round(a, 4), round(min(1., y+3*(a-x), max(y+.25*(a-x), b)), 4)])
         x, y = points[-1]
         points.append([1., round(min(1, max(y, y+(1-x)*min(1.6, max(.4, (1-y)/(1-x))))), 4)])
         out[color] = points

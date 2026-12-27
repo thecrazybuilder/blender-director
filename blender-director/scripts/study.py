@@ -11,7 +11,7 @@ import json
 import subprocess
 import sys
 from array import array
-from math import hypot, log10
+from math import ceil, hypot, log10
 from collections import Counter
 from operator import mul, sub
 from pathlib import Path
@@ -195,6 +195,8 @@ def _colors(clip, frames):
 def _shift(clip, a, b):
     """Follow blocks from one frame to another. Returns the camera's sideways, upward and inward travel as shares of the picture width."""
     old, new = clip.luma[a], clip.luma[b]
+    if old == new:
+        return 0., 0., 0.
     found = []
     for x, y in PLACES:
         block = [old[(y+r)*W+x:(y+r)*W+x+24] for r in range(0, 18, 2)]
@@ -207,13 +209,14 @@ def _shift(clip, a, b):
         for dy in range(-5, 6):
             for dx in range(-8, 9):
                 errors[dx, dy] = sum(sum(map(abs, map(int.__sub__, row, new[(y+2*r+dy)*W+x+dx:(y+2*r+dy)*W+x+dx+24]))) for r, row in enumerate(block))
-        (dx, dy), least = min(errors.items(), key=lambda e: e[1])
+        # A stripe can match at many positions. Prefer the smallest motion that explains it.
+        (dx, dy), least = min(errors.items(), key=lambda e: (e[1], e[0][0]**2+e[0][1]**2))
         if least > .4*texture:
             continue
         fine = []
         for d, (m, p) in ((dx, ((dx-1, dy), (dx+1, dy))), (dy, ((dx, dy-1), (dx, dy+1)))):
             low, high = errors.get(m), errors.get(p)
-            bend = low+high-2*least if low is not None and high is not None else 0
+            bend = low+high-2*least if least and low is not None and high is not None and min(low, high) > least else 0
             fine.append(d+(.5*(low-high)/bend if bend else 0))
         found.append((x+12-W/2, y+9-H/2, *fine))
     if len(found) < 4:
@@ -385,7 +388,15 @@ def _coarse(clip, f):
     cells = [sum(sum(y[(r*6+k)*W+c*6:(r*6+k)*W+c*6+6]) for k in range(0, 6, 2)) for r in range(9) for c in range(16)]
     usual = sum(cells)/len(cells)
     spread = (sum((c-usual)**2 for c in cells)/len(cells))**.5
-    return [(c-usual)/max(spread, 25) for c in cells]
+    return [(c-usual)/spread for c in cells] if spread >= 25 else None
+
+
+def _layout(source, a, other, b):
+    left, right = _coarse(source, a), _coarse(other, b)
+    if left is None or right is None:
+        # Two flat frames share a layout. Their brightness and color are scored separately.
+        return float(left is right)
+    return sum(map(mul, left, right))/len(left)
 
 
 def compare(path, draft, out, start=0., seconds=None, add=(), drop=()):
@@ -393,16 +404,27 @@ def compare(path, draft, out, start=0., seconds=None, add=(), drop=()):
     source, other, out = Clip(path, start, seconds), Clip(draft), Path(out)
     rows, theirs = _shots(source, add, drop), _shots(other)
     pace = other.fps/source.fps
+    # Express the draft's exclusive end in reference frames. A rate conversion rounds
+    # the full duration to the nearest draft frame, just like the generated plan.
+    draft_end = source.count if other.count >= round(source.count*pace) else round(other.count/pace, 9)
     marks = [r["first"]-1 for r in theirs]
     results, cells = [], []
     for row in rows:
-        first, last = (min(other.count-1, round(f*pace)) for f in (row["first"]-1, row["last"]-1))
-        if round((row["first"]-1)*pace) >= other.count:
-            results.append(dict(shot=row["shot"], at=row["at"], seconds=row["seconds"], likeness=0, differences=["The draft ends before this shot."]))
-            continue
+        start_frame = row["first"]-1
+        covered = max(0., min(row["last"], draft_end)-start_frame)
+        missing = (row["frames"]-covered)/source.fps
+        result = dict(shot=row["shot"], at=row["at"], seconds=row["seconds"], missing_seconds=round(missing, 4))
+        # Round the same cut once for the end of one shot and the start of the next.
+        first = min(other.count-1, round(start_frame*pace))
+        last = max(first, min(other.count, round(row["last"]*pace))-1)
         frames = _samples(row)
-        pairs = [(f, min(other.count, round((f-1)*pace)+1)) for f in frames]
-        cells += [*((source, a) for a, _ in pairs), *[None]*(4-len(pairs)), *((other, b) for _, b in pairs), *[None]*(4-len(pairs))]
+        if covered and frames[0]-1 >= draft_end:
+            frames[0] = row["first"]  # Show even a fragment shorter than the first sample interval.
+        pairs = [(f, min(last, round((f-1)*pace))+1) for f in frames if f-1 < draft_end]
+        cells += [*((source, f) for f in frames), *[None]*(4-len(frames)), *((other, b) for _, b in pairs), *[None]*(4-len(pairs))]
+        if not covered:
+            results.append(dict(result, likeness=0, differences=["The draft ends before this shot."]))
+            continue
         notes, look = [], _look(other, first, last)
         cut = min(marks, key=lambda m: abs(m-first))-first
         late = cut/other.fps
@@ -412,33 +434,43 @@ def compare(path, draft, out, start=0., seconds=None, add=(), drop=()):
             if look["brightness"] > 5:
                 notes.append((40, "Should be black."))
         else:
-            alike = sum(sum(map(mul, _coarse(source, a-1), _coarse(other, b-1)))/144 for a, b in pairs)/len(pairs)
+            target = row
+            if missing:
+                # Compare the same span on both sides. The absent tail earns no points.
+                end = start_frame+ceil(covered)-1
+                steps = [source.apart(f-1, f) for f in range(start_frame+1, end+1)] or [0.]
+                target = dict(_look(source, start_frame, end), motion=100*sum(steps)/len(steps), camera=_camera(source, start_frame, end))
+            alike = sum(_layout(source, a-1, other, b-1) for a, b in pairs)/len(pairs)
             notes.append((45*(1-min(1., max(0., alike)))**1.3, f"Light and dark areas sit in different places, {max(0., alike)*100:.0f}% alike. Check framing, sizes and where the light falls."))
             for key, weight, more, less in (("brightness", 1.1, "brighter", "darker"), ("highlights", .35, "brighter in its brightest areas", "weaker in its brightest areas"),
                                             ("shadows", .5, "lighter in its shadows", "deeper in its shadows"), ("warmth", .7, "warmer in color", "cooler in color"),
                                             ("colorfulness", .7, "more colorful", "less colorful")):
-                gap = look[key]-row[key]
-                notes.append((min(25, weight*abs(gap)), f"The draft is {more if gap > 0 else less}: {look[key]} instead of {row[key]}."))
+                gap = look[key]-target[key]
+                notes.append((min(25, weight*abs(gap)), f"The draft is {more if gap > 0 else less}: {look[key]} instead of {target[key]}."))
             inside = [other.apart(f-1, f) for f in range(first+1, last+1)] or [0.]
             motion = 100*sum(inside)/len(inside)
-            ratio = (motion+.4)/(row["motion"]+.4)
-            notes.append((min(15, 9*abs(log10(ratio))*2), f"The draft has {'more' if ratio > 1 else 'less'} motion: {motion:.1f} instead of {row['motion']}."))
+            ratio = (motion+.4)/(target["motion"]+.4)
+            notes.append((min(15, 9*abs(log10(ratio))*2), f"The draft has {'more' if ratio > 1 else 'less'} motion: {motion:.1f} instead of {target['motion']:.1f}."))
             camera = _camera(other, first, last)
-            if row["camera"]["note"] != "cannot be followed" and camera["note"] != "cannot be followed":
-                off = sum(abs(row["camera"][k]-camera[k]) for k in ("right", "up", "closer"))
-                notes.append((min(15, 60*off), f"The camera {camera['note']}. In the clip it {row['camera']['note']}."))
+            if target["camera"]["note"] != "cannot be followed" and camera["note"] != "cannot be followed":
+                off = sum(abs(target["camera"][k]-camera[k]) for k in ("right", "up", "closer"))
+                notes.append((min(15, 60*off), f"The camera {camera['note']}. In the clip it {target['camera']['note']}."))
         loss = sum(n for n, _ in notes)
-        results.append(dict(shot=row["shot"], at=row["at"], seconds=row["seconds"], likeness=max(0, round(100-loss)),
-                            differences=[text for size, text in sorted(notes, reverse=True) if size >= 4]))
+        differences = [text for size, text in sorted(notes, reverse=True) if size >= 4]
+        score = max(0, round((100-loss)*covered/row["frames"]))
+        if missing:
+            differences.insert(0, f"The draft ends during this shot. The last {missing:.3f} s are missing.")
+            score = min(99, score)
+        results.append(dict(result, likeness=score, differences=differences))
     out.mkdir(parents=True, exist_ok=True)
     sheets = []
     for k in range(0, len(cells), 40):
         sheets.append(out/f"compare-{k//40+1}.jpg")
         sheets[-1].write_bytes(_sheet(cells[k:k+40], 4, 320, {id(source): "R", id(other): "D"}))
-    total = sum(r["seconds"] for r in results)
-    answer = dict(clip=str(source.path), draft=str(other.path), likeness=round(sum(r["likeness"]*r["seconds"] for r in results)/total),
+    likeness = round(sum(r["likeness"]*row["frames"] for r, row in zip(results, rows))/source.count)
+    answer = dict(clip=str(source.path), draft=str(other.path), likeness=min(99, likeness) if draft_end < source.count else likeness,
                   seconds=[round(source.count/source.fps, 2), round(other.count/other.fps, 2)],
-                  fix_first=[r["shot"] for r in sorted(results, key=lambda r: (r["likeness"]-100)*r["seconds"])[:3] if r["likeness"] < 90],
+                  fix_first=[r["shot"] for r in sorted(results, key=lambda r: (r["likeness"]-100)*r["seconds"]) if r["likeness"] < 90 or r["missing_seconds"]][:3],
                   shots=results, sheets=[str(s) for s in sheets],
                   note="Likeness compares light, color, layout, motion and timing from 0 to 100. It cannot see whether figures look and act right. Judge that in the sheets and at normal speed.")
     if abs(source.aspect-other.aspect) > .03:
