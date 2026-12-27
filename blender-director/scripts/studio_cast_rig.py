@@ -255,7 +255,8 @@ class Player(faces.Faced):
         self._shapes(actions, wanted)
         super().__init__(name, scene, plan, [body])
         self.tall = size
-        middle, high = (plan["eye.L"][1]+plan["eye.R"][1])/2 if "eye.L" in plan else plan["head"][2], skin[skin[:, 2] > plan["head"][1].z]
+        eyes, high = [plan[n][1] for n in ("eye.L", "eye.R") if n in plan], skin[skin[:, 2] > plan["head"][1].z]
+        middle = (eyes[0]+eyes[1])/2+V((0, .08, .01))*(eyes[0]-eyes[1]).length/.062 if len(eyes) == 2 else plan["head"][2]      # As in faults.py
         self.rig["skull"] = 1.15*float(np.linalg.norm(high-np.array(middle), axis=1).max())         # Cartoon heads have any size.
         body.hide_render = body.hide_viewport = True
         self._attach_controls(scene, bones)

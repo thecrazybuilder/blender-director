@@ -176,7 +176,13 @@ def air_and_light():
     for f in (1, 12, 24):
         scene.frame_set(f)
         assert all(-2.01 < ob.location.x < 2.01 and -.01 < ob.location.z < 3.01 for ob in specks)
+    lamp = land.rock(scene, (3, 0, 0), name="Lamp")
+    lamp.data.materials.clear()
+    lamp.data.materials.append(bpy.data.materials.new("Lamp"))
+    lamp.data.materials[0].node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 3
     land.air(scene, sun=(120, 20), valley=(-2, -20))
+    kinds = [scene.objects[n].data.materials[0].cycles.emission_sampling for n in ("Rock", "Lamp")]
+    assert kinds == ["NONE", "AUTO"], f"Haze must not turn a rock into a lamp, nor a lamp off: {kinds}"
     count = [len(m.node_tree.nodes) for m in bpy.data.materials]
     land.air(scene, sun=(120, 20))
     assert [len(m.node_tree.nodes) for m in bpy.data.materials] == count, "Calling it twice must not add the haze twice"
