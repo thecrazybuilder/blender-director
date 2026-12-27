@@ -90,14 +90,51 @@ def _hold(tree, mesh, out):
     tree.links.new(place.outputs[0], out)
 
 
-def _tuck(tree, mesh, out):
-    """The band of a hem or cuff, with its turned-in edge, moves with the cloth above it. By themselves its layers would be pushed through each other."""
+def _maker(tree):
+    """Short ways to add a node with settings and to find a socket that is in use by its name."""
     def node(kind, **settings):
         one = tree.nodes.new(kind)
         for name, value in settings.items():
             setattr(one, name, value)
         return one
-    socket = lambda some, name: next(s for s in some if s.enabled and s.name == name)
+    return node, lambda some, name: next(s for s in some if s.enabled and s.name == name)
+
+
+def _above(below, gap):
+    """Cloth that lies on another garment keeps a small gap to it, or the lower one would show through between their points."""
+    def build(tree, mesh, out):
+        node, socket = _maker(tree)
+        info, at = node("GeometryNodeObjectInfo", transform_space="RELATIVE"), node("GeometryNodeInputPosition").outputs[0]
+        info.inputs["Object"].default_value = below
+        spot, way = node("GeometryNodeProximity", target_element="FACES"), node("GeometryNodeSampleNearestSurface", data_type="FLOAT_VECTOR")
+        tree.links.new(info.outputs["Geometry"], spot.inputs[0])
+        tree.links.new(info.outputs["Geometry"], way.inputs["Mesh"])
+        tree.links.new(node("GeometryNodeInputNormal").outputs[0], socket(way.inputs, "Value"))
+        away, ways = _math(tree, "SUBTRACT", at, spot.outputs["Position"], True), socket(way.outputs, "Value")
+        high = _math(tree, "DOT_PRODUCT", away, ways, True)
+        flat = _math(tree, "SUBTRACT", _math(tree, "MULTIPLY", spot.outputs["Distance"], spot.outputs["Distance"]), _math(tree, "MULTIPLY", high, high))
+        fits = _math(tree, "MULTIPLY", _math(tree, "LESS_THAN", flat, gap*gap), _math(tree, "LESS_THAN", spot.outputs["Distance"], 5*gap))       # Not beyond its edge.
+        push, even = _math(tree, "MULTIPLY", fits, _math(tree, "MAXIMUM", _math(tree, "SUBTRACT", gap, high), 0.)), node("GeometryNodeBlurAttribute", data_type="FLOAT")
+        tree.links.new(push, socket(even.inputs, "Value"))
+        even.inputs["Iterations"].default_value = 3
+        lift, place = node("ShaderNodeVectorMath", operation="SCALE"), node("GeometryNodeSetPosition")
+        tree.links.new(ways, lift.inputs[0])
+        tree.links.new(_math(tree, "MAXIMUM", push, socket(even.outputs, "Value")), lift.inputs["Scale"])
+        tree.links.new(mesh, place.inputs["Geometry"])
+        tree.links.new(lift.outputs[0], place.inputs["Offset"])
+        tree.links.new(place.outputs[0], out)
+    return build
+
+
+def cover(top, bottom, size):
+    """Let a shirt lie on the trousers as they really move."""
+    top.modifiers.new("Above", "NODES").node_group = _nodes(f"Cloth above {bottom.name}", _above(bottom, .0035*size))
+    top.modifiers.move(len(top.modifiers)-1, next(i for i, m in enumerate(top.modifiers) if m.name in ("Lining", "Soft")))
+
+
+def _tuck(tree, mesh, out):
+    """The band of a hem or cuff, with its turned-in edge, moves with the cloth above it. By themselves its layers would be pushed through each other."""
+    node, socket = _maker(tree)
     worn, inside = _read(tree, "Worn", "FLOAT_VECTOR"), node("FunctionNodeCompare", data_type="FLOAT", operation="GREATER_THAN")
     tree.links.new(_read(tree, "Lining", "FLOAT"), socket(inside.inputs, "A"))
     socket(inside.inputs, "B").default_value = .5

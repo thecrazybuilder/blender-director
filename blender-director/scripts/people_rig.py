@@ -371,6 +371,8 @@ class Person(faces.Faced):
             for ob, part, fit, at in soft:
                 fabric.wear(self, ob, layered if part["kind"] == "top" else self.under, size, part["kind"] == "bottom", np.linalg.norm(at-fit.carry(world), axis=1),
                             next((kind for word, kind in FABRICS.items() if word in part["id"]), "cotton"), shape["top"] if part["kind"] == "bottom" else None)
+            if all(shape.values()):
+                fabric.cover(*(next(ob for ob, part, *_ in soft if part["kind"] == kind) for kind in ("top", "bottom")), size)
 
     def _stylize(self, home, body, faces, groups, weights):
         shares = {}
