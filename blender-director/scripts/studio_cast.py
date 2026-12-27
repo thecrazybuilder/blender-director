@@ -117,10 +117,13 @@ def add(film, key, picture=True):
             if not (fresh / "character.blend").is_file():
                 raise ValueError("The archive does not hold the character")
             fresh.replace(place)
+    previous = credits(film)
     note = dict(_summary(key), use=f"studio_cast.actor(scene, {key!r})", license=LICENSE, credit=credit(key), sha256=one["sha256"])
-    (home / f"{key}.json").write_text(json.dumps(note, indent=1, ensure_ascii=False), encoding="utf-8")
-    credits(film)
-    answer = dict(note, tell="This character is free if its artists are named. The line is saved in CREDITS.txt. Give it to the user together with the film.")
+    record = home / f"{key}.json"
+    record.write_text(json.dumps(note, indent=1, ensure_ascii=False), encoding="utf-8")
+    path = _update_credits(film, previous) or record
+    answer = dict(note, tell=f"This character is free if its artists are named. The line is saved in {path.relative_to(film).as_posix()}. "
+                             "Give the user the combined credits beside the exported film.")
     if picture:
         try:
             answer["picture"] = str(draw(film, key))
@@ -134,7 +137,8 @@ def draw(film, key):
     out = Path(film).resolve() / FOLDER / f"{key}.jpg"
     if out.is_file():
         return out
-    run = subprocess.run([os.getenv("BLENDER_BIN", "blender"), "-b", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1", "-P",
+    from director import require_blender
+    run = subprocess.run([require_blender(), "-b", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1", "-P",
                           str(Path(__file__).with_name("studio_cast_rig.py")), "--", str(Path(film).resolve()), key, str(out)],
                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
     if run.returncode or not out.is_file():
@@ -150,11 +154,59 @@ def saved(film):
 
 
 def credits(film):
-    """The names that have to appear wherever the film is shown, also saved in CREDITS.txt."""
-    lines = [note["credit"] for note in saved(film)]
-    if lines:
-        (Path(film) / "CREDITS.txt").write_text("Characters\n\n"+"\n".join(lines)+"\n", encoding="utf-8")
-    return lines
+    """The names that have to appear wherever the film is shown. Never edit a production input during export."""
+    return list(dict.fromkeys(note["credit"] for note in saved(film)))
+
+
+def _credit_text(lines):
+    """Match the original generated list, including its platform's line endings."""
+    return os.linesep.join(["Characters", "", *lines, ""]).encode("utf-8")
+
+
+def _update_credits(film, previous):
+    """Only refresh the list if it still matches what we generated before this addition."""
+    path = film / "CREDITS.txt"
+    if not path.exists():
+        with path.open("xb") as file:
+            file.write(_credit_text(credits(film)))
+    elif previous and not path.is_symlink() and path.read_bytes() == _credit_text(previous):
+        current = credits(film)
+        if current != previous:
+            path.write_bytes(_credit_text(current))
+    else:
+        return None
+    return path
+
+
+def export_credits(film, out):
+    """Combine authored and cast credits for a delivery. Preserve edits to earlier deliveries."""
+    lines = credits(film)
+    if not lines:
+        return None
+    target = out / "CREDITS.txt"
+    source = target if target.exists() else film / "CREDITS.txt"
+    if source.is_symlink():
+        raise ValueError(f"Use a regular credits file: {source}")
+    original = source.read_bytes() if source.exists() else b""
+    present = {line.strip() for line in original.splitlines()}
+    missing = [line for line in lines if line.encode("utf-8") not in present]
+    if source == target:
+        if not missing:
+            return target
+        # Someone edited the copy beside the movie. Keep the full list of required credits separately.
+        target = out / "CHARACTER_CREDITS.txt"
+        data = _credit_text(lines)
+        if target.is_file() and not target.is_symlink() and target.read_bytes() == data:
+            return target
+    else:
+        data = original or _credit_text(lines)
+        if original and missing:
+            newline = b"\r\n" if b"\r\n" in original else b"\n"
+            gap = newline if original.endswith((b"\r", b"\n")) else 2*newline
+            data = original + gap + newline.join(line.encode("utf-8") for line in missing) + newline
+    with target.open("xb") as file:
+        file.write(data)
+    return target
 
 
 def paths(film):

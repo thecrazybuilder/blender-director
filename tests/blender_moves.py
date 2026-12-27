@@ -101,6 +101,39 @@ def one_movement_flows_into_the_next():
     assert -end[1] > 5*abs(end[0]), f"should head for -Y, goes {end}"
 
 
+def blends_finger_curl_once():
+    """A running hand keeps its grip through a cut. Each hand can override it independently."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    plan = rigs.person()
+    for side in (".L", ".R"):
+        arm, finger = "arm"+side, "index"+side
+        hand = arm+" hand"
+        base = plan[hand][2]
+        plan.chain(finger, hand, [base, base+Vector((0, 0, -.04))])
+        plan.fingers[arm] = {finger: dict(axis=Vector((0, 1, 0)), bends=[(20, 0, 80)])}
+    rig = rigs.Rig("Runner", bpy.context.scene, plan)
+
+    def curls(pose):
+        tr = rig.pose(None, **pose)
+        return np.array([tr["arm"+side+" hand"][1].transposed() @ tr["index1"+side][1] for side in (".L", ".R")])
+
+    run = rig.act("50_03", 1.)
+    amount = run["move"]["grip"]["arm.L"]
+    assert amount > .05, amount
+    original = curls(run)
+    other = dict(run, grip={"arm.L": -.5})
+    for w in (0., .5, 1.):
+        same = rig.blend(run, run, w)
+        assert np.allclose(curls(same), original, atol=1e-5), w
+        expected = {"arm.L": amount*(1-w)-.5*w, "arm.R": amount}
+        assert np.allclose(curls(rig.blend(run, other, w)), curls(dict(grip=expected)), atol=1e-5), w
+        mixed = rig.blend(same, dict(grip={"arm.L": 1.}), w)
+        expected = {"arm.L": amount*(1-w)+w, "arm.R": amount*(1-w)}
+        assert np.allclose(curls(mixed), curls(dict(grip=expected)), atol=1e-5), w
+    assert np.allclose(curls(dict(same, grip={"arm.L": 0.})), curls(dict(run, grip={"arm.L": 0.})), atol=1e-5)
+    assert np.allclose(curls(run), original, atol=1e-5)
+
+
 def mirrors_and_adds_to_a_recording():
     rig = person(1.75)
     left, right = ankles(rig)
@@ -241,7 +274,7 @@ def explains_what_is_wrong():
 
 
 CHECKS = (walks_with_planted_feet_at_any_size, lying_down_does_not_change_how_someone_stands, loops_the_busy_part_without_a_jolt, one_movement_flows_into_the_next, mirrors_and_adds_to_a_recording,
-          plays_bigger_without_breaking, travels_one_way_through_several_recordings, shoulders_rise_with_the_arms, walks_over_hills, explains_what_is_wrong)
+          blends_finger_curl_once, plays_bigger_without_breaking, travels_one_way_through_several_recordings, shoulders_rise_with_the_arms, walks_over_hills, explains_what_is_wrong)
 with tempfile.TemporaryDirectory() as film:
     home = Path(film)/moves.FOLDER
     home.mkdir(parents=True)

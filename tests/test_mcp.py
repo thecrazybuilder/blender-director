@@ -11,6 +11,7 @@ import unittest
 SCRIPTS = Path(__file__).resolve().parents[1] / "blender-director" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import studio
+import media
 
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
@@ -81,6 +82,69 @@ class Server(unittest.TestCase):
         rows = self.send(slow, ask("drop", 0), dict(jsonrpc="2.0", method="notifications/cancelled",
                                                     params=dict(requestId="drop")))
         self.assertEqual([r["id"] for r in rows], ["slow"])
+
+    def test_cancelled_queued_write_never_touches_the_file(self):
+        self.call("create_film", folder="a")
+        note = self.root/"a"/"notes.txt"
+        note.write_text("original")
+        # Hold the worker until the server has read through the cancellation and reached EOF.
+        server = """
+import sys
+sys.path.insert(0, sys.argv.pop(1))
+import companion
+companion.setup = lambda: {"eof": companion.STOPPING.wait(10)}
+companion.serve()
+"""
+        requests = [
+            dict(jsonrpc="2.0", id=1, method="tools/call", params=dict(name="check_setup")),
+            dict(jsonrpc="2.0", id=2, method="tools/call", params=dict(name="write_project_file",
+                 arguments=dict(film="a", name="notes.txt", content="replacement", replace=True))),
+            dict(jsonrpc="2.0", method="notifications/cancelled", params=dict(requestId=2)),
+        ]
+        output = subprocess.check_output([sys.executable, "-I", "-c", server, str(SCRIPTS), str(self.root), "--produce"],
+                                         input="".join(json.dumps(r)+"\n" for r in requests), text=True, timeout=20)
+        reply = json.loads(output)
+        self.assertEqual(reply["id"], 1)
+        self.assertTrue(json.loads(reply["result"]["content"][0]["text"])["eof"])
+        self.assertEqual(note.read_text(), "original")
+
+    def test_clip_analysis_respects_read_only_mode_and_preserves_edits(self):
+        clip = self.root/"take.mp4"
+        subprocess.run(media.command("-f", "lavfi", "-i", "color=white:s=160x90:r=12:d=1", "-c:v", "libx264", clip), check=True)
+        for folder, filename in (("take-study", "plan.json"), ("take-compared", "compare.json")):
+            (self.root/folder).mkdir()
+            (self.root/folder/filename).write_bytes(b"edited")
+
+        def snapshot():
+            return {p: p.read_bytes() if p.is_file() else None for p in self.root.rglob("*")}
+
+        before = snapshot()
+        for produce in (False, True):
+            listing, = self.send(dict(jsonrpc="2.0", id=1, method="tools/list"), produce=produce)
+            hints = {t["name"]: t["annotations"]["readOnlyHint"] for t in listing["result"]["tools"]}
+            for tool, args in (("study_clip", {}), ("compare_with_clip", dict(draft=str(clip)))):
+                self.assertEqual(hints[tool], not produce)
+                reply, = self.send(dict(jsonrpc="2.0", id=1, method="tools/call",
+                                        params=dict(name=tool, arguments=dict(path=str(clip), **args))), produce=produce)
+                self.assertFalse(reply["result"]["isError"], reply)
+                info, image = reply["result"]["content"]
+                self.assertEqual(image["mimeType"], "image/jpeg")
+                data = json.loads(info["text"])
+                if produce:
+                    directory = Path(data["sheets"][0]).parent
+                    self.assertTrue(Path(data["sheets"][0]).is_file())
+                    self.assertEqual(directory.parent, self.root)
+                    self.assertNotIn(directory, before)
+                    self.assertTrue((directory/("compare.json" if args else "plan.json")).is_file())
+                    after = snapshot()
+                    self.assertEqual({p: after[p] for p in before}, before)
+                else:
+                    self.assertNotIn("sheets", data)
+                    self.assertEqual(data["sheet_count"], 1)
+                    self.assertEqual(snapshot(), before)
+                if not args:
+                    plan = json.loads(Path(data["plan"]).read_text()) if produce else data["plan"]
+                    self.assertEqual(plan["shots"][0]["frames"], 12)
 
     def test_production_needs_permission(self):
         for produce in (False, True):

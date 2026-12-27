@@ -188,13 +188,15 @@ class PeopleTest(unittest.TestCase):
         self.make(cartoon=1)
         self.assertEqual(read()["cartoon"], 1)
 
-    def test_out_of_memory_is_said_plainly(self):
+    @mock.patch.object(director, "require_blender", return_value="/Applications/Blender.app/Contents/MacOS/Blender")
+    def test_out_of_memory_is_said_plainly(self, binary):
         self.make()
         noise = "EGL Error (0x3009): EGL_BAD_MATCH: Arguments are inconsistent"
         for code, says in ((-9, "memory ran out"), (1, "Error: no such hair")):
-            with mock.patch.object(people.subprocess, "run", return_value=mock.Mock(returncode=code, stdout="Error: no such hair\n", stderr=noise)):
+            with mock.patch.object(people.subprocess, "run", return_value=mock.Mock(returncode=code, stdout="Error: no such hair\n", stderr=noise)) as run:
                 with self.assertRaisesRegex(ValueError, says):
                     people.picture(self.film, "mira")
+                self.assertEqual(run.call_args.args[0][0], binary.return_value)
 
     def test_helpful_refusals(self):
         for more, says in ((dict(hair="long_hair"), "long_"), (dict(wear=["bob"]), "called bob"), (dict(wear=["fedora", "fedora"]), "once"),

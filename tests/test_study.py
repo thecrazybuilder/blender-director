@@ -4,6 +4,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"blender-director"/"scripts"))
 import director  # noqa: E402
@@ -119,6 +121,73 @@ class StudyTest(unittest.TestCase):
         self.assertEqual(hold["note"], "holds still")
         self.assertGreater(push["closer"], .15)
         self.assertLess(abs(push["right"]), .04)
+
+    def test_repeating_stripes_do_not_drift(self):
+        def stripes(shift):
+            return bytes(200 if (x-shift)%8 < 4 else 40 for x in range(study.W))*study.H
+        clip = SimpleNamespace(luma=[stripes(0), stripes(0), stripes(1)])
+        self.assertEqual(study._shift(clip, 0, 1), (0, 0, 0))
+        self.assertEqual(study._shift(clip, 0, 2), (-1/study.W, 0, 0))
+
+    def test_uniform_frames_share_layout_but_keep_brightness(self):
+        white = film(self.home/"white.mp4", ("color=white:s=160x90", "", 24))
+        gray = film(self.home/"gray.mp4", ("color=gray:s=160x90", "", 24))
+        same = study.compare(white, white, self.home/"same")
+        self.assertEqual(same["likeness"], 100)
+        self.assertEqual(same["shots"][0]["differences"], [])
+        changed = study.compare(white, gray, self.home/"gray")
+        notes = " ".join(changed["shots"][0]["differences"])
+        self.assertIn("darker", notes)
+        self.assertNotIn("different places", notes)
+
+    def test_compare_partial_shot_and_missing_rows(self):
+        ref = film(self.home/"ref.mp4", (still(1), "", 48), (still(2), "", 24))
+        half = film(self.home/"half.mp4", (still(1), "", 24))
+        with mock.patch.object(study, "_sheet", wraps=study._sheet) as sheet:
+            found = study.compare(ref, half, self.home/"half")
+        first, second = found["shots"]
+        self.assertEqual(first["missing_seconds"], 1)
+        self.assertIn("ends during", first["differences"][0])
+        self.assertEqual(first["likeness"], 50)
+        self.assertEqual(second["likeness"], 0)
+        self.assertEqual(second["missing_seconds"], 1)
+        self.assertEqual(found["likeness"], 33)
+        self.assertCountEqual(found["fix_first"], [1, 2])
+        cells = sheet.call_args.args[0]
+        self.assertEqual(len(cells), 16)
+        self.assertEqual([c[1] if c else None for c in cells[:8]], [9, 25, 41, None, 9, None, None, None])
+        self.assertIsNotNone(cells[8])
+        self.assertEqual(cells[12:], [None]*4)
+
+    def test_compare_fragment_before_first_sample(self):
+        ref = film(self.home/"whole.mp4", (still(1, "160x90"), "", 240))
+        head = film(self.home/"head.mp4", (still(1, "160x90"), "", 24))
+        with mock.patch.object(study, "_sheet", wraps=study._sheet) as sheet:
+            found = study.compare(ref, head, self.home/"fragment")
+        self.assertEqual(found["shots"][0]["missing_seconds"], 9)
+        self.assertEqual(found["likeness"], 10)
+        self.assertEqual(found["fix_first"], [1])
+        cells = sheet.call_args.args[0]
+        self.assertEqual([c[1] if c else None for c in cells], [1, 91, 151, 211, 1, None, None, None])
+
+    def test_rate_conversion_keeps_the_next_cut_out_of_a_still_shot(self):
+        ref = film(self.home/"cut.mp4", (still(1), "", 24), (still(2), "", 24))
+        draft = self.home/"slow.mp4"
+        subprocess.run(media.command("-i", ref, "-vf", "fps=12", "-c:v", "libx264", "-crf", 0, draft), check=True)
+        found = study.compare(ref, draft, self.home/"converted")
+        self.assertEqual(len(found["shots"]), 2)
+        for shot in found["shots"]:
+            self.assertEqual(shot["missing_seconds"], 0)
+            self.assertNotIn("motion", " ".join(shot["differences"]))
+            self.assertGreaterEqual(shot["likeness"], 98)
+
+    def test_compare_tolerates_rate_conversion_rounding(self):
+        ref = film(self.home/"full.mp4", ("color=white:s=160x90", "", 25))
+        draft = self.home/"rounded.mp4"
+        subprocess.run(media.command("-f", "lavfi", "-i", "color=white:s=160x90:r=12:d=1", "-c:v", "libx264", draft), check=True)
+        found = study.compare(ref, draft, self.home/"rounded")
+        self.assertEqual(found["likeness"], 100)
+        self.assertEqual(found["shots"][0]["missing_seconds"], 0)
 
     def test_compare_names_the_difference(self):
         same = film(self.home/"f.mp4", (still(1), "", 36), (still(2), "", 36))

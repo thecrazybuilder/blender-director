@@ -436,9 +436,10 @@ def make(film, name, *, gender="woman", age=30, looks="european", height=None, b
 
 def picture(film, name):
     """Draw the face, the whole body and the main expressions of a saved person."""
+    import director
     film = Path(film).resolve()
     out = film / FOLDER / f"{name}.jpg"
-    run = subprocess.run([os.getenv("BLENDER_BIN", "blender"), "-b", "--factory-startup", "--python-exit-code", "1", "-P",
+    run = subprocess.run([director.require_blender(), "-b", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1", "-P",
                           str(Path(__file__).with_name("people_rig.py")), "--", str(film), name, str(out)],
                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     if run.returncode or not out.is_file():

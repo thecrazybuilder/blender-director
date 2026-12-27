@@ -2072,9 +2072,12 @@ class Rig(Keyed):
         Move w from 0 to 1 over a fifth of a second to half a second while both keep moving."""
         w = max(0., min(1., w))
         body = ("at", "yaw", "turn", "reach", "foot", "curve", "palm", "move")
-        whole = []
+        # Keep grip separate from the joint rotations so pose() can apply it once, or override it later.
+        relaxed = dict.fromkeys(self.curl, 0.)
+        whole, grips = [], []
         for p in (a, b):
-            tr = Rig.pose(self, None, **{k: v for k, v in p.items() if k in body})
+            grips.append({**(p.get("move") or {"grip": relaxed})["grip"], **(p.get("grip") or {})})
+            tr = Rig.pose(self, None, grip=relaxed, **{k: v for k, v in p.items() if k in body})
             local, feet = {}, {}
             for n, (parent, *_) in self.joints.items():
                 local[n] = (tr[parent][1].transposed() if parent else Matrix.Identity(3)) @ tr[n][1]
@@ -2095,9 +2098,8 @@ class Rig(Keyed):
                 return some
             return tuple(p+(q-p)*w for p, q in zip(x, y)) if hasattr(some, "__len__") else x+(y-x)*w
         (r0, l0, f0), (r1, l1, f1) = whole
-        out = {k: between(a.get(k), b.get(k)) for k in {**a, **b} if k not in body}
+        out = {k: between(a.get(k), b.get(k)) for k in {**a, **b} if k not in body and k != "grip"}
         swing = (b.get("yaw", 0)-a.get("yaw", 0)+180) % 360-180
-        grips = [(p.get("move") or {"grip": dict.fromkeys(self.curl, 0)})["grip"] for p in (a, b)]
         return {**out, "at": between(tuple(a.get("at", (0, 0, 0))), tuple(b.get("at", (0, 0, 0)))), "yaw": a.get("yaw", 0)+swing*w,
                 "move": dict(root=r0.lerp(r1, w), lifted=True, grip=between(*grips), local={n: turn(l0[n], l1[n]) for n in l0},
                              feet={n: (f0[n][0].lerp(f1[n][0], w), turn(f0[n][1], f1[n][1]), turn(f0[n][2], f1[n][2]), f0[n][3].lerp(f1[n][3], w)) for n in f0})}
@@ -2183,7 +2185,8 @@ class Rig(Keyed):
                 gap = lows(tr, limb).z
                 ankle, *rest = move["feet"][limb]
                 move["feet"][limb] = ankle-V((0, 0, gap*(1 if gap < 0 else near(gap, .04, .1))*down)), *rest
-        tr = Rig.pose(self, None, move=move, solid=False)
+        # These rotations go back into move["local"]. The grip stays on the move for the final pose.
+        tr = Rig.pose(self, None, move={**move, "grip": {}}, solid=False)
         low, joint = lows(tr, "neck") if "neck" in parts else None, tr["neck"][0] if "neck" in tr else None
         if low and joint:
             flat = V((low.x-joint.x, low.y-joint.y, 0))

@@ -8,6 +8,7 @@ Speaks the current stateless protocol and the earlier initialize handshake. Need
 """
 import base64, json, math, sys, os, shutil, subprocess, tempfile, threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -79,11 +80,13 @@ tool('find_moves','Search about 2,400 recordings of real people moving: walks, r
      'limit':{'type':'integer','minimum':1,'maximum':40,'default':12}},['query'])
 cut_args={'add_cuts':{'type':'array','items':{'type':'integer','minimum':2},'maxItems':100,'description':'Correct the cuts after looking at the pictures: frames where a missed shot begins'},
     'drop_cuts':{'type':'array','items':{'type':'integer','minimum':2},'maxItems':100,'description':'Frames where a found shot does not really begin'}}
-tool('study_clip','Take a local clip apart before you recreate it or borrow its style. Finds every cut, fade and dissolve, measures light, colors, camera moves, motion and sound for each shot, and returns pictures of all shots. Saves a plan.json with the same timing that works as film.json.',
-    {'path':path_arg,'start':{'type':'number','description':'Seconds into the clip','default':0},'seconds':{'type':'number','description':'Length to study. Everything by default, up to 300'},**cut_args},['path'])
-tool('compare_with_clip','Compare a rendered draft with the clip it should resemble. Returns a likeness from 0 to 100 for each shot, what differs, what to fix first, and pictures with the clip (R) above the draft (D).',
+tool('study_clip','Find cuts, fades and dissolves, measure light, colors, camera moves, motion and sound per shot, and return up to four contact sheets. '+
+    ('Saves plan.json and the study in a new folder beside the clip.' if PRODUCE else 'Returns a film.json plan inline without saving files.'),
+    {'path':path_arg,'start':{'type':'number','description':'Seconds into the clip','default':0},'seconds':{'type':'number','description':'Length to study. Everything by default, up to 300'},**cut_args},['path'],readOnlyHint=not PRODUCE)
+tool('compare_with_clip','Compare a rendered draft with the clip it should resemble. Returns a likeness from 0 to 100 for each shot, what differs, what to fix first, and pictures with the clip (R) above the draft (D). '+
+    ('Saves the comparison in a new folder beside the draft.' if PRODUCE else 'Returns the comparison without saving files.'),
     {'path':{**path_arg,'description':'The clip. '+path_arg['description']},'draft':{**path_arg,'description':'The draft. '+path_arg['description']},
-     'start':{'type':'number','description':'Seconds into the clip','default':0},'seconds':{'type':'number'},**cut_args},['path','draft'])
+     'start':{'type':'number','description':'Seconds into the clip','default':0},'seconds':{'type':'number'},**cut_args},['path','draft'],readOnlyHint=not PRODUCE)
 if PRODUCE:
     tool('add_move','Save a recorded movement from find_moves in a film. Returns the line of stage code that plays it and a picture of its poses with their times in seconds, so you can choose the part you need. Any person from make_person, autorig or rigs can perform it. Read the moves guide.',
         {'film':film_arg,'id':{'type':'string','pattern':'^[0-9]{2,3}_[0-9]{2}$','description':'From find_moves, such as 16_35'}},['film','id'],external=True,readOnlyHint=False,idempotentHint=True)
@@ -163,6 +166,25 @@ def file(a,suffixes,key='path'):
     if not p.is_relative_to(ROOT) or not p.is_file() or p.suffix.lower() not in suffixes:
         raise ValueError('Use a supported file in '+str(ROOT))
     return p
+
+@contextmanager
+def study_folder(movie,suffix):
+    """Only production retains files. Reserve a fresh directory even for two clips with the same stem."""
+    if not PRODUCE:
+        with tempfile.TemporaryDirectory() as folder:
+            yield Path(folder)
+        return
+    folder=movie.with_name(movie.stem+suffix)
+    try:folder.mkdir()
+    except FileExistsError:
+        folder=Path(tempfile.mkdtemp(dir=movie.parent,prefix=folder.name+'-'))
+    try:yield folder
+    except Exception:
+        # Remove only an empty directory left by a failed probe.
+        try:folder.rmdir()
+        except OSError:pass
+        raise
+
 def setup():
     def version(command):
         try:return subprocess.run(command,capture_output=True,text=True,timeout=30).stdout.splitlines()[0]
@@ -202,12 +224,16 @@ def call(name,a):
         return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},*([jpeg(Path(answer['picture']).read_bytes())] if 'picture' in answer else [])]
     elif name in ('study_clip','compare_with_clip'):
         clip=file(a,MOVIES)
+        draft=file(a,MOVIES,'draft') if name=='compare_with_clip' else None
         part=dict(start=a['start'],seconds=a.get('seconds'),add=a.get('add_cuts',()),drop=a.get('drop_cuts',()))
-        if name=='study_clip':answer=study.clip(clip,clip.with_name(clip.stem+'-study'),**part)
-        else:
-            draft=file(a,MOVIES,'draft')
-            answer=study.compare(clip,draft,draft.with_name(draft.stem+'-compared'),**part)
-        return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},*(jpeg(Path(s).read_bytes()) for s in answer['sheets'][:4])]
+        with study_folder(draft or clip,'-compared' if draft else '-study') as folder:
+            answer=study.compare(clip,draft,folder,**part) if draft else study.clip(clip,folder,**part)
+            images=[jpeg(Path(s).read_bytes()) for s in answer['sheets'][:4]]
+            if not PRODUCE:
+                # The temporary paths would be unusable by the time the client receives them.
+                answer['sheet_count']=len(answer.pop('sheets'))
+                if 'plan' in answer:answer['plan']=director.load(Path(answer['plan']))
+            return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},*images]
     elif name=='add_asset':answer=polyhaven.add(film,a['id'],a['resolution'])
     elif name=='read_project_file':answer=studio.read(film,a['name'])
     elif name=='write_project_file':answer=studio.write(film,a['name'],a['content'],a['replace'])
@@ -307,6 +333,12 @@ def serve():
     guard=threading.Lock()
     pending=[]
     def answer(id,req,ticket=None):
+        # A queued call can be cancelled while the worker is busy with another tool.
+        if ticket:
+            with guard:
+                if ticket['cancelled']:
+                    pending.remove(ticket)
+                    return
         try:body={'result':respond(req)}
         except Fault as fault:body={'error':fault.body}
         except Exception as error:body={'error':{'code':-32603,'message':str(error)}}
