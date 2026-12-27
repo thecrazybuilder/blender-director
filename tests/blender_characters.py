@@ -106,6 +106,50 @@ def walks():
                 assert max((home[n][0]-last[n][0]).length for n in home) < .01, (gait, end, "did not settle")
 
 
+def stops():
+    """A way with pauses: the feet stay down, nobody jumps between two parts, and people take fitting steps."""
+    rig = rigs.Rig("Shy", fresh(), rigs.person())
+    a, b, c = (0, 1, 0), (0, .2, 0), (1.2, -.6, 0)
+    way, before = [(0, a), (1.6, b), (2.4, b), (4.6, c)], None
+    for f in range(-3, 121):
+        tr = rig.pose(None, **rig.go(f/24, way))
+        now = [tr[n][0].copy() for n in (rig.root, "head", "leg.L foot", "leg.R foot")]
+        if before:
+            jumps = [(p-q).length for p, q in zip(now, before)]
+            assert max(jumps[:2]) < .07 and max(jumps) < .20, (f, jumps)
+            assert min(jumps[2:]) < .03, (f, "both feet fly", jumps)
+        before = now
+    assert not [m for m in rig.misses if m[2] > .01], rig.misses[:4]
+    home = rig.pose(None)[rig.root][0]
+    ends = (tr[rig.root][0]-Vector(c)).length-home.length, rig.go(1.7, way)["at"]
+    assert abs(ends[0]) < .02 and np.allclose(ends[1], b, atol=1e-5), ends
+    for wrong, words in (([(0, a), (.3, c)], "too fast"), ([(1, a), (0, b)], "in order")):
+        try:
+            rig.go(.1, wrong)
+        except ValueError as error:
+            assert words in str(error), error
+        else:
+            raise AssertionError(words)
+
+
+def waves():
+    """A big wave dips the body, tilts the head and swings the hand further. A calm one keeps the body still. The elbow never locks."""
+    rig = rigs.Rig("Glad", fresh(), rigs.person())
+    seen = {}
+    for big in (1, 2):
+        poses = [rig.pose(None, **rig.wave(k/72, big=big)) for k in range(73)]
+        hips, hand = ([tr[n][0] for tr in poses] for n in (rig.root, "arm.R hand"))
+        shoulder = [tr["arm.R upper"][0] for tr in poses]
+        long = sum((rig.joints[n][2]-rig.joints[n][1]).length for n in ("arm.R upper", "arm.R lower"))
+        assert max((p-q).length for p, q in zip(hand[16:56], shoulder[16:56])) < .96*long, big
+        assert max((p-q).length for p, q in zip(hand, hand[1:])) < .16, "The hand jumps"
+        assert (hips[0]-hips[-1]).length < .003
+        seen[big] = np.ptp([p.z for p in hips]), max(p.z for p in hand), np.ptp([p.x for p in hand[22:48]])
+    assert seen[1][0] < .01 and .03 < seen[2][0] < .12, seen
+    assert seen[2][1] > seen[1][1]+.03 and seen[2][2] > 1.2*seen[1][2], seen
+    assert not [m for m in rig.misses if m[2] > .01], rig.misses[:4]
+
+
 def stout():
     """A round body with short, thick arms: hands beside the thighs stay hands, and a raised arm is not thrown behind the back."""
     scene, plan = fresh(), rigs.Plan()
@@ -226,6 +270,6 @@ def catches():
 
 
 if __name__ == "__main__":
-    for test in (binds, walks, stout, guide, catches):
+    for test in (binds, walks, stops, waves, stout, guide, catches):
         test()
         print("Passed", test.__name__, flush=True)

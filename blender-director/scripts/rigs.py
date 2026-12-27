@@ -7,7 +7,7 @@
 
 Characters face -Y with their left on +X. Z is up and the ground is z = 0. Units are meters and degrees.
 """
-from math import acos, asin, atan2, ceil, cos, degrees, floor, hypot, pi, radians, sin, tan
+from math import acos, asin, atan2, ceil, cos, degrees, exp, floor, hypot, pi, radians, sin, tan
 from pathlib import Path
 from zlib import crc32
 
@@ -2299,21 +2299,24 @@ class Rig(Keyed):
             high.z = max(high.z, a.z+.30*long)
         high.z += .22*more*long
         point = c.lerp(high, up)+V((s*(.10+.05*more+.02*self._vary("wide"))*long*sin(beat)*busy, -.16*long*sin(pi*up), 0))
-        point.x -= s*.018*size*lean
+        point.x -= s*(.018*size*lean+.05*more*long*up)
+        if more and (point-a).length > .9*long:         # The elbow never locks.
+            point = a+(point-a).normalized()*(.9*long+.06*long*(1-exp(-((point-a).length/long-.9)/.06)))
         shoulder, other = self.joints[spec["bones"][0]][0], [n for n, limb in self.limbs.items() if "palm" in limb and n != arm]
         turn = {self.root: (0, 1.6*s*lean, 0), "spine": (0, -(2.4*lean+.5*sway)*s, -1.5*s*lean), "chest": (-1.0*lean, -(1.6*lean+.8*sway)*s, -2.5*s*lean),
                 shoulder: (0, -1.2*s*sway, 0), "neck": (0, 1.2*s*lean, 1.5*s*lean), "head": (1.5*lean, (4.0*up+1.2*sway)*s, 2.5*s*lean)}
         for n in other:
             turn[self.limbs[n]["bones"][0]] = (-2.5*lean+.8*sway, 1.5*s*lean, 0)
             turn[self.limbs[n]["bones"][1]] = (-4*lean, 0, 0)
-        dip = more*(.05*sin(pi*min(1., u/.16))**2+.022*busy*(1-cos(2*beat))/2)      # Into the knees before the arm goes up, and with every swing.
-        for bone, tilt in ((self.root, 1.8), ("spine", -1.4), ("chest", -1.6), ("neck", .6), ("head", 2.4)) if more else ():
+        tall = min(self._size(), 4*size)
+        dip = more*tall*(.035*sin(pi*min(1., u/.18))**2+.014*busy*(1-cos(2*beat))/2)      # Into the knees before the arm goes up, and with every swing.
+        for bone, tilt in ((self.root, 3.2), ("spine", -3.), ("chest", -4.), ("neck", 1.5), ("head", 6.5)) if more else ():
             nod, side, twist = turn.get(bone, (0, 0, 0))
-            turn[bone] = nod+(3*more*sin(pi*min(1., u/.16))**2 if bone in ("chest", "head") else 0), side+more*tilt*s*sway, twist
+            turn[bone] = nod+(4*more*sin(pi*min(1., u/.18))**2 if bone in ("chest", "head") else 0), side+more*tilt*s*sway, twist
         for n in other if more else ():                 # The free hand comes up to the belly a little.
             first, second, _ = self.limbs[n]["bones"]
             turn[first], turn[second] = tuple(x+y for x, y in zip(turn[first], (6*more*lean, 0, 0))), (turn[second][0]-16*more*lean-3*more*sway, 0, 0)
-        out = dict(at=at+face @ V((-s*(.018*lean+.012*more*sway)*size, 0, -(.003*lean+dip)*size)), yaw=yaw, reach=self._stay(at, yaw), grip={arm: -.6*up} if arm in self.curl else {},
+        out = dict(at=at+face @ V((-s*(.018*lean*size+.014*more*sway*tall), 0, -.003*lean*size-dip)), yaw=yaw, reach=self._stay(at, yaw), grip={arm: -.6*up} if arm in self.curl else {},
                    turn={bone: angles for bone, angles in turn.items() if bone in self.joints})
         # Solve the arm once and hand it over as joint angles, so the raised hand moves with the body.
         tr = self.pose(None, **{**out, "reach": {**out["reach"], arm: at+face @ point}}, palm={arm: face @ V((-.2*s, -1, 0)).normalized()*up},
@@ -2365,27 +2368,59 @@ class Rig(Keyed):
         stops = [(float(when), V(place)) for when, place in stops]
         if not stops or any(b[0] <= a[0] for a, b in zip(stops, stops[1:])):
             raise ValueError("Give stops in order, each with a later second: [(0, a), (1.5, b), (2.2, b), (4.5, c)]")
-        legs = [n for n, spec in self.limbs.items() if spec["planted"]]
-        long, yaws = min(self.leg_length(n) for n in legs), []
+        long, yaws = min(self.leg_length(n) for n, spec in self.limbs.items() if spec["planted"]), []
         for (_, a), (_, b) in zip(stops, stops[1:]):    # During a pause someone looks where they were going.
             yaws.append(degrees(atan2(b.x-a.x, a.y-b.y)) if (b-a).xy.length > 1e-4 else None)
         known = [y for y in yaws if y is not None] or [0.]
         for i, y in enumerate(yaws):
             yaws[i] = y if y is not None else yaws[i-1] if i else known[0]
-        i = max(0, sum(when <= t for when, _ in stops)-1)
-        if t < stops[0][0] or i >= len(stops)-1:
-            return dict(at=tuple(stops[i][1]), yaw=(yaws or known)[min(i, len(yaws)-1) if yaws else 0])
-        (first, a), (last, b) = stops[i], stops[i+1]
-        far, before = (b-a).length, yaws[i-1] if i else yaws[i]
-        if far > 1e-4:
-            steps = max(2, round((last-first)/(.58*(long/.85)**.28)), ceil(far/(.95*long))+1)
-            if (last-first)/steps < .2:
-                raise ValueError(f"{far:.1f} m in {last-first:.1f} seconds is too fast for a walk. Allow about {self.walk_time(a, b):.1f} seconds.")
-            pose = self.walk(a, b, (t-first)/(last-first), **{"stride": far/(steps-1), **how})
-        else:
-            pose = dict(at=tuple(a))
-        pose["yaw"] = before+((yaws[i]-before+180) % 360-180)*ease((t-first)/.45)
-        return pose
+        parts = []                                      # Walks, pauses and turns on the spot, one after the other: (from, to, a, b, yaw, how far it turns)
+        for (first, a), (last, b), yaw in zip(stops, stops[1:], yaws):
+            far, old = (b-a).length > 1e-4, parts[-1][4] if parts else yaw
+            by = (yaw-old+180) % 360-180
+            if far and abs(by) > 12:
+                need, pause = .3+abs(by)/240, parts[-1] if not parts[-1][5] and parts[-1][2] == parts[-1][3] else None
+                if pause and pause[1]-pause[0] > .35:   # Turn at the end of a pause, or before the first step.
+                    when = max(pause[0], first-need)
+                    parts[-1] = (pause[0], when, *pause[2:])
+                else:
+                    when, first = first, first+min(need, .4*(last-first))
+                parts.append((when, first, a, a, old, by))
+                old = yaw
+            parts.append((first, last, a, b, yaw if far else old, 0.))
+        if not parts or t < parts[0][0]:
+            return dict(at=tuple(stops[0][1]), yaw=known[0])
+        first, last, a, b, yaw, by = next((part for part in parts if t < part[1]), parts[-1])
+        u, far = min(1., (t-first)/max(1e-6, last-first)), (b-a).length
+        if by:
+            return self._turn_round(a, yaw, by, u)
+        if far < 1e-4 or t >= last:
+            return dict(at=tuple(b), yaw=yaw)
+        steps = max(2, round((last-first)/(.58*(long/.85)**.28)), ceil(far/(.95*long))+1)
+        if (last-first)/steps < .2:
+            raise ValueError(f"{far:.1f} m in {last-first:.1f} seconds is too fast for a walk. Allow about {self.walk_time(a, b):.1f} seconds.")
+        return self.walk(a, b, u, **{"stride": far/(steps-1), **how})
+
+    def _turn_round(self, at, yaw, by, u):
+        """A turn on the spot with small steps. The foot on the side of the turn goes first."""
+        legs = sorted((n for n, spec in self.limbs.items() if spec["planted"]), key=lambda n: -self.home(n).x*by)
+        if len(legs) == 4:                              # Animals step crosswise.
+            legs = [legs[k] for k in (0, 3, 1, 2)]
+        rounds, size, share = ceil(abs(by)/70), min(self.leg_length(n) for n in legs), 1.04/max(2, len(legs))
+        now, reach, foot = yaw+by*ease(u), {}, {}
+        for k, n in enumerate(legs):
+            x = min(rounds, max(0., rounds*u))
+            step = min(int(x), rounds-1)
+            f = min(1., max(0., (x-step-(1-share)*k/max(1, len(legs)-1))/share))
+            own = yaw+by*(step+ease(f))/rounds
+            _, ankle, tip = self.joints[self.limbs[n]["bones"][2]]
+            ball = V((tip.x-ankle.x, tip.y-ankle.y, 0))     # A foot turns around its ball.
+            reach[n] = at+Matrix.Rotation(radians(own), 3, "Z") @ (self.home(n)+ball)-Matrix.Rotation(radians(now), 3, "Z") @ ball+Z*.09*size*sin(pi*f)
+            foot[n] = (12*sin(pi*f), 0, own-now)
+        side = sin(2*pi*rounds*u)*(1 if self.home(legs[0]).x < 0 else -1)
+        lean = Matrix.Rotation(radians(now), 3, "Z") @ V((.02*size*side*sin(pi*u), 0, -.012*size*sin(pi*u)))
+        lead = by*min(.35, 25/abs(by))*sin(pi*u)*(1-u)                  # The head looks first.
+        return dict(at=at+lean, yaw=now, reach=reach, foot=foot, turn={"head": (0, 0, lead)} if "head" in self.joints else {})
 
     def walk(self, start, end, u, gait="walk", stride=None, lift=None, bounce=1.):
         """Pose settings for walking from start to end, with u from 0 to 1. Feet stay planted between steps.

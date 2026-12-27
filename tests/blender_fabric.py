@@ -124,6 +124,30 @@ def clothes_fold():
     assert plain.under is None and not any(ob.get("fabric") for ob in plain.wears.values())
 
 
+def layers():
+    """Trousers stay below a sweater while someone walks."""
+    sc = fresh()
+    who = people.person(sc, "walter", FILM)
+    for f in range(1, 41):
+        who.pose(f, **who.alive((f-1)/24, **who.walk((0, .8, 0), (0, -.6, 0), (f-1)/39)))
+    who.finish()
+    fabric.settle(sc, 1, 40)
+    for f in (13, 20, 27, 34):
+        sc.frame_set(f)
+        (top, faces), (low, polys) = seen(who.wears["knit_sweater"]), seen(who.wears["loose_trousers"])
+        shirt, hem, shows, there = BVHTree.FromPolygons(top.tolist(), faces), top[:, 2].min()+.03, 0, 0
+        for p in polys:
+            at = V(low[list(p)].mean(0))
+            out = V(np.cross(low[p[2]]-low[p[0]], low[p[-1]]-low[p[1]]))
+            if at.z < hem or out.length < 1e-9:
+                continue
+            out.normalize()
+            there += 1
+            inside = shirt.ray_cast(at-out*.0003, -out, .03)
+            shows += inside[0] is not None and inside[1].dot(out) > .3 and shirt.ray_cast(at+out*.0003, out, .1)[0] is None
+        assert there > 40 and shows < .02*there, f"The trousers come through the sweater at {f}: {shows} of {there} places"
+
+
 def things_hang():
     """A flag flies in wind, a curtain falls in folds, a blanket lies on a ball and a cape follows its wearer."""
     sc = fresh(48)
@@ -196,7 +220,7 @@ def main():
     for name, person in CAST.items():
         if not (FILM/people.FOLDER/f"{name}.json").is_file():
             people.make(FILM, name, **person)
-    for test in (clothes_fold, things_hang, renders_draw_it):
+    for test in (clothes_fold, layers, things_hang, renders_draw_it):
         test()
         print("PASS", test.__name__, flush=True)
 
