@@ -57,7 +57,7 @@ def build(scene, shot, film):
         ellie.pose(f, **ellie.feel(t, cues, **ellie.walk(here, there, t/arrive)))
         sprite.pose(f, **sprite.alive(t, at=top, yaw=-50, look=ellie.where("eyes", f), face={"happy": .6}))
     ellie.finish(), sprite.finish()
-    looks.camera(scene, target=(0, 0, .8), azimuth=5, elevation=3, lens=45, height=1.6)
+    looks.camera(scene, target=(0, 0, .72), azimuth=5, elevation=3, lens=45, height=1.9)
     looks.apply(scene, shot["style"], target=(0, 0, .8))
 ```
 
