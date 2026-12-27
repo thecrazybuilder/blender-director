@@ -2293,7 +2293,7 @@ class Rig(Keyed):
         size = min((self.leg_length(n) for n, limb in self.limbs.items() if limb["planted"]), default=1.)
         wide = 1+min(.55, max(0., 4*self._stout(arm)-.36))   # A short, thick arm cannot fold as far.
         high = V((a.x+s*(.43+.05*self._vary("out"))*long*wide, a.y-.20*long*wide, a.z+(.17+.06*self._vary("high"))*long*wide))
-        past = self._beside(arm)+.16*long               # A hand in front of a broad head or a hanging ear cannot be seen.
+        past = self._beside(arm)+(.27+.35*more)*long    # A hand in front of a broad head or a hanging ear cannot be seen.
         if s*high.x < past:
             high.x = s*min(past, abs(a.x)+.74*long)
             high.z = max(high.z, a.z+.30*long)
@@ -2327,7 +2327,7 @@ class Rig(Keyed):
         return out
 
     def _beside(self, arm):
-        """How far the head and its ears stand out on the side of an arm, where a raised hand would be."""
+        """How far the head, its ears and its hair stand out on the side of an arm, where a raised hand would be."""
         if not hasattr(self, "shell"):
             self._shell()
         if not self.shell or "head" not in self.joints:
@@ -2335,8 +2335,14 @@ class Rig(Keyed):
         points, _, weights = self.shell["skin"]
         a, own = self.joints[self.limbs[arm]["bones"][0]][1], ["head", *self.shell["below"]["head"]]
         on = weights[:, [self.shell["names"].index(n) for n in own]].sum(1) > .5
-        near = on & (points[:, 2] > a.z) & (points[:, 2] < a.z+1.2*(self.joints[self.limbs[arm]["bones"][2]][1]-a).length)
-        return float((points[near, 0]*(1 if a.x >= 0 else -1)).max(initial=0.))
+        s, top = 1 if a.x >= 0 else -1, a.z+1.2*(self.joints[self.limbs[arm]["bones"][2]][1]-a).length
+        level = lambda some: some[(some[:, 2] > a.z) & (some[:, 2] < top), 0]*s
+        far = float(level(points[on]).max(initial=0.))
+        for ob in {ob.name: ob for ob in (getattr(self, "hair", None), getattr(self, "strands", None)) if ob}.values():
+            spots = ob.data.vertices if ob.type == "MESH" else ob.data.points
+            hair = level(_mesh_points(ob.data, "co" if ob.type == "MESH" else "position", spots, 3))
+            far = max(far, float(np.quantile(hair, .97)) if len(hair) else 0.)      # Without single strands that stray.
+        return far
 
     def _stout(self, arm):
         """How thick a forearm is for the length of the arm. About .07 for people."""
