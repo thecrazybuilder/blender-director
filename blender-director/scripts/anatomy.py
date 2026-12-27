@@ -79,7 +79,16 @@ def _tube(bm, points, radii, flat=None, sides=14):
 def _finish(bm, name, mat, detail=None):
     mesh = bpy.data.meshes.new(name)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bm.to_mesh(mesh)
+    bm.verts.index_update()
+    rows = []                                           # Blender makes the faces of a sphere in another order each time. In a fixed order every build is the same.
+    for f in bm.faces:
+        corners = [v.index for v in f.verts]
+        first = corners.index(min(corners))
+        rows.append((tuple(corners[first:]+corners[:first]), f.material_index, f.smooth))
+    rows.sort()
+    mesh.from_pydata([v.co[:] for v in bm.verts], [], [row[0] for row in rows])
+    mesh.polygons.foreach_set("material_index", [row[1] for row in rows])
+    mesh.polygons.foreach_set("use_smooth", [row[2] for row in rows])
     bm.free()
     if mat:
         mesh.materials.append(mat)
@@ -235,7 +244,7 @@ def paint(parts, mat, where):
             bm.normal_update()
             inside = {v: bool(where(v.co, v.normal)) for v in bm.verts}
             edge = [f for f in bm.faces if len({inside[v] for v in f.verts}) > 1]
-            bmesh.ops.subdivide_edges(bm, edges=list({e for f in edge for e in f.edges}), cuts=2, use_grid_fill=True)
+            bmesh.ops.subdivide_edges(bm, edges=list(dict.fromkeys(e for f in edge for e in f.edges)), cuts=2, use_grid_fill=True)
         bm.to_mesh(ob.data)
         bm.free()
         if not ob.data.materials:

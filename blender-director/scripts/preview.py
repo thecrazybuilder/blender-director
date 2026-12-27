@@ -407,7 +407,10 @@ def main(args):
     media.ffmpeg()  # Stop now if it is missing, not after rendering.
     args.out.mkdir(parents=True, exist_ok=True)
     with (args.out / ".preview.lock").open("a") as lock:
-        lock_output(lock)
+        try:
+            lock_output(lock)
+        except OSError:
+            raise RuntimeError(f"{args.blend.stem} is being rendered already. Wait for that render, or stop it.") from None
         previous = args.out / "preview.json"
         state = json.loads(previous.read_text()) if previous.exists() else {}
         if previous.is_symlink() or (previous.exists() and state.get("generator") != ID):

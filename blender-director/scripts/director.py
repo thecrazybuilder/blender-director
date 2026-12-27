@@ -238,7 +238,7 @@ def recipe(root,f,s):
         known={root/x for x in (stage,*f.get('assets',[]),*s.get('assets',[]))}
         deps.extend(('code/'+p.relative_to(root).as_posix(),digest(p)) for p in sorted(_stage_code(root,f,s)) if p not in known)
         modules=('stage_runner.py','actors.py','looks.py','motion.py','acting.py','sound.py',
-                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','land.py','plants.py','effects.py','strands.py','fur.py','anatomy.py','cartoon.py','rigs.py','faces.py','settle.py','climb.py','toon.py','touch.py','fabric.py','autorig.py','hand.json','people.py','people_rig.py','people.json','moves.py')
+                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','land.py','plants.py','effects.py','strands.py','fur.py','anatomy.py','cartoon.py','rigs.py','kept.py','faces.py','settle.py','climb.py','toon.py','touch.py','fabric.py','autorig.py','hand.json','people.py','people_rig.py','people.json','moves.py')
         deps.extend(('tool/'+x,digest(HERE/x)) for x in modules if (HERE/x).exists())
         deps.extend(downloads(root,f,s))
     shot,film=stage_inputs(root,f,s)
@@ -381,6 +381,7 @@ def assemble(root,f,final,width,dest):
         audio=[]
         looks={s['id']:','.join(filter(None,(grade.filters(grade.of(f,s)),fades(s,fps)))) for s,_ in paths}
         shared=[overlap(s,fps) for s,_ in paths]+[0]
+        shortest=min(n for (s,_),into,after in zip(paths,shared,shared[1:]) for n in (into,s['frames']-into-after) if n)
         encode=('-c:v','libx264','-pix_fmt','yuv420p','-fps_mode','cfr','-crf',15 if final else 18,'-preset','medium' if final else 'veryfast','-movflags','+faststart')
         whole=None  # The shot before this one, colored and uncut.
         with listing.open('w') as out:
@@ -441,7 +442,8 @@ def assemble(root,f,final,width,dest):
         if f.get('score'):audio.append(root/f['score'])
         args=[*media.command(),'-f','concat','-safe','0','-i',listing]
         for p in audio:args+=['-i',p]
-        args+=['-map','0:v:0','-c:v','copy','-video_track_timescale',fps*1000]
+        # One or two frames are too short to be joined without another pass. Their packets would come out of order.
+        args+=['-map','0:v:0',*(encode+('-r',fps) if shortest<3 else ('-c:v','copy')),'-video_track_timescale',fps*1000]
         if audio:
             count=round(frames*48000/fps)
             chain=''.join(f'[{i}:a:0]aresample=48000,asetpts=N/SR/TB,apad,atrim=end_sample={count}[a{i}];' for i in range(1,len(audio)+1))

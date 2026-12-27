@@ -99,6 +99,8 @@ def trial(root, ids=None, at=None, each=3, width=480, final=False, beside=None, 
     pictures = sum(len(frames) for _, frames in rows)*(2 if beside else 1)
     if pictures > MOST:
         raise ValueError(f"That makes {pictures} pictures and a sheet holds {MOST}. Choose fewer shots with ids, or fewer frames")
+    out = Path(out or root/"progress"/"trial.jpg")
+    out.unlink(missing_ok=True)                  # After a failure an old picture would look like the new one.
     director.build(root, f, shots)
     flaws, height, cells, labels, found, total, columns = [], None, [], [], [], 0, max(len(frames) for _, frames in rows)
     with tempfile.TemporaryDirectory(dir=root) as temp:
@@ -135,7 +137,6 @@ def trial(root, ids=None, at=None, each=3, width=480, final=False, beside=None, 
             found.append(row)
             flaws += faults.gather(s["id"], [tuple(flaw) for flaw in result["faults"]])
             total += result["first"]+result["seconds"]*(s["frames"]-1)
-    out = Path(out or root/"progress"/"trial.jpg")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(review.compose(cells, labels, width, height, columns))
     answer = dict(sheet=str(out), width=width, quality="final" if final else "draft", shots=found,

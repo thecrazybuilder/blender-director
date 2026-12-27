@@ -130,8 +130,9 @@ def character(scene, name, kind="rabbit", height=1., *, legs=None, coat=None, pa
             root = plan[plan.chains["tail"][0]][1]
             anatomy.paint(tail, light, lambda p, n: (p-tip).dot((tip-root).normalized()) > 0)
         parts += tail
-    if isinstance(fur, str) and fur not in ("short", "fluffy"):
-        raise ValueError('fur is "short", "fluffy", a length in meters or None')
+    fur = "short" if fur is True else fur or None       # True is not one meter.
+    if fur and (fur not in ("short", "fluffy") if isinstance(fur, str) else not 0 < fur <= .4*height):
+        raise ValueError(f'fur is "short", "fluffy", a length up to {.4*height:.2g} meters for this height, or None')
     size = {"short": .012, "fluffy": .034}[fur]*height if isinstance(fur, str) else fur
     skin = rigs.fuse(scene, name, parts, detail or height/85)
     who = faces.Creature(name, scene, plan, [skin, *skull.hard], hard=dict.fromkeys(skull.hard, "head"), mouth=skull.mouth,

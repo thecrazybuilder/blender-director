@@ -112,7 +112,8 @@ if PRODUCE:
         ['film'],readOnlyHint=False,idempotentHint=True)
     tool('start_render','Build and render a film in the background, then assemble the movie. Runs the film\'s stage code. Finished shots are reused, so call it again after a fix or a stop. Render a draft first and set max_shots=1 to test one shot.',
         {'film':film_arg,'final':flag,'width':{'type':'integer','minimum':64,'maximum':4096,'default':640,'description':'Draft width in even pixels'},
-         'max_shots':{'type':'integer','minimum':1,'description':'Stop after this many new shots'}},['film'],readOnlyHint=False)
+         'max_shots':{'type':'integer','minimum':1,'description':'Stop after this many new shots'},
+         'shots':{'type':'array','items':text,'maxItems':200,'description':'Render only these shots, without putting the movie together'}},['film'],readOnlyHint=False)
     tool('grade_like_clip','Give rendered shots the colors and contrast of the same moments in a clip. Stores a grade with each shot in film.json. Call start_render again to put the movie together. Nothing renders again. Use it after framing and light are right.',
         {'film':film_arg,'path':{**path_arg,'description':'The clip. '+path_arg['description']},'start':{'type':'number','description':'Seconds into the clip where the film begins','default':0},
          'shots':{'type':'array','items':text,'maxItems':200,'description':'Shot ids. All by default'},'strength':{'type':'number','minimum':.05,'maximum':1,'default':.8},
@@ -202,7 +203,7 @@ def call(name,a):
     elif name=='write_project_file':answer=studio.write(film,a['name'],a['content'],a['replace'])
     elif name=='start_render':
         if a['width']%2:raise ValueError('width must be even')
-        answer=studio.start(film,final=a['final'],width=a['width'],max_shots=a.get('max_shots'))
+        answer=studio.start(film,final=a['final'],width=a['width'],max_shots=a.get('max_shots'),shots=a.get('shots',()))
     elif name=='try_frames':
         clip=file(a,MOVIES,'beside') if 'beside' in a else None
         answer=trial.trial(film,','.join(a.get('shots',())),a.get('at'),a['each'],a['width'],a['final'],clip,a['start'])

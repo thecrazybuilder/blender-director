@@ -106,6 +106,29 @@ class GradeTest(unittest.TestCase):
         grade.clear(self.root)
         self.assertNotIn("grade", (self.root/"film.json").read_text())
 
+    def test_shots_of_one_frame_join(self):
+        for number, (lengths, dissolve) in enumerate((((1, 11, 12), 0), ((12, 1, 11), 0), ((12, 10, 2), 0), ((1, 1, 1), 0), ((12, 12, 12), 1/12), ((12, 13, 12), .5))):
+            root = self.root/str(number)
+            root.mkdir()
+            film = director.newfilm(3, 1, 12, "128x72", "custom", "Short")
+            for k, (s, n) in enumerate(zip(film["shots"], lengths)):
+                s["frames"], s["blend"] = n, s["id"]+".blend"
+                (root/s["blend"]).write_bytes(bytes([k]))
+                if dissolve and k:
+                    s["dissolve"] = dissolve
+            with mock.patch.object(director, "renderer_stamp", lambda: "x"):
+                for s, color in zip(director.timeline(film), ("0x202020", "0xe0e0e0", "0x808080")):
+                    d = director.cache(root, film, s, False, 640)
+                    d.mkdir(parents=True)
+                    movie(d/"movie.mp4", f"color=c={color}", s["frames"])
+                    director.save(d/"verified.json", {"movie.mp4": director.digest(d/"movie.mp4"), "renderer": "x"})
+                director.assemble(root, film, False, 640, root/"out.mp4")
+            raw = subprocess.check_output(media.command("-i", root/"out.mp4", "-vf", "scale=1:1:flags=area,format=gray", "-f", "rawvideo", "-"))
+            self.assertEqual(len(raw), director.length(film))
+            if not dissolve:
+                shades = [40 if v < 80 else 220 if v > 180 else 130 for v in raw]
+                self.assertEqual(shades, [40]*lengths[0]+[220]*lengths[1]+[130]*lengths[2])
+
     def test_dissolves_overlap_picture_and_sound(self):
         film = director.newfilm(4, 1, 12, "128x72", "custom", "Blends")
         colors, tones = ("0x202020", "0xe0e0e0", "0x202020", "0xe0e0e0"), (.5, .25, None, .5)

@@ -19,6 +19,7 @@ from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
 import climb
+import kept
 import settle
 import touch
 
@@ -219,6 +220,10 @@ def _normals(points, tris):
 
 def fused(verts, faces, size):
     """Turn overlapping closed shapes into one even skin. Returns points, faces and edges."""
+    return kept.result("fused", (np.array(verts, float), faces, size), lambda: _fused(verts, faces, size), __file__)
+
+
+def _fused(verts, faces, size):
     mesh = bpy.data.meshes.new("Fuse")
     mesh.from_pydata(verts, [], faces)
     ob = bpy.data.objects.new("Fuse", mesh)
@@ -272,6 +277,9 @@ def fuse(scene, name, parts, detail=.012, smooth=6):
     verts, faces, materials, own = [], [], [], {}
     for ob in parts:
         points, f, mats = _world_mesh(ob)
+        turned = [face[(k := face.index(min(face))):]+face[:k] for face in f]       # Blender may list the same faces in another order each time.
+        order = sorted(range(len(f)), key=turned.__getitem__)
+        f, mats = [turned[i] for i in order], [mats[i] for i in order]
         size = min(detail, ob.get("detail", detail))
         group = own.setdefault(ob.name if size < .8*detail else "", (size, [], []))
         group[2].extend(tuple(len(group[1])+i for i in face) for face in f)
@@ -294,7 +302,7 @@ def fuse(scene, name, parts, detail=.012, smooth=6):
         out = _normals(points, triangles(made))
         lost = relax(np.maximum(0, ((sharp-points)*out).sum(1)), edges, int(3*(detail/size)**1.5), .5)
         skins.append((size, points+.95*out*lost[:, None], made))
-    joined = _join(skins) if len(skins) > 1 else (skins[0][1], skins[0][2], edges)
+    joined = kept.result("join", skins, lambda: _join(skins), __file__) if len(skins) > 1 else (skins[0][1], skins[0][2], edges)
     if not joined:                                      # Rare shapes cannot be united. Then everything gets the coarser skin.
         for ob in parts:
             ob["detail"] = detail
@@ -359,13 +367,13 @@ def _borders(mesh, share):
     bm = bmesh.new()
     bm.from_mesh(mesh)
     bm.verts.ensure_lookup_table()
-    new, old = set(), {v: int(owner[v.index]) for v in bm.verts}
+    new, old = {}, {v: int(owner[v.index]) for v in bm.verts}     # A set of vertices would come in another order each time.
     for e in [e for e in bm.edges if old[e.verts[0]] != old[e.verts[1]]]:
         a, b = e.verts
         i, j = old[a], old[b]
         here, there = share[a.index, i]-share[a.index, j], share[b.index, j]-share[b.index, i]
-        new.add(bmesh.utils.edge_split(e, a, float(np.clip(here/max(here+there, 1e-9), .08, .92)))[1])
-    for f in {f for v in new for f in v.link_faces}:
+        new[bmesh.utils.edge_split(e, a, float(np.clip(here/max(here+there, 1e-9), .08, .92)))[1]] = True
+    for f in dict.fromkeys(f for v in new for f in v.link_faces):
         on = [v for v in f.verts if v in new]
         for a, b in zip(on, on[1:]):
             face = next((x for x in a.link_faces if x in b.link_faces), None)
@@ -427,6 +435,11 @@ class Field:
 
     def __init__(self, points, faces, heads, tails, cells=26000, apart=None, thin=None):
         """thin: the bones of tails and ears, which can be slimmer than a cell, and the first bone of each: {bone: first}"""
+        self.apart = apart
+        self.h, self.low, self.index, self.centers, self.label, self.weights = kept.result(
+            "field", (points, faces, heads, tails, cells, apart, thin), lambda: self._solve(points, faces, heads, tails, cells, apart, thin), __file__)
+
+    def _solve(self, points, faces, heads, tails, cells, apart, thin):
         tris = triangles(faces)
         low, high = points.min(0), points.max(0)
         size = max(high-low)/40
@@ -468,7 +481,8 @@ class Field:
         roots, ways = np.zeros((2, len(heads), 3))
         for b, first in (thin or {}).items():
             roots[b], ways[b] = heads[first], tails[first]-heads[first]
-        self.weights = self._heat(near, heads, tails, apart, roots, ways)
+        weights = self._heat(near, heads, tails, apart, roots, ways)
+        return self.h, self.low, self.index, self.centers, self.label, weights
 
     def _heat(self, near, heads, tails, apart, roots, ways):
         n, bones = len(near), len(heads)
@@ -508,7 +522,7 @@ class Field:
             label[lost], far[lost] = all_far.argmin(0), all_far.min(0)
         if apart is not None:  # No heat passes between parts that only touch, such as two thighs or a hand on a hip.
             near = np.where((near >= 0) & ~apart[label[:, None], label[near]], near, -1)
-        self.label, self.apart = label, apart
+        self.label = label
         fixed = np.zeros((n, bones), np.float32)
         fixed[np.arange(n), label] = 1
         pull = (1.6*self.h**2/np.maximum(far, .7*self.h)**2)[:, None].astype(np.float32)
@@ -581,6 +595,10 @@ def _cover(points, center):
 def rings(points, tris, piece, lines, levels):
     """Slice a surface at some heights and tell which lines its outline runs around there. Lines are points from
     top to bottom. Returns a column for each line, and which points lie near a slice."""
+    return kept.result("rings", (points, tris, piece, list(map(np.asarray, lines)), np.asarray(levels)), lambda: _rings(points, tris, piece, lines, levels), __file__)
+
+
+def _rings(points, tris, piece, lines, levels):
     out, found = np.zeros((len(points), len(lines)), bool), np.zeros(len(points), bool)
     sides = np.sort(np.concatenate((tris[:, :2], tris[:, 1:], tris[:, ::2])), 1)
     keys, side = np.unique(sides[:, 0].astype(np.int64)*len(points)+sides[:, 1], return_inverse=True)
@@ -761,6 +779,7 @@ class Rig(Keyed):
         for leg in legs if len(legs) == 2 else ():
             plan.sole(leg)
         self.scene, self.plan, self.root, self.misses, self.pushed, self.ways, self.carried = scene, plan, roots[0], [], {}, {}, []
+        self.held_things = {}
         self.held, self.recorded = {}, set()
         self.limbs = {n: dict(spec) for n, spec in plan.limbs.items()}
         self.curl = {}
@@ -1052,7 +1071,12 @@ class Rig(Keyed):
     def _soften(self, w, at, edges, names, most=1.6):
         """Even out weights where the skin would tear when a joint bends: in tight armpits, at thin ears and between thighs."""
         below = np.array([[top in above for top in names] for above in map(self._above, names)], np.float32)
-        joints, (a, b), w = np.array([self.plan[n][1] for n in names]), edges.T, w.copy()
+        joints = np.array([self.plan[n][1] for n in names])
+        return kept.result("soften", (w, at, edges, below, joints, most), lambda: self._soft(w.copy(), at, edges, below, joints, most), __file__)
+
+    @staticmethod
+    def _soft(w, at, edges, below, joints, most):
+        a, b = edges.T
         long = np.linalg.norm(at[a]-at[b], axis=1)
         lever = .85/np.maximum(long, .1*np.median(long))
         for _ in range(24):
@@ -1363,6 +1387,13 @@ class Rig(Keyed):
         for arm, amount in grip.items():
             for bone, (axis, has, full) in self.curl[arm].items():
                 closed[bone] = Matrix.Rotation(radians((full-has)*min(1, amount) if amount > 0 else has*max(-1, amount)), 3, axis)
+        busy = []
+        for arm in self.held_things:                    # Fingers around a thing stay as they are.
+            much, around = touch.held(self, arm, frame)
+            if much > 0:
+                busy.append(arm)
+                for bone, turned in around.items():
+                    closed[bone] = closed.get(bone, Matrix.Identity(3)).to_quaternion().slerp(turned.to_quaternion(), much).to_matrix()
         toes_of = {spec["toes"]: n for n, spec in self.limbs.items() if "toes" in spec}
         # Collarbones lift the shoulders of raised arms. A blended movement has it already.
         collars = {} if not shrug or move and move.get("lifted") else {self.joints[spec["bones"][0]][0]: n for n, spec in self.limbs.items() if "palm" in spec}
@@ -1407,7 +1438,7 @@ class Rig(Keyed):
             elif part == 2 and limb in palm:
                 self._face_palm(tr, spec, V(palm[limb]))
         if solid:
-            self._keep_out(tr, frame, ground, wrap, against)
+            self._keep_out(tr, frame, ground, wrap, against, busy)
         if frame is not None:                           # For settle.py.
             self.held[frame] = {n for n, spec in self.limbs.items() if n in reach or spec["bones"][0] in joints}
             (self.recorded.add if move and not move.get("made") else self.recorded.discard)(frame)
@@ -1500,14 +1531,14 @@ class Rig(Keyed):
         at = np.einsum("nij,nj->ni", mixed, points)+weights @ moved
         return at if normals is None else (at, np.einsum("nij,nj->ni", mixed, normals))
 
-    def _keep_out(self, tr, frame=None, ground=None, wrap=None, against=None):
+    def _keep_out(self, tr, frame=None, ground=None, wrap=None, against=None, busy=()):
         """Push arms and hands that sink into the body, the clothes or the head back to the surface."""
         if not hasattr(self, "shell"):
             self._shell()
         if not self.shell:
             return
         raw, last = dict(tr), self.pushed.get(frame-1) or self.pushed.get(frame+1) if frame is not None else None
-        more = dict(ground=ground, wrap=wrap, against=[(who, frame) for who in against or ()])
+        more = dict(ground=ground, wrap=wrap, against=[(who, frame) for who in against or ()], busy=busy)
         # Leave the body on the same side as in the frame before, and return slowly to the given pose.
         begin = {arm: [.8*v for v in moved] for arm, moved in last[1].items()} if last else {}
         given = self._push_out(tr, begin, **more)
@@ -1530,7 +1561,7 @@ class Rig(Keyed):
             out[arm] = [back @ (tr[n][0]-raw[n][0]) for n in (second, hand)]
         return out
 
-    def _push_out(self, tr, begin, rounds=8, ground=None, wrap=None, against=(), fingers=None):
+    def _push_out(self, tr, begin, rounds=8, ground=None, wrap=None, against=(), fingers=None, busy=()):
         """Move the arms out of the body and lay the fingers on it. Returns how far each finger gave, or takes it from fingers."""
         s = self.shell
         size = s["size"]
@@ -1542,8 +1573,8 @@ class Rig(Keyed):
             if arm in begin and max(v.length for v in begin[arm]) > 1e-4:
                 chest = tr[self.joints[first][0]][1]
                 self._bring(tr, arm, tr[first][0], *(tr[n][0]+chest @ v for n, v in zip((second, hand), begin[arm])))
-            loose, hold = None, (wrap or {}).get(arm, 0)
-            if fingers is not None:
+            loose, hold = {} if arm in busy else None, (wrap or {}).get(arm, 0)
+            if fingers is not None and arm not in busy:
                 loose = {}
                 for chain in self.plan.fingers.get(arm, {}):
                     if abs(fingers.get((arm, chain), 0)) > 1e-3:
@@ -1743,6 +1774,16 @@ class Rig(Keyed):
             self.carried.append((ob, arm, first, last))
         else:
             touch.carry(self, ob, arm, first, last)
+
+    def hold(self, ob, arm="arm.R", first=None, last=None, **how):
+        """Put a thing into a hand and close the fingers around it. Call it before posing.
+
+        ob      any object, wherever it is. The hand takes it at its origin, across the palm, like a stick, a cup, a sword or a phone.
+        first, last   the frames between which the hand holds it, or None for the whole shot. Outside of them it stays where the hand took or left it.
+        at      the point to hold, on the object as it stands now, such as the lower end of a torch
+        along   the direction of its handle, now. By itself the longest way through it
+        turn    degrees to roll it around the handle. flip=True lets the other end look out beside the thumb"""
+        return touch.hold(self, ob, arm, first, last, **how)
 
     def _bring(self, tr, arm, start, elbow, wrist):
         """Move an arm to a new elbow and wrist. Nothing rolls and the hand keeps its angle."""

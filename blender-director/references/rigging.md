@@ -161,7 +161,7 @@ beast.pose(f, **beast.feel(t, [(0, {"happy": .5}, ball_at), (1.2, {"afraid": .8}
 
 ## Attach things
 
-`rig.attach(ob, "head")` fixes any object, light or empty to a bone in the place it has beside the model as you built it: a hat, a lantern, a saddle. For things a hand picks up and puts down use [`carry`](#hands-that-act).
+`rig.attach(ob, "head")` fixes any object, light or empty to a bone in the place it has beside the model as you built it: a hat, a lantern, a saddle. For things in a hand use [`hold` or `carry`](#hands-that-act).
 
 ## Plan a custom creature
 
@@ -230,7 +230,8 @@ who.pose(f, **who.hands(t, moves, **who.alive(t, look=(0, -3, 1.5))))           
 - A target is a point in the world, a part of the own body, `(person, part)` or a function that gives a point for a second. Parts are `mouth`, `chin`, `cheek`, `forehead`, `temple`, `ear`, `eyes`, `hair`, `neck`, `nape`, `chest`, `heart`, `belly`, `back`, `hip`, `thigh`, `knee`, `shoulder` and `arm`. Add `.L` or `.R` for one side.
 - The way there takes as long as a person needs, .4 to 1 s. The body leans and turns along, the fingers open, lie flat on what they touch or close around it, and the hand settles. Leave .7 s or more between two targets.
 - Options follow the target: `(2, (.3, -.5, .92), {"palm": (0, 0, -1)})`. `palm` is the way the palm faces, so down on a table and away from the person on a wall. `fingers` is where they point. `hard=1` slams or slaps with a windup. `tips=True` touches with the fingertips. `takes` sets the seconds on the way.
-- To hold something, give its middle as the target with `grip` from .3 for a mug to 1 for a stick, and its thickness as `size` in meters. After posing all frames, `who.carry(cup, "arm.R", first, last)` keeps it in the hand between two frames. Aim at the same point again to put it back, and end `carry` on that frame.
+- `who.hold(stick, "arm.R")` puts any object into a hand for the whole shot and closes each finger around it, thick or thin. Call it before posing. `at` is the point of the object to hold, as it stands now, `along` the direction of its handle, `turn` rolls it around the handle and `flip=True` turns it upside down. Aim it with `palm` and `fingers` in `pose`. With a first and last frame it stays where the hand took and left it.
+- To pick up something that lies there, give its middle as the target with `grip` from .3 for a mug to 1 for a stick, and its thickness as `size` in meters. After posing all frames, `who.carry(cup, "arm.R", first, last)` keeps it in the hand between two frames. Aim at the same point again to put it back, and end `carry` on that frame.
 - Look at the target about .4 s before the hand lands. People see first and then reach.
 - `rig.spot("cheek.L", frame)` returns the point on the skin and the way it faces, for props such as a tear, a bandage or a phone.
 

@@ -1,6 +1,8 @@
 """Check cartoon.py: every animal and monster stands on the ground at its height, has a closed skin, bends without tearing, looks, opens its mouth, walks and wears fur. No rendering."""
+import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import bmesh
@@ -23,7 +25,7 @@ def clear():
     return bpy.context.scene
 
 
-def skin(who, frame):
+def surface(who, frame):
     bpy.context.scene.frame_set(frame)
     body = who.parts[0]
     even = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
@@ -52,21 +54,21 @@ for kind, height in (("cat", .3), ("fox", .5), ("dog", .7), ("horse", 1.9), ("ra
     for f in range(4, 28):
         who.pose(f, **who.walk(here, there, (f-4)/23))
     who.finish()
-    rest = skin(who, 1)
+    rest = surface(who, 1)
     skull = rest[np.abs(rest[:, 0]) < .01*height]
     assert abs(rest[:, 2].min()) < .012*height, (kind, "stands", rest[:, 2].min()/height)
     assert .95 < skull[:, 2].max()/height < 1.12, (kind, "is as tall as", skull[:, 2].max()/height)
     # The mouth opens downwards, a smile lifts its corners, and both eyes sit at the front of the head.
     lips = who.lips["rest"]
     near = np.linalg.norm(rest-lips[len(lips)//2], axis=1) < .06*height
-    drop = rest[near, 2]-skin(who, 2)[near, 2]
+    drop = rest[near, 2]-surface(who, 2)[near, 2]
     assert drop.max() > .012*height, (kind, "opens its mouth", drop.max()/height)
     corner = np.linalg.norm(rest-lips[0], axis=1) < .02*height
-    assert (skin(who, 3)[corner, 2]-rest[corner, 2]).max() > .002*height, (kind, "smiles")
+    assert (surface(who, 3)[corner, 2]-rest[corner, 2]).max() > .002*height, (kind, "smiles")
     assert len(who.eyes) == 2 and who.eyes[0]["middle"].y < who.plan["head"][1].y
     assert {"ear.L", "ear.R"} <= set(who.plan.chains) and ("tail" in who.plan.chains) == bool(cartoon.BODIES[kind]["tail"])
     # The feet stay on the ground while it walks.
-    low = min(skin(who, f)[:, 2].min() for f in (8, 12, 16, 20))
+    low = min(surface(who, f)[:, 2].min() for f in (8, 12, 16, 20))
     assert low > -.02*height, (kind, "sinks into the ground", low/height)
     colors = {bpy.context.scene.objects[who.parts[0].name].material_slots[f.material_index].name for f in who.parts[0].data.polygons}
     assert {f"{kind.title()} coat", f"{kind.title()} pale", f"{kind.title()} inner ear"} <= colors, (kind, colors)
@@ -133,9 +135,73 @@ for f, mood in enumerate(("angry", "worried", "surprised", "calm"), 1):
 assert high["angry"][0] < -.2*r and high["worried"][0] > .2*r > high["worried"][1]+.1*r and min(high["surprised"]) > .1*r and max(map(abs, high["calm"])) < .01*r, (high, r)
 steps = who.walk_time((0, 2, 0), (0, 0, 0))/(.58*(.207/.85)**.28)
 assert 9 < steps < 13, steps
+# A hand closes around what it holds: every finger touches it, none sinks in, and it stays in the hand between its frames and rests outside of them.
+def thing(name, radius, length):
+    mesh, bm = bpy.data.meshes.new(name), bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=48, radius1=radius, radius2=radius, depth=length)
+    bm.to_mesh(mesh)
+    ob = bpy.data.objects.new(name, mesh)
+    ob.location, ob.rotation_euler = (.6, -.4, .2), (.3, 1.1, 0)
+    scene.collection.objects.link(ob)
+    return ob
+
+
+def fit(ob, radius, frame):
+    """How close each finger comes to the thing, measured on the skin that is seen."""
+    at, away = surface(who, frame), ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.inverted()
+    local = at @ np.array(away.to_3x3()).T+np.array(away.translation)
+    off = np.hypot(local[:, 0], local[:, 1])-radius
+    out = {}
+    for chain in who.plan.fingers["arm.R"]:
+        groups = who.parts[0].vertex_groups
+        own = [groups[n].index for n in who.plan.chains[chain] if n in groups]
+        out[chain] = off[[v.index for v in who.parts[0].data.vertices if sum(g.weight for g in v.groups if g.group in own) > .6]].min()
+    return out
+
+
+for name, radius in (("Stick", .014), ("Can", .036)):
+    ob = thing(name, radius, .3)
+    who.held_things = {}
+    who.hold(ob, "arm.R")
+    for f in (11, 12):
+        who.pose(f, yaw=30*f, reach={"arm.R": who.spot("shoulder.R", 1)[0]+rigs.V((-.05, -.3, .02*f))})
+    who.finish(0)
+    gaps = fit(ob, radius, 11), fit(ob, radius, 12)
+    assert all(-.009 < gap < .008 for some in gaps for gap in some.values()), (name, gaps)
+    assert all(abs(gaps[0][c]-gaps[1][c]) < .002 for c in gaps[0]), "It slides in the hand"
+who.held_things = {}
+ob = who.hold(thing("Torch", .012, .4), "arm.R", 23, 26, at=(.6, -.4, .2), along=(0, 0, 1))
+for f in range(20, 31):
+    who.pose(f, at=(.1*f, 0, 0))
+who.finish()
+where = []
+for f in (20, 23, 26, 30):
+    scene.frame_set(f)
+    where.append(ob.matrix_world.translation.copy())
+assert (where[0]-where[1]).length < 1e-5 and (where[2]-where[3]).length < 1e-5 and abs((where[2]-where[1]).length-.3) < .02, where
+fails(lambda: who.hold(ob, "leg.R"), "No human arm called leg.R")
+
 fails(lambda: cartoon.character(scene, "X", "unicorn"), "kind is one of")
 fails(lambda: cartoon.character(scene, "X", "cat", wings=2), "No setting called wings")
 fails(lambda: cartoon.character(scene, "X", "cat", features={"horn": 1}), "not horn")
 fails(lambda: cartoon.character(scene, "X", "cat", legs=3), "legs is 2 or 4")
 fails(lambda: who.pose(1, face={"blue": 1.}), "No expression called blue")
+fails(lambda: cartoon.character(scene, "X", "cat", .3, fur=.5), "up to 0.12 meters")
+
+# In a film the slow calculations are kept, and every build is the same to the last digit.
+with tempfile.TemporaryDirectory() as folder:
+    looks, seconds = [], []
+    for turn in range(4):
+        os.environ["BLENDER_DIRECTOR_KEPT"] = folder if turn else ""
+        if turn == 3:                                   # A damaged file is made again.
+            for path in Path(folder).glob("*.npz"):
+                path.write_bytes(path.read_bytes()[:200])
+        since, who = time.time(), cartoon.character(clear(), "Ash", "fox", .5, fur=None)
+        seconds.append(time.time()-since)
+        body = who.parts[0].data
+        looks.append((np.array([v.co[:] for v in body.vertices]), sorted((v.index, g.group, g.weight) for v in body.vertices for g in v.groups)))
+        assert turn == 0 or len(list(Path(folder).iterdir())) > 5
+    os.environ.pop("BLENDER_DIRECTOR_KEPT")
+    assert all((look[0] == looks[0][0]).all() and look[1] == looks[0][1] for look in looks[1:]), "The builds differ"
+    assert seconds[2] < .7*seconds[1], seconds
 print("cartoon ok")

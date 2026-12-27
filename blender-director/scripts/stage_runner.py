@@ -7,6 +7,7 @@ from director import load, save, digest
 cfg=load(Path(sys.argv[sys.argv.index('--')+1]))
 root=Path(cfg['root'])
 sys.path.append(str(root))
+os.environ['BLENDER_DIRECTOR_KEPT']=str(root/'cache'/'kept')     # Characters are calculated once per film. See kept.py.
 for job in cfg['jobs']:
     shot=job['shot']
     film=json.loads(json.dumps(cfg['film']))

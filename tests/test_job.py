@@ -1,10 +1,11 @@
-"""Keeping the computer awake during a render, and sharing the film lock with status checks."""
+"""Keeping the computer awake during a render, sharing the film lock with status checks, and making several shots at once."""
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -62,6 +63,58 @@ class Awake(unittest.TestCase):
                     job.main()
         run.assert_called_once()
         self.assertTrue(awake.return_value.__exit__.called)
+
+
+class SeveralShots(unittest.TestCase):
+    def crew(self, code):
+        crew = job.Crew(SimpleNamespace(final=False, width=64, keep_frames=False), Path("film"))
+        self.assertEqual(crew.command[-3:], ["--width", "64", "--only"])
+        crew.command = [sys.executable, "-c", code]
+        self.addCleanup(crew.stop)
+        return crew
+
+    def wait(self, crew):
+        ended, deadline = [], time.monotonic()+90
+        while crew.running and time.monotonic() < deadline:
+            ended += crew.finished()
+            time.sleep(.02)
+        return ended
+
+    def test_shots_run_side_by_side_and_report(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        crew = self.crew("import os, sys, time\n"         # Each one ends only once it has seen all three.
+                         f"here = {folder.name!r}\nopen(os.path.join(here, sys.argv[1]), 'w').close()\n"
+                         "for _ in range(1200):\n    if len(os.listdir(here)) == 3: sys.exit()\n    time.sleep(.05)\nsys.exit(1)")
+        for name in ("s1", "s2"):
+            crew.start(name)
+        self.assertEqual(crew.finished(), [])
+        crew.start("s3")
+        self.assertEqual(sorted(self.wait(crew)), ["s1", "s2", "s3"])
+
+    def test_failures_name_the_shot(self):
+        for code, says in (("raise SystemExit(3)", "s1 failed"), ("import os, signal; os.kill(os.getpid(), signal.SIGKILL)", "memory ran out.*--at-once 1")):
+            if "SIGKILL" in code and os.name == "nt":
+                continue
+            crew = self.crew(code)
+            crew.start("s1")
+            with self.assertRaisesRegex(RuntimeError, says):
+                self.wait(crew)
+
+    def test_stop_ends_them(self):
+        crew = self.crew("import time; time.sleep(60)")
+        crew.start("s1")
+        child, since = crew.running["s1"], time.monotonic()
+        crew.stop()
+        self.assertIsNotNone(child.returncode)
+        self.assertLess(time.monotonic()-since, 10)
+
+    @unittest.skipIf(os.name == "nt", "Windows does not tell its memory")
+    def test_small_computers_make_one_at_a_time(self):
+        for gigabytes, cores, expected in ((8, 8, 1), (16.9, 4, 2), (64, 12, 3), (64, 2, 1)):
+            with patch.object(job.os, "sysconf", lambda name, g=gigabytes: int(g*1e9/4096) if name == "SC_PHYS_PAGES" else 4096), patch.object(job.os, "cpu_count", lambda c=cores: c):
+                self.assertEqual(job.together(), expected, (gigabytes, cores))
+        self.assertEqual(job.together(5), 5)
 
 
 class Lock(unittest.TestCase):

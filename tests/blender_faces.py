@@ -1,6 +1,6 @@
 """Check eyes, lids, brows and mouths that faces.py gives to creatures. Runs in a separate Blender process, no rendering."""
 import sys
-from math import degrees
+from math import atan2, degrees
 from pathlib import Path
 
 import bpy
@@ -83,6 +83,16 @@ def eyes():
     # Someone beside it: the head follows and the eyes stop at the end of their way.
     beast.pose(4, look=(3, .5, .6))
     assert all(abs(beast.eyes[k]["eye"].rotation_euler.z) < .9 for k in (0, 1))
+    # Both eyes move as one: they never drift apart, wherever the creature looks or without anything to look at.
+    def apart():
+        bpy.context.view_layer.update()
+        (a, b) = ((e["eye"].matrix_world.to_3x3() @ V((0, -1, 0))).normalized() for e in sorted(beast.eyes, key=lambda e: e["sign"]))
+        return degrees(atan2(b.x, -b.y)-atan2(a.x, -a.y))
+    for goal in (None, (-4, -1, .6), (4, -1, .6), (0, -9, .6), (0, -.5, .6), (-2, -2, 1.5)):
+        beast.pose(5, look=goal, attention=0)
+        assert -17 < apart() < .5, (goal, apart())
+    calm, scared = (max(beast.alive(t/24, face={"afraid": much})["blink"] for t in range(24*20)) for much in (0, 1))
+    assert calm > .9 and scared < .05, "Wide eyes do not blink"
     shut = [max(beast.alive(t/24)["blink"] for t in range(a, a+24*8)) for a in range(0, 24*40, 24*8)]
     assert min(shut) > .9, shut
     assert any(abs(v) > 5 for t in range(24*14) for v in beast.alive(t/24)["curve"]["ear.L"]), "The ears never move"

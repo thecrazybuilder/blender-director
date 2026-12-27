@@ -40,6 +40,13 @@ MOODS = {
     "screaming": {"mouth-open": 1., "mouth-retraction": .4, "eye-opened-up": 1., "eyebrows-up": .8, "eyebrows-inner-up": .5},
     "tired": {"eye-closure": .45, "eyebrows-inner-up": .3, "mouth-depression": .15},
 }
+# Drawn characters show a fright with the whole face: the jaw drops, the corners of the mouth fall and the pupils shrink.
+STRONG = {**MOODS,
+    "happy": {**MOODS["happy"], "eye-pupil-wide": .5},
+    "afraid": {"eyebrows-up": .3, "eyebrows-inner-up": 1.1, "eye-opened-up": 1.1, "mouth-open": .5, "mouth-depression": .75, "mouth-retraction": .2, "eye-pupil-small": .8},
+    "surprised": {"eyebrows-up": 1.2, "eye-opened-up": 1.1, "mouth-open": .62, "mouth-pursing": .75, "eye-pupil-small": .5},
+    "worried": {"eyebrows-inner-up": 1., "eye-opened-up": .35, "mouth-depression": .5, "mouth-pursing": .25, "mouth-open": .06, "eye-pupil-small": .3},
+    "screaming": {**MOODS["screaming"], "eyebrows-inner-up": .8, "mouth-open": 1.1, "mouth-depression": .5, "eye-pupil-small": 1.}}
 # What the whole body does with a feeling: degrees that spine, chest, neck and head bend forwards, how far the shoulders rise and the arms leave the body,
 # the tilt of the head, how far it sinks and draws back in leg lengths, and how far the elbows bend.
 BODY = {
@@ -60,7 +67,7 @@ SOUNDS = {
 
 class Faced(rigs.Rig):
     """A rigs.Rig that looks at things and has a face. People and creatures share this."""
-    sliders = {}                                        # Single face shapes this character has.
+    sliders, moods = {}, MOODS                          # Single face shapes this character has, and what its expressions are made of.
     lids = {"left": 0., "right": 0.}                    # How far the upper lids open further at rest.
     droop, acting = .5, .5                              # How far the lids follow eyes that look down, and how much the body shows a feeling.
 
@@ -70,7 +77,7 @@ class Faced(rigs.Rig):
         for name, amount in face.items():
             if not 0 <= amount <= 1.5:
                 raise ValueError(f"Use 0 to 1.5 for {name}")
-            for unit, part in {**MOODS, **SOUNDS}.get(SAME.get(name, name), {name: 1.}).items():
+            for unit, part in {**self.moods, **SOUNDS}.get(SAME.get(name, name), {name: 1.}).items():
                 first, _, rest = unit.partition("-")
                 sides = unit, f"{first}-left-{rest}", f"{first}-right-{rest}"
                 both = [u for u in sides if u in self.sliders]
@@ -98,8 +105,7 @@ class Faced(rigs.Rig):
             look, tr = V(look), super().pose(None, turn=turn, **rest)
             self._gaze(tr, turn, look if aim is None else V(aim), attention)
             tr = super().pose(None, turn=turn, **rest)
-            for eye in eyes:
-                turn[eye] = self._eye(eye, *self._toward(tr, "head", look, self.joints[eye][1]))
+            turn.update(self._pair({eye: self._toward(tr, "head", look, self.joints[eye][1]) for eye in eyes}))
             tr = super().pose(frame, turn=turn, **rest)
             down = sum(turn[eye][0] for eye in eyes)/max(1, len(eyes))          # The lids travel with the eyes.
             for u, amount in ((("closure", self.droop*down/30) if down > 0 else ("opened-up", .45*-down/24)),):
@@ -115,9 +121,25 @@ class Faced(rigs.Rig):
         self._show(frame, amounts, {eye: turn.get(eye, (0, 0, 0)) for eye in eyes})
         return tr
 
-    def _eye(self, eye, nod=None, side=0.):
-        """How an eye turns to look that way, as far as eyes can. Without a direction, how it rests."""
-        return None if nod is None else (max(-24., min(30., nod)), 0, max(-36., min(36., side)))
+    def _eye(self, eye):
+        """How an eye rests, where that is not straight ahead."""
+
+    def _reach(self, eye):
+        """The degrees between which an eye can turn sideways."""
+        return -36., 36.
+
+    def _pair(self, ways):
+        """Turn the eyes toward a point: {eye: (degrees down, sideways)}. Two eyes that face forwards move as one and only meet each other
+        halfway for near things. When one reaches its limit the other stops too. Eyes at the sides of a head go their own way."""
+        low, high = (pick(ends) for pick, ends in zip((max, min), zip(*(self._reach(eye) for eye in ways)))) if ways else (0, 0)
+        if len(ways) == 2 and high-low > 30:
+            nod, middle = (sum(way[i] for way in ways.values())/2 for i in (0, 1))
+            near = max(0., min(8., (ways["eye.R"][1]-ways["eye.L"][1])/2))
+            middle = max(low, min(high, middle))
+            ways = {eye: (nod, middle+(near if eye == "eye.R" else -near)) for eye in ways}
+        else:
+            ways = {eye: (nod, max(self._reach(eye)[0], min(self._reach(eye)[1], side))) for eye, (nod, side) in ways.items()}
+        return {eye: (max(-24., min(30., nod)), 0, side) for eye, (nod, side) in ways.items()}
 
     def _show(self, frame, amounts, eyes):
         """Set the sliders of the face."""
@@ -185,13 +207,19 @@ class Faced(rigs.Rig):
             return {"mouth-open": round(.5*a, 4), "mouth-retraction": round(.4*a*b, 4), "mouth-pursing": round(.5*a*(1-b), 4)}
         return talk
 
+    def _calm(self, face):
+        """1 for ordinary eyes, down to 0 for eyes that are wide open and do not blink."""
+        amounts = self._amounts(face or {})
+        return 1-ease(max((v for k, v in amounts.items() if k.startswith("eye-") and k.endswith("opened-up")), default=0.)/.5-.3)
+
     def alive(self, seconds, **pose):
         """Breathing, small shifts of weight, blinks and tiny eye movements. Use it on every frame."""
         out = super().alive(seconds, **pose)
         now, every = seconds+20*self._vary("time"), 3.6
         n = floor(now/every)
         since = now-(n+.5+.42*self._vary(f"blink {n}"))*every
-        out["blink"] = max(pose.get("blink", 0.), ease(since/.07)*(1-ease((since-.10)/.17)) if 0 < since < seconds-.5 else 0.)     # Never right after a cut.
+        # Never right after a cut, and never in a fright.
+        out["blink"] = max(pose.get("blink", 0.), ease(since/.07)*(1-ease((since-.10)/.17))*self._calm(pose.get("face")) if 0 < since < seconds-.5 else 0.)
         if pose.get("look") is not None:
             step = floor(now/.9)
             look = V(pose["look"])
@@ -272,7 +300,7 @@ class Faced(rigs.Rig):
                 turn[bone] = a+nod, b+lean, c
         if eyes is not None:
             pose = {"look": eyes, "aim": head, **pose}
-        pose["blink"] = max(blink, pose.get("blink", 0.))
+        pose["blink"] = max(blink*self._calm(face), pose.get("blink", 0.))
         out = self.alive(seconds, face={k: min(1.5, v) for k, v in face.items()}, turn=turn, **pose)
         legs = [self.leg_length(n) for n, spec in self.limbs.items() if spec["planted"]]
         if legs and not pose.get("move"):
@@ -326,7 +354,12 @@ def _eye_paint(iris, white, pupil, wide):
     place, parts, noise = new("ShaderNodeTexCoord"), new("ShaderNodeSeparateXYZ"), new("ShaderNodeTexNoise")
     link(place.outputs["Object"], parts.inputs[0])
     x, y, z = parts.outputs
-    far = math("SQRT", math("ADD", math("MULTIPLY", x, x), math("MULTIPLY", z, z)))
+    size = [new("ShaderNodeValue") for _ in range(2)]
+    for node, name in zip(size, ("Iris", "Pupil")):     # Sizes against rest, for moods.
+        node.name, node.outputs[0].default_value = name, 1.
+    whole = math("SQRT", math("ADD", math("MULTIPLY", x, x), math("MULTIPLY", z, z)))
+    x, z = (math("DIVIDE", v, size[0].outputs[0]) for v in (x, z))
+    far = math("DIVIDE", whole, size[0].outputs[0])
     around = new("ShaderNodeCombineXYZ")                # Fibers run from the pupil outwards.
     link(math("MULTIPLY", math("DIVIDE", x, far), 5.), around.inputs[0])
     link(math("MULTIPLY", math("DIVIDE", z, far), 5.), around.inputs[1])
@@ -339,8 +372,9 @@ def _eye_paint(iris, white, pupil, wide):
     tone = mix(step(far, .74*wide, .97*wide), tone, _color(color*.10))
     a, b = {"round": (.46, .46), "slit": (.15, .80), "wide": (.72, .26)}[pupil]
     hole = math("SQRT", math("ADD", math("POWER", math("ABSOLUTE", math("DIVIDE", x, a*wide)), 2.), math("POWER", math("ABSOLUTE", math("DIVIDE", z, b*wide)), 2.)))
+    hole = math("DIVIDE", hole, size[1].outputs[0])
     tone = mix(step(hole, 1.08, .92), tone, (.002, .002, .003, 1))
-    rim = mix(step(far, .72, 1.), _color(white), _color(np.array(white)*(.62, .50, .48)))
+    rim = mix(step(whole, .72, 1.), _color(white), _color(np.array(white)*(.62, .50, .48)))
     front = math("MULTIPLY", step(far, 1.04*wide, .98*wide), math("LESS_THAN", y, 0.))
     link(mix(front, rim, tone), tree.nodes["Principled BSDF"].inputs["Base Color"])
     return glint(mat)
@@ -464,6 +498,7 @@ class Creature(Faced):
             inside, tongue, teeth: colors or None, fangs: True for pointed teeth, lips: a color, drop: how far it opens, 0 to 1.
             For a beak or a hinged jaw give {"jaw": object, "hinge": (y, z), "open": degrees} instead, and leave that object out of parts.
     brows   {"color": ...}. Options: thick, long and up: sizes in eye radii, off: meters in front of the skin, for fur"""
+    moods = STRONG
     droop, acting, lively = .2, 1.8, 1.8                 # Made-up characters look half asleep with low lids, and act with the whole body.
 
     def __init__(self, name, scene, plan, parts=(), hard=None, eyes=None, mouth=None, brows=None):
@@ -493,7 +528,7 @@ class Creature(Faced):
             self._brows(brows)
         self.rig.data.pose_position = shown
         shapes = (["mouth-open"] if self.jaw else list(self.lips["shapes"]) if self.lips else [])
-        shapes += [f"eye-{e['side']}-{k}" for e in self.eyes for k in ("closure", "opened-up", "slit")]
+        shapes += [f"eye-{e['side']}-{k}" for e in self.eyes for k in ("closure", "opened-up", "slit", "pupil-small", "pupil-wide")]
         shapes += [f"eyebrows-{b['side']}-{k}" for b in self.brows or self.eyes for k in ("down", "up", "inner-up", "extern-up")]
         self.sliders, self.lids = dict.fromkeys(shapes), {e["side"]: 0. for e in self.eyes}
         return self
@@ -588,11 +623,13 @@ class Creature(Faced):
                 ob.data.vertices.foreach_set("co", (at+moved).ravel())
             ob.data.update()
 
-    def _eye(self, eye, nod=None, side=0.):
-        own = next(e for e in self.eyes if e["bone"] == eye)
-        if nod is None:
-            return 0., 0., .75*own["turn"]              # Eyes at the side of a head rest a little forwards.
-        return max(-24., min(30., nod)), 0, max(own["turn"]-38, min(own["turn"]+38, side))
+    def _eye(self, eye):
+        turn = next(e["turn"] for e in self.eyes if e["bone"] == eye)
+        return 0., 0., .75*turn if abs(turn) > 23 else -1.5*(1 if turn > 0 else -1 if turn < 0 else 0)     # Eyes at the side of a head rest a little forwards.
+
+    def _reach(self, eye):
+        turn = next(e["turn"] for e in self.eyes if e["bone"] == eye)
+        return turn-38, turn+38
 
     # Mouth
 
@@ -699,7 +736,7 @@ class Creature(Faced):
             s = own[a][0]+(own[b][0]-own[a][0])*t
             if abs(s) < 1:
                 zero[bmesh.utils.edge_split(e, a, t)[1]] = s
-        for f in {f for v in zero for f in v.link_faces}:
+        for f in dict.fromkeys(f for v in zero for f in v.link_faces):
             on = sorted((v for v in f.verts if v in zero), key=zero.get)
             for a, b in zip(on, on[1:]):
                 if not any(b in e.verts for e in a.link_edges):
@@ -1091,6 +1128,13 @@ class Creature(Faced):
                 part.scale = (1-.07*shut,)*3
                 key(part, "scale")
             key(e["eye"], "rotation_euler")
+            small, large = min(1.2, get("pupil-small")), min(1.2, get("pupil-wide"))
+            tree = e["eye"].data.materials[0].node_tree if e["eye"].data.materials else None
+            for name, value in (("Iris", 1-.20*small+.05*large), ("Pupil", 1-.38*small+.22*large)):
+                if tree and name in tree.nodes:
+                    tree.nodes[name].outputs[0].default_value = value
+                    if frame is not None:
+                        tree.nodes[name].outputs[0].keyframe_insert("default_value", frame=frame)
         for b in self.brows+self.folds:
             for name, slider in b["keys"].items():
                 slider.value = min(1.5, amounts.get(f"eyebrows-{b['side']}-{name}", 0.)+(.35*amounts.get("mouth-corner-puller", 0.) if name == "up" else 0.))

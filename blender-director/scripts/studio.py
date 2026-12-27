@@ -133,7 +133,7 @@ def _running(film):
             return True
 
 
-def start(film, *, final=False, width=640, max_shots=None):
+def start(film, *, final=False, width=640, max_shots=None, shots=()):
     if _running(film):
         raise ValueError("A render is already running for this film. Use render_status or stop_render.")
     plan = director.validate(director.load(film/"film.json"))
@@ -147,6 +147,9 @@ def start(film, *, final=False, width=640, max_shots=None):
     command = [sys.executable, str(HERE/"job.py"), str(film), *(["--final"] if final else ["--width", str(width)])]
     if max_shots:
         command += ["--max-shots", str(max_shots)]
+    if shots:
+        director.select(plan, ",".join(shots))
+        command += ["--ids", ",".join(shots)]
     options = (dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt"
                else dict(start_new_session=True))
     with (progress/"render.log").open("wb") as log:
