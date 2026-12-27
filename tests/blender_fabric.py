@@ -156,6 +156,36 @@ def layers():
         assert there > 40 and shows < .02*there, f"The trousers come through the sweater at {f}: {shows} of {there} places"
 
 
+def saved_wind():
+    """A gust still changes direction and strength when a render opens the saved scene."""
+    fresh(13)
+    flag = sheet("Flag", .6, .4, .05)
+
+    def gust(t):
+        return (0, 0, 0) if t < .1 else (4, 0, 0) if t < .4 else (0, -2, 0)
+
+    fabric.hang(flag, "left", wind=gust)
+    with tempfile.TemporaryDirectory() as folder:
+        path = str(Path(folder)/"wind.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path, load_ui=False, use_scripts=False)
+        sc = bpy.context.scene
+        field, = sc.objects["Flag"].modifiers["Cloth"].settings.effector_weights.collection.objects
+        # An action on the force field itself makes Blender request a missing rigid-body operation.
+        assert not field.animation_data or not field.animation_data.action
+        assert sc.rigidbody_world is None
+        fabric.settle(sc)
+        for frame in (1, 7, 13):
+            sc.frame_set(frame)
+            wind = field.matrix_world.to_3x3().col[2] * (field.field.strength/fabric.WIND)
+            expected = V(gust((frame-1)/24))
+            # The added flutter is perpendicular to the requested direction.
+            if expected.length:
+                assert abs(wind.dot(expected.normalized())-expected.length) < 1e-4, (frame, wind)
+            else:
+                assert wind.length < 1e-6, wind
+
+
 def things_hang():
     """A flag flies in wind, a curtain falls in folds, a blanket lies on a ball and a cape follows its wearer."""
     sc = fresh(48)
@@ -228,7 +258,7 @@ def main():
     for name, person in CAST.items():
         if not (FILM/people.FOLDER/f"{name}.json").is_file():
             people.make(FILM, name, **person)
-    for test in (clothes_fold, layers, things_hang, renders_draw_it):
+    for test in (clothes_fold, layers, saved_wind, things_hang, renders_draw_it):
         test()
         print("PASS", test.__name__, flush=True)
 

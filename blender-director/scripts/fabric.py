@@ -282,8 +282,13 @@ def blow(obs, wind, scene=None):
     fps = scene.render.fps/scene.render.fps_base
     field = bpy.data.objects.new(obs[0].name+" wind", None)
     scene.collection.objects.link(field)
-    field.empty_display_size = .01
-    field.rotation_mode = "QUATERNION"
+    # Keyframes on a force field make Blender 5.2 look for a rigid-body world even for cloth alone.
+    # Animate a parent instead and share its strength through a simple property driver.
+    control = bpy.data.objects.new(field.name+" control", None)
+    scene.collection.objects.link(control)
+    field.parent = control
+    field.empty_display_size = control.empty_display_size = .01
+    control.rotation_mode = "QUATERNION"
     with bpy.context.temp_override(object=field, active_object=field, selected_objects=[field], scene=scene):
         bpy.ops.object.forcefield_toggle()
     field.field.type, field.field.noise, field.field.flow = "WIND", 1.5, 0
@@ -292,10 +297,14 @@ def blow(obs, wind, scene=None):
     for f in range(scene.frame_start-LEAD, scene.frame_end+2):
         way, t = V(wind(max(0, f-1)/fps)), f/fps
         way += .4*way.cross(V((0, 0, 1)))*(sin(6.9*t)+.6*sin(14.7*t+1))         # Air never comes from one side only, and that makes waves.
-        field.rotation_quaternion = way.to_track_quat("Z", "Y") if way.length > 1e-6 else (1, 0, 0, 0)
-        field.field.strength = WIND*way.length
-        field.keyframe_insert("rotation_quaternion", frame=f)
-        field.keyframe_insert("field.strength", frame=f)
+        control.rotation_quaternion = way.to_track_quat("Z", "Y") if way.length > 1e-6 else (1, 0, 0, 0)
+        control["strength"] = WIND*way.length
+        control.keyframe_insert("rotation_quaternion", frame=f)
+        control.keyframe_insert('["strength"]', frame=f)
+    driver = field.driver_add("field.strength").driver
+    driver.type = "AVERAGE"
+    source = driver.variables.new().targets[0]
+    source.id, source.data_path = control, '["strength"]'
     for ob in obs:
         for m in ob.modifiers:
             if m.type == "CLOTH":

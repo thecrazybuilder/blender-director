@@ -582,7 +582,8 @@ def draw(film, key, out):
     label = bpy.data.objects.new("Label", bpy.data.curves.new("Label", "FONT"))
     label.data.body, label.data.size, label.parent, label.location = "", .11, cam, (0, 0, -.5)
     ink = bpy.data.materials.new("Ink")
-    ink.use_nodes = True
+    if not ink.node_tree:
+        ink.use_nodes = True
     ink.node_tree.nodes.clear()
     light, end = ink.node_tree.nodes.new("ShaderNodeEmission"), ink.node_tree.nodes.new("ShaderNodeOutputMaterial")
     ink.node_tree.links.new(light.outputs[0], end.inputs[0])

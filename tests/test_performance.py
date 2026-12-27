@@ -123,6 +123,7 @@ class PerformanceTests(unittest.TestCase):
 
 if __name__ == '__main__' and 'bpy' in sys.modules:
     import bpy
+    import warnings
     from actors import Human
     from performance import review_rig
 
@@ -131,7 +132,16 @@ if __name__ == '__main__' and 'bpy' in sys.modules:
             sc = bpy.context.scene
             sc.frame_start, sc.frame_end = 1, 140
             sc.render.fps, sc.render.fps_base = 48, 1
-            actor = Human('Keeper', sc)
+            # Blender can consume exceptions raised by warning filters in its property setters.
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.filterwarnings('always', message=r'.*Material\.use_nodes', category=DeprecationWarning)
+                actor = Human('Keeper', sc)
+            for warning in caught:
+                if issubclass(warning.category, DeprecationWarning):
+                    self.assertNotIn('Material.use_nodes', str(warning.message))
+                warnings.showwarning(warning.message, warning.category, warning.filename, warning.lineno)
+            skin = actor.body.data.materials['Keeper | skin']
+            self.assertIn('Principled BSDF', skin.node_tree.nodes)
             take = Take([Cue(1)], performance=Performance([
                 Beat(8, 'yield', hold=.45), Beat(105, 'catch')]), fps=48)
             take.bake(actor)
