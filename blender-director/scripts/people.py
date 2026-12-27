@@ -442,7 +442,7 @@ def picture(film, name):
                           str(Path(__file__).with_name("people_rig.py")), "--", str(film), name, str(out)],
                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     if run.returncode or not out.is_file():
-        lines = [line for line in (run.stdout+run.stderr).splitlines() if "Error" in line and "EGL" not in line]    # Harmless without a screen.
+        lines = [line for line in (run.stdout+run.stderr).splitlines() if "Error" in line and "EGL" not in line and "script failed" not in line]    # Harmless without a screen.
         why = "The system stopped it, most likely because memory ran out. Close other programs or renders and try again" if run.returncode in (-9, 137) else lines[-1] if lines else ""
         raise ValueError(f"Blender could not draw {name}. {why}")
     return out

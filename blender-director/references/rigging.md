@@ -181,7 +181,7 @@ Model a person or a creature with human arms (`plan.arm(..., human=True)`) with 
 
 `rig.pose(frame, at, yaw, turn, reach, foot, curve, grip, palm, fingers, solid, ground)` keys the whole character. Everything is optional, and `None` as the frame previews without keying.
 
-- `at` is where the character stands. Its z lifts or lowers the body while the feet stay down, for a crouch or a breath. `yaw` is the heading. A positive yaw turns toward +X.
+- `at` is where the character stands. A small z lifts or lowers the body while the feet stay down, for a crouch or a breath. A z beyond half a leg is the height of a rock or a table to stand on. `yaw` is the heading. A positive yaw turns toward +X.
 - `turn={"head": (nod, tilt, turn)}` adds degrees to any bone. A positive nod looks down, a positive turn looks to the character's left, and a positive tilt leans to its left.
 - `reach={"front.L": point}` puts a limb at a world point. Legs take the ground point under the ankle, and arms take the wrist. Give a leg the same point on every frame to plant it. Feet without a point stand under the body and move with it.
 - `foot={"hind.L": 20}` lifts a heel while the toes stay down. Heels also lift by themselves when a leg is too short to reach. On a person, a number below 0 lifts the toes instead. For an arm it turns the hand.

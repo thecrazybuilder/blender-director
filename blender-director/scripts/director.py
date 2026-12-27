@@ -221,9 +221,9 @@ def check_helpers(root,f,s):
                                  f"To fix it, rename yours, for example to film_{name}.py.")
 
 def downloads(root,f,s):
-    """Saved Poly Haven assets, people and movements that this shot mentions, so adding one leaves other finished shots alone."""
+    """Saved Poly Haven assets, characters, people and movements that this shot mentions, so adding one leaves other finished shots alone."""
     notes={('polyhaven/'+p.parent.name):p for p in sorted((root/'assets'/'polyhaven').glob('[!.]*/asset.json'))}
-    notes|={(kind+'/'+p.stem):p for kind in ('people','moves') for p in sorted((root/'assets'/kind).glob('[!.]*.json'))}
+    notes|={(kind+'/'+p.stem):p for kind in ('people','moves','cast') for p in sorted((root/'assets'/kind).glob('[!.]*.json'))}
     if not notes:return []
     text=json.dumps([s,f.get('continuity')])+''.join(p.read_text(encoding='utf-8',errors='replace') for p in _stage_code(root,f,s))
     return [(key,digest(p)) for key,p in notes.items() if key.split('/')[1] in text]
@@ -238,7 +238,7 @@ def recipe(root,f,s):
         known={root/x for x in (stage,*f.get('assets',[]),*s.get('assets',[]))}
         deps.extend(('code/'+p.relative_to(root).as_posix(),digest(p)) for p in sorted(_stage_code(root,f,s)) if p not in known)
         modules=('stage_runner.py','actors.py','looks.py','motion.py','acting.py','sound.py',
-                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','land.py','plants.py','effects.py','strands.py','fur.py','anatomy.py','cartoon.py','rigs.py','kept.py','faces.py','settle.py','climb.py','toon.py','touch.py','fabric.py','autorig.py','hand.json','people.py','people_rig.py','people.json','moves.py')
+                 'beats.py','lids.py','acting_detail.py','performance.py','composition.py','reference_motion.py','polyhaven.py','land.py','plants.py','effects.py','strands.py','fur.py','anatomy.py','cartoon.py','rigs.py','kept.py','faces.py','settle.py','climb.py','toon.py','touch.py','fabric.py','autorig.py','hand.json','people.py','people_rig.py','people.json','moves.py','studio_cast.py','studio_cast_rig.py','studio_cast.json')
         deps.extend(('tool/'+x,digest(HERE/x)) for x in modules if (HERE/x).exists())
         deps.extend(downloads(root,f,s))
     shot,film=stage_inputs(root,f,s)

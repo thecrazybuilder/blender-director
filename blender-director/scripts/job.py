@@ -12,6 +12,7 @@ import sys
 import time
 from zipfile import ZipFile, ZIP_DEFLATED
 
+import studio_cast
 import director as d
 import faults
 import moves
@@ -53,7 +54,7 @@ def collect(root, plan):
         src = local_file(root, name)
         files[src.relative_to(root).as_posix()] = d.digest(src)
     code = {p.relative_to(root).as_posix() for s in plan["shots"] if not s.get("blend") for p in d._stage_code(root, plan, s)}
-    for name in (*sorted(code), *polyhaven.paths(root), *people.paths(root), *moves.paths(root)):
+    for name in (*sorted(code), *polyhaven.paths(root), *people.paths(root), *moves.paths(root), *studio_cast.paths(root)):
         files[name] = d.digest(local_file(root, name))
     return files
 
@@ -230,6 +231,10 @@ def run(args, root):
         except (RuntimeError, OSError, ValueError) as error:
             report["faults"] = [dict(fault="The scenes could not be checked", **{"try": str(error)})]
         d.save(out / "review.json", report)
+        names = studio_cast.credits(root)
+        if names:
+            (out / "CREDITS.txt").write_text("\n".join(names)+"\n", encoding="utf-8")
+            print("CREDIT the artists wherever this film is shown. The lines are in CREDITS.txt beside it.", flush=True)
         frames = sorted({1+round((report["frames"]-1)*i/11) for i in range(12)})
         (out / "overview.jpg").write_bytes(review.sheet(movie, frames))
         if not args.no_archive:

@@ -1388,7 +1388,8 @@ class Rig(Keyed):
              ground=None, wrap=None, against=None, shrug=True, joints=None, floor=None):
         """Pose the whole character and key it. Use None as the frame to preview.
 
-        at      where the character stands, with z lifting or lowering the body while its feet stay down
+        at      where the character stands. A small z lifts or lowers the body while its feet stay down. A z beyond half a leg is
+                the height of a box, a rock or a table to stand on.
         yaw     heading in degrees
         turn    {bone: (nod, tilt, turn)} in degrees, added to what the bone inherits
         reach   {limb: point} in the world. A foot takes the ground point under its ankle, an arm its wrist.
@@ -1423,7 +1424,7 @@ class Rig(Keyed):
             for link in links:
                 turn[link] = tuple(a/len(links)+b for a, b in zip(angles, turn.get(link, (0, 0, 0))))
         at, face = V(at), Matrix.Rotation(radians(yaw), 3, "Z")
-        below = V((at.x, at.y, 0))
+        below = V((at.x, at.y, self._level(at)))
         limb_of = {b: (n, i) for n, spec in self.limbs.items() for i, b in enumerate(spec["bones"])}
         closed = {}
         for arm, amount in grip.items():
@@ -1980,7 +1981,13 @@ class Rig(Keyed):
     def _stay(self, at, yaw):
         """Ground points that keep the feet in place while the body above them moves."""
         face = Matrix.Rotation(radians(yaw), 3, "Z")
-        return {n: V((at[0], at[1], 0))+face @ self.home(n) for n, spec in self.limbs.items() if spec["planted"]}
+        return {n: V((at[0], at[1], self._level(at)))+face @ self.home(n) for n, spec in self.limbs.items() if spec["planted"]}
+
+    def _level(self, at):
+        """The height the feet stand on. A small lift leaves them on the floor. Beyond the reach of the legs, the character stands up there."""
+        high = V(at).z
+        long = min((self.leg_length(n) for n, spec in self.limbs.items() if spec["planted"]), default=0)
+        return high*ease((high/long-.15)/.35) if high > 0 and long else 0.
 
     def act(self, recording, seconds, at=(0, 0, 0), yaw=0., start=0., speed=1., loop=False, mirror=False, force=1.):
         """Settings for pose() from a recording that moves.py saved in the film.
@@ -2125,6 +2132,8 @@ class Rig(Keyed):
         up = (height-.007*self._size()-self.seat(**pose).z)*amount      # A little weight on the seat.
         at = tuple(pose.get("at", (0, 0, 0)))
         out = {**pose, "at": (*at[:2], (at[2] if len(at) > 2 else 0)+up)}
+        if not pose.get("move"):                        # The feet do not follow the hips up a stool.
+            out["reach"] = {**self._stay(at, pose.get("yaw") or 0), **(pose.get("reach") or {})}
         if pose.get("move"):
             move = out["move"] = {**pose["move"], "root": pose["move"]["root"]+V((0, 0, up))}
             if hang:

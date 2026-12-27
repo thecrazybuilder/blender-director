@@ -688,6 +688,17 @@ SKIES = {
 }
 
 
+def _glows(tree):
+    """True if a material gives off light of its own."""
+    for n in tree.nodes:
+        power, color = n.inputs.get("Emission Strength" if n.type == "BSDF_PRINCIPLED" else "Strength"), n.inputs.get("Emission Color") or n.inputs.get("Color")
+        if n.type == "GROUP" and n.node_tree and _glows(n.node_tree):
+            return True
+        if n.type in ("BSDF_PRINCIPLED", "EMISSION") and (power.links or power.default_value > 0) and (color.links or max(color.default_value[:3]) > 0):
+            return True
+    return False
+
+
 def air(scene, horizon="day", zenith=None, near=6., far=250., most=.96, sun=None, sun_color=None, sun_power=None, light=None,
         valley=None, low=None, clouds=None, wisps=.5, seed=1):
     """The sky, the sun and the distance in one. Everything fades into the color of the sky behind it, which separates a person from the
@@ -819,6 +830,8 @@ def air(scene, horizon="day", zenith=None, near=6., far=250., most=.96, sun=None
     for mat in {slot.material for ob in scene.objects for slot in ob.material_slots if slot.material and slot.material.node_tree}:
         tree = mat.node_tree
         new, put, math, span, _ = tools(tree)
+        if not _glows(tree):                            # Only the camera sees the air. Without this, Cycles takes every face for a lamp.
+            mat.cycles.emission_sampling = "NONE"
         for output in [n for n in tree.nodes if n.type == "OUTPUT_MATERIAL" and n.inputs[0].links and not n.get("air")]:
             before = output.inputs[0].links[0].from_socket
             camera, seen, place, mix, glow = (new(kind) for kind in ("CameraData", "LightPath", "NewGeometry", "MixShader", "Emission"))

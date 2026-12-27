@@ -14,7 +14,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 if sys.platform=='darwin':
     # Desktop launches sometimes omit Homebrew. Prefer explicitly configured tools.
     os.environ['PATH']=os.pathsep.join([os.environ.get('PATH',os.defpath),'/opt/homebrew/bin','/usr/local/bin'])
-import director, media, audit, review, rig_check, find_refs, studio, polyhaven, people, moves, study, trial, grade
+import director, media, audit, review, rig_check, find_refs, studio, polyhaven, people, moves, studio_cast, study, trial, grade
 FLAGS={a for a in sys.argv[1:] if a.startswith('--')}
 PLACES=[a for a in sys.argv[1:] if not a.startswith('--')]
 if FLAGS-{'--produce','--config'} or len(PLACES)>1:raise SystemExit(__doc__)
@@ -69,6 +69,8 @@ tool('find_motion_references','Find local motion studies or use online=true for 
 tool('find_assets','Search Poly Haven for free scanned models, surface textures and photographed skies, for realistic sets. Results come from Poly Haven. Use short, generic words such as "wooden chair", not details of a private brief.',
     {'query':{'type':'string','maxLength':120},'kind':{'type':'string','enum':list(polyhaven.KINDS),'default':'model'},
      'limit':{'type':'integer','minimum':1,'maximum':30,'default':10}},['query'],external=True)
+tool('find_characters','List finished characters by professional artists: people, children and forest creatures with real expressions, ready to act. Look here first whenever a film needs someone. Build a character only when none of these can play the part.',
+    {'query':{'type':'string','maxLength':120,'default':'','description':'Plain words such as "old man". The list shows all of them, the best fits first'}},[])
 tool('find_people_parts','Search hair, beards, clothes, skins, eyebrows and body shapes for realistic people. Leave the query empty to see everything of one kind.',
     {'query':{'type':'string','maxLength':120,'default':''},'kind':{'type':'string','enum':[*people.KINDS,'shape']},
      'limit':{'type':'integer','minimum':1,'maximum':160,'default':20}},[])
@@ -85,6 +87,8 @@ tool('compare_with_clip','Compare a rendered draft with the clip it should resem
 if PRODUCE:
     tool('add_move','Save a recorded movement from find_moves in a film. Returns the line of stage code that plays it and a picture of its poses with their times in seconds, so you can choose the part you need. Any person from make_person, autorig or rigs can perform it. Read the moves guide.',
         {'film':film_arg,'id':{'type':'string','pattern':'^[0-9]{2,3}_[0-9]{2}$','description':'From find_moves, such as 16_35'}},['film','id'],external=True,readOnlyHint=False,idempotentHint=True)
+    tool('add_character','Save a finished character from find_characters in a film. Returns the line of stage code that uses it, the credit its artists need and a picture of it with its expressions. Read the studio-cast guide.',
+        {'film':film_arg,'id':{'type':'string','enum':list(studio_cast.catalog())}},['film','id'],external=True,readOnlyHint=False,idempotentHint=True)
     tool('make_person','Create a person with a face, hair and clothes, realistic or in the style of an animated film (cartoon=1), and save them in a film. Returns the line of stage code that uses them and a picture. Everything is CC0. Look up hair and clothes with find_people_parts first. Read the people guide for posing and expressions.',
         {'film':film_arg,'name':{'type':'string','description':'Small letters, such as mira','maxLength':40},'gender':{'type':'string','enum':['woman','man'],'default':'woman'},
          'age':{'type':'number','minimum':1,'maximum':90,'default':30},'looks':{'type':'string','description':"european, african, asian, or a mix such as 'asian=.5 european=.5'",'default':'european'},
@@ -184,6 +188,10 @@ def call(name,a):
                     frames=sum(s['frames'] for s in f['shots']),fps=f['fps'],
                     next='Call start_render.' if a['example'] else 'Edit film.json to give each shot its action and length, then write stage.py.')
     elif name=='find_assets':answer=polyhaven.search(a['query'],a['kind'],a['limit'])
+    elif name=='find_characters':answer=studio_cast.search(a['query'])
+    elif name=='add_character':
+        answer=studio_cast.add(film,a['id'])
+        return [{'type':'text','text':json.dumps(answer,ensure_ascii=False)},*([jpeg(Path(answer['picture']).read_bytes())] if 'picture' in answer else [])]
     elif name=='find_people_parts':answer=people.search(a['query'],a.get('kind'),a['limit'])
     elif name=='find_moves':answer=moves.search(a['query'],a['limit'],a.get('seconds'))
     elif name=='add_move':

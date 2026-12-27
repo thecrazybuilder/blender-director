@@ -1,6 +1,6 @@
 # Realistic people
 
-`people` makes believable people with real faces, hair and clothes, and rigs them. Describe who you need, look at the picture it draws, then pose them in the stage. Use it for realistic films, and with `--cartoon 1` for people from an animated film. For a clay look the [built-in actor](actors.md) often fits better, and for a character the user already has use [autorig](rigging.md#bring-in-a-finished-person).
+`people` makes believable people with real faces, hair and clothes, and rigs them. Describe who you need, look at the picture it draws, then pose them in the stage. Use it for realistic films, and with `--cartoon 1` for people from an animated film. For an animated film look at the [finished characters by professional artists](studio-cast.md) first. For a clay look the [built-in actor](actors.md) often fits better, and for a character the user already has use [autorig](rigging.md#bring-in-a-finished-person).
 
 ## Make a person
 

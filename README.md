@@ -65,10 +65,11 @@ If you also use another Blender connection, mention Blender Director by name.
 
 ## Features
 
+- **Characters by professional artists:** nine finished characters from [Blender Studio](https://studio.blender.org/characters/), with their real expressions, hair and clothes. The AI picks one that fits your story, downloads it and animates it. Free to use if you credit the artists, and the credit is saved next to your movie.
 - **Realistic people:** describe a person and get one with a real face, hair and clothes, ready to walk, look around, react and talk. Hair and beards grow as thousands of single strands that swing and settle. Built from [MakeHuman](https://static.makehumancommunity.org) parts.
 - **Clothes that move:** shirts fold, skirts swing, capes and flags fly in the wind.
 - **Real movement:** about 2,400 recordings of people walking, running, fighting, dancing, falling and acting. Any person in your film can perform them. Feet stay planted, hands stop at the body, and people really sit on chairs and lie on the floor. From the [CMU motion capture library](https://mocap.cs.cmu.edu).
-- **Characters:** a ready-made clay-style actor with walking, gestures, hand poses, expressions and lip sync.
+- **Clay actor:** a ready-made character with walking, gestures, hand poses, expressions and lip sync.
 - **Rigging:** gives any person, animal or creature a skeleton that bends smoothly and walks with planted feet, also over hills and up stairs, then tests every joint.
 - **Animals and creatures that act:** a whole cartoon animal or monster from one line, with eyes that look at things, lids that blink, a mouth that opens, smiles and talks, ears that show the mood, natural bodies with real hands and paws, and real fur.
 - **Bring your own character:** drop in a 3D model of a person and it finds the joints and fingers by itself, ready to walk and wave.
@@ -95,4 +96,4 @@ If you also use another Blender connection, mention Blender Director by name.
 
 ## License
 
-[MIT](LICENSE). Films you make are yours. The built-in character's hands are based on a model by Julien Kaspar of [Blender Studio](https://studio.blender.org), shared under CC0.
+[MIT](LICENSE). Films you make are yours. If a film uses a finished character from Blender Studio, name its artists ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). The text to use is saved next to your movie as `CREDITS.txt`. The built-in character's hands are based on a model by Julien Kaspar of [Blender Studio](https://studio.blender.org), shared under CC0.

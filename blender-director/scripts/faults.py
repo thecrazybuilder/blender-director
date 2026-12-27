@@ -104,6 +104,7 @@ class Someone:
         self.ahead = (head.to_3x3() @ Vector((0, -1, 0))).normalized()
         self.looks = [(self.moved(n).to_3x3() @ Vector((0, -1, 0))).normalized() for n in eyes]
         self.size = self.unit*self.scale
+        self.round = max(.15*self.size, rig.get("skull", 0)*self.scale)
 
         def inside(p):
             u, v, deep = eye.spot(p)
@@ -182,7 +183,7 @@ def _face(eye, one):
             continue
         start, unit = eye.place, way.normalized()
         ob, far = eye.cast(start, unit, (), way.length-.012*one.size)
-        if ob and ob.name in one.own and (start+unit*far-one.middle).length < .15*one.size:
+        if ob and ob.name in one.own and (start+unit*far-one.middle).length < one.round:
             ob = ob if ob.get("soft") or ob.name in ("Hair", "Beard") or "hair" in ob.name.lower() else None
         covered[name] = ob.name if ob else "hair" if hair > .6 else None
     return covered

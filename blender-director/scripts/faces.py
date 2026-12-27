@@ -77,7 +77,7 @@ class Faced(rigs.Rig):
         for name, amount in face.items():
             if not 0 <= amount <= 1.5:
                 raise ValueError(f"Use 0 to 1.5 for {name}")
-            for unit, part in {**self.moods, **SOUNDS}.get(SAME.get(name, name), {name: 1.}).items():
+            for unit, part in {**SOUNDS, **self.moods}.get(SAME.get(name, name), {name: 1.}).items():
                 first, _, rest = unit.partition("-")
                 sides = unit, f"{first}-left-{rest}", f"{first}-right-{rest}"
                 both = [u for u in sides if u in self.sliders]
@@ -284,6 +284,18 @@ class Faced(rigs.Rig):
         for name, amount in self._amounts(pose.pop("face", None) or {}).items():
             face[name] = face.get(name, 0.)+amount
         turn = dict(pose.pop("turn", None) or {})
+        joy = 0.
+        for k, cue in enumerate(cues):                  # A laugh comes in bursts that shake the chest, with a breath between them.
+            wanted = sum(v for n, v in cue[1].items() if SAME.get(n, n) == "laughing")
+            joy += (wanted-joy)*(move(seconds-cue[0]-.1, .4) if k else 1.)
+        if joy > .02:
+            burst = (seconds/(1.55+.2*self._vary("laugh"))+self._vary("laugh too")) % 1
+            shake = min(1.2, joy)*ease(burst/.06)*(1-ease((burst-.45)/.27))*(.5-.5*cos(2*pi*4.6*seconds))
+            gasp = min(1.2, joy)*sin(pi*(burst-.72)/.28)**2 if burst > .72 else 0.
+            stance += np.array([2*shake-1.5*gasp, 4.5*shake-3*gasp, -1.5*shake, -3.5*shake-2*gasp, 5*shake+3*gasp, 0, 2.5*sin(2*pi*seconds/2.9)*joy, .006*shake, 0, 5*shake])
+            for unit in face:
+                if unit.startswith("mouth"):
+                    face[unit] *= 1-.22*shake
         stance *= self.acting*(.6 if "arm" in str(pose.get("turn")) else 1.)
         bend = {"spine": (stance[0], 0), "chest": (stance[1]-1.6*stirred*breath, 0), "neck": (stance[2]+.8*stirred*breath, .4*stance[6]),
                 "head": (stance[3]+.5*stirred*breath, .6*stance[6])}
