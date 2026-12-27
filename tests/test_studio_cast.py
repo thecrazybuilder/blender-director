@@ -98,6 +98,72 @@ class StudioCast(unittest.TestCase):
         self.assertEqual(sorted(studio_cast.paths(self.film)), ["assets/cast/moss.json", "assets/cast/moss/character.blend"])
         self.assertEqual([p.name for p in (self.film/"assets/cast").iterdir() if p.name.startswith(".")], [])
 
+    def add_second(self):
+        catalog = studio_cast.catalog()
+        catalog["fern"] = dict(catalog["moss"], title="Fern", page="/characters/fern/v1/")
+        with mock.patch.object(studio_cast, "catalog", return_value=catalog):
+            return studio_cast.add(self.film, "fern", picture=False)
+
+    def test_generated_credits_track_multiple_characters(self):
+        self.known(BLEND)
+        moss = studio_cast.add(self.film, "moss", picture=False)
+        fern = self.add_second()
+        self.add_second()
+        lines = (self.film/"CREDITS.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines, ["Characters", "", fern["credit"], moss["credit"]])
+
+    def test_authored_credits_survive_add_export_and_archive(self):
+        self.known(BLEND)
+        source = self.film/"CREDITS.txt"
+        original = "Voices by Zoë\r\nAnimation by Teo".encode("utf-8")
+        source.write_bytes(original)
+        note = studio_cast.add(self.film, "moss", picture=False)
+        self.assertIn("assets/cast/moss.json", note["tell"])
+        plan = self.plan("pass")
+        plan["assets"] = ["CREDITS.txt"]
+        director.save(self.film/"film.json", plan)
+        inputs = job.collect(self.film, plan)
+        out = self.film/"delivery"
+        out.mkdir()
+        delivered = studio_cast.export_credits(self.film, out)
+        self.assertEqual(delivered, out/"CREDITS.txt")
+        self.assertTrue(delivered.read_bytes().startswith(original))
+        self.assertIn(note["credit"], delivered.read_text(encoding="utf-8"))
+        self.assertEqual(source.read_bytes(), original)
+        job.archive(self.film, inputs, out/"project.zip")
+        with zipfile.ZipFile(out/"project.zip") as archive:
+            self.assertEqual(archive.read("film/CREDITS.txt"), original)
+
+    def test_edited_credits_survive_more_characters_and_repeated_exports(self):
+        self.known(BLEND)
+        moss = studio_cast.add(self.film, "moss", picture=False)
+        source = self.film/"CREDITS.txt"
+        original = source.read_bytes()+b"\nVoice cast by Lee\n"
+        source.write_bytes(original)
+        fern = self.add_second()
+        self.assertIn("assets/cast/fern.json", fern["tell"])
+        self.assertEqual(source.read_bytes(), original)
+        plan = self.plan("pass")
+        self.assertEqual(job.collect(self.film, plan)["CREDITS.txt"], director.digest(source))
+        out = self.film/"delivery"
+        out.mkdir()
+        delivered = studio_cast.export_credits(self.film, out)
+        self.assertEqual(delivered.read_text(encoding="utf-8").splitlines().count("Characters"), 1)
+        for note in (moss, fern):
+            self.assertEqual(delivered.read_text(encoding="utf-8").count(note["credit"]), 1)
+        edited = delivered.read_bytes()+b"With thanks to Bea\n"
+        delivered.write_bytes(edited)
+        self.assertEqual(studio_cast.export_credits(self.film, out), delivered)
+        self.assertEqual(delivered.read_bytes(), edited)
+        delivered.write_bytes(b"A custom credit roll")
+        for _ in range(2):
+            separate = studio_cast.export_credits(self.film, out)
+            self.assertEqual(separate, out/"CHARACTER_CREDITS.txt")
+            self.assertEqual(delivered.read_bytes(), b"A custom credit roll")
+            for note in (moss, fern):
+                self.assertEqual(separate.read_text(encoding="utf-8").count(note["credit"]), 1)
+        self.assertEqual(source.read_bytes(), original)
+
     def test_a_changed_or_cut_file_is_refused(self):
         self.known(BLEND)
         for data in (BLEND[:-3], BLEND+b"more", b"X"*len(BLEND)):
@@ -142,8 +208,10 @@ class StudioCast(unittest.TestCase):
     def test_a_failed_picture_keeps_the_character(self):
         self.known(BLEND)
         run = mock.Mock(returncode=1, stdout="ValueError: too dark\nError: script failed, file: x\n", stderr="")
-        with mock.patch.object(studio_cast.subprocess, "run", return_value=run):
+        with mock.patch.object(director, "require_blender", return_value="/installed/Blender"), \
+                mock.patch.object(studio_cast.subprocess, "run", return_value=run) as preview:
             note = studio_cast.add(self.film, "moss")
+        self.assertEqual(preview.call_args.args[0][0], "/installed/Blender")
         self.assertIn("too dark", note["no_picture"])
         self.assertTrue((self.film/"assets/cast/moss/character.blend").is_file())
 

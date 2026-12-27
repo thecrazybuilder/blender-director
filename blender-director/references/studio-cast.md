@@ -21,7 +21,7 @@ python3 "$D/studio_cast.py" search "girl adventure"
 python3 "$D/studio_cast.py" add work/film ellie
 ```
 
-This downloads the character once, checks the file, saves the credit in `CREDITS.txt` and draws `assets/cast/ellie.jpg` with the whole body and every expression. **Look at the picture before you write the scene.** Scripts inside downloads never run.
+This downloads the character once, checks the file, saves the credit in `assets/cast/ellie.json` and draws `assets/cast/ellie.jpg` with the whole body and every expression. **Look at the picture before you write the scene.** Scripts inside downloads never run.
 
 | Id | Who | Height |
 |---|---|---|
@@ -70,4 +70,6 @@ def build(scene, shot, film):
 
 ## Name the artists
 
-The license is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `add` writes the line for each character to `CREDITS.txt`, and the final render copies it next to the movie. Put it in the end credits or wherever the film is published, and tell the user so when you deliver.
+The license is [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `add` maintains the project's `CREDITS.txt` until you edit it. Export combines your credits with any missing character credits in `CREDITS.txt` beside the movie. If you edit that copy and remove a required line, exporting the same delivery again saves the character list separately in `CHARACTER_CREDITS.txt`.
+
+Include the artists' credit lines in the end credits or wherever the film is published, and tell the user so when you deliver.
